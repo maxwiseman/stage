@@ -1,0 +1,66 @@
+namespace lensing
+
+fn ring_slide() -> stage.Slide<State> {
+    stage.Slide { key: "ring", title: "An Einstein ring", draw: ring, ui: .Some(ring_ui), notes: """
+        The small diagram shows the star’s true position. Its two images stretch as it moves into line. Every path around the rim now works.
+        Drag or use A and D. C centers the star. We enlarged it to make the arcs visible.
+        """ }
+}
+
+priv fn ring(mut s: State, mut g: stage.Gfx) {
+    let beta = s.offset
+    let aligned = std.f32.abs(beta) < 0.01
+    chapter(mut g, 142.0, "TELESCOPE VIEW")
+    heading(mut g, 107.0, 198.0, "An Einstein\nring", 96.0)
+    copy(mut g, 112.0, 453.0, if aligned { "With the star directly behind\nthe lens, we see its light all\nthe way around." } else { "As the star moves behind\nthe lens, its two images\nstretch into arcs." }, 37.0)
+    label(mut g, 112.0, 679.0, "STAR POSITION", COOL)
+    let x = 371.0 + beta * 249.0
+    g.line(122.0, 753.0, 620.0, 753.0, 1.6, HAZE.fade(0.4))
+    g.arc(371.0, 753.0, 23.0, 2.0, 0.0, stage.TAU, WARM)
+    g.line(371.0, 714.0, 371.0, 726.0, 2.0, WARM)
+    g.line(371.0, 780.0, 371.0, 792.0, 2.0, WARM)
+    glow(mut g, x, 753.0, 16.0, COOL)
+}
+
+priv fn ring_ui(mut s: State, mut g: stage.Gfx) {
+    let beta = g.slider("offset", stage.rect(122.0, 805.0, 498.0, 60.0), s.offset, -1.0, 1.0, "Star position", COOL)
+    let steer = g.in.steer()
+    if steer != 0.0 || beta != s.offset {
+        s.align = false
+        s.offset = std.f32.clamp(beta + steer * g.dt * 0.4, -1.0, 1.0)
+        if steer == 0.0 && std.f32.abs(s.offset) < 0.012 { s.offset = 0.0 }
+    }
+    if g.button("align", stage.rect(110.0, 898.0, 244.0, 70.0), "Align", symbol: "scope") || g.in.hit(.Letter('c')) {
+        s.manual_align = true
+        s.align = true
+    }
+    if g.button("reset-ring", stage.rect(380.0, 898.0, 248.0, 70.0), "Reset", symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r')) {
+        s.offset = 0.62
+        s.align = false
+    }
+    if s.align && (s.nav.clock > 2.0 || s.manual_align) {
+        stage.chase(mut s.offset, 0.0, 3.45, g.dt)
+        if std.f32.abs(s.offset) < 0.009 { s.offset = 0.0 }
+    }
+}
+
+test "manual motion stops automatic alignment and centering works from either side" {
+    let s = State {}
+    s.nav.clock = 3.0
+    for sign in [-1.0f32, 1.0f32] {
+        s.offset = sign * 0.6
+        s.align = true
+        let g = stage.Gfx.new(stage.Input { dt: 0.04, letters: stage.letter_bit(.Letter('a')) })
+        ring_ui(mut s, mut g)
+        assert !s.align && s.offset < sign * 0.6
+        g.in.letters = 0
+        g.in.letter_hits = stage.letter_bit(.Letter('c'))
+        ring_ui(mut s, mut g)
+        g.in.letter_hits = 0
+        for _ in 0..100 { ring_ui(mut s, mut g) }
+        assert s.offset == 0.0
+        g.in.letter_hits = stage.letter_bit(.Letter('r'))
+        ring_ui(mut s, mut g)
+        assert !s.align && s.offset == 0.62
+    }
+}

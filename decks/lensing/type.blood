@@ -1,0 +1,36 @@
+namespace lensing
+
+const PAPER: stage.Color = stage.Color { r: 1.0, g: 0.968, b: 0.906 }
+const WARM: stage.Color = stage.Color { r: 1.0, g: 0.705, b: 0.39 }
+const COOL: stage.Color = stage.Color { r: 0.50, g: 0.87, b: 1.0 }
+const HAZE: stage.Color = stage.Color { r: 0.80, g: 0.84, b: 0.89 }
+
+fn heading(mut g: stage.Gfx, x: f32, y: f32, title: str, size: f32) {
+    g.text(x, y, title, font: .Serif, size: size, weight: 500.0, tracking: -0.018, leading: 1.02, color: PAPER)
+}
+fn copy(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32 = 40.0) {
+    g.text(x, y, words, size: size, color: HAZE, leading: 1.29, tracking: -0.01)
+}
+fn label(mut g: stage.Gfx, x: f32, y: f32, words: str, color: stage.Color = WARM) {
+    g.text(x, y, words, size: 23.0, weight: 600.0, color: color, tracking: 0.115, anchor: .Middle)
+}
+fn chapter(mut g: stage.Gfx, y: f32, words: str) {
+    g.arc(129.0, y, 17.0, 2.3, 0.0, stage.TAU, WARM)
+    g.circle(142.0, y - 11.0, 5.5, fill: WARM)
+    label(mut g, 170.0, y, words)
+}
+
+/// Core, penumbra and a soft halo for the light we are following.
+fn glow(mut g: stage.Gfx, x: f32, y: f32, r: f32, c: stage.Color) {
+    g.circle(x, y, r * 3.4, fill: c.fade(0.22), blur: r * 3.4)
+    g.circle(x, y, r * 1.35, fill: c.fade(0.65), blur: r)
+    g.circle(x, y, r * 0.72, fill: c.mix(stage.WHITE, 0.78))
+}
+fn hole(mut g: stage.Gfx, x: f32, y: f32, r: f32) {
+    g.circle(x, y, r * 2.4, fill: WARM.fade(0.08), blur: r * 2.3)
+    g.circle(x, y, r * 1.2, fill: WARM.fade(0.35), blur: r * 0.78)
+    g.circle(x, y, r, fill: stage.BLACK, border: 2.5, border_color: WARM)
+}
+fn center(mut g: stage.Gfx, x: f32, y: f32, words: str, color: stage.Color = PAPER, size: f32 = 32.0) {
+    g.text(x, y, words, size: size, weight: 500.0, color: color, anchor: .Middle, align: .Center, tracking: -0.01)
+}

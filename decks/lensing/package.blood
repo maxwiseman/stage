@@ -1,0 +1,7 @@
+Package {
+    name: "lensing"
+    deps: [
+        Dep { name: "stage" }
+    ]
+    ffi: Ffi { symbols: ["deck_*"] }
+}

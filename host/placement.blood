@@ -1,0 +1,68 @@
+/// Where a suggested slide goes. The agent says which slides it could follow, and the app puts it after the next
+/// of those from wherever the talk has got to, by writing the slide's line into the deck's `order.blood`.
+namespace host
+
+priv fn line_for(key: str) -> str { "${std.text.replace(key, "-", "_")}_slide()" }
+priv fn key_on(line: str) -> str {
+    let w = std.text.trim_matches(line.trim(), ",")
+    if !w.ends_with("_slide()") { return "" }
+    let key = std.text.replace(w, "_slide()", "")
+    let name = std.text.replace(key, "_", "-")
+    if safe_id(name) { name } else { "" }
+}
+/// The keys of the slides in a running order, first to last.
+pub fn keys_in(order: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    for line in order.split("\n") {
+        let key = key_on(line)
+        if key.len() > 0 { keys.push(key) }
+    }
+    keys
+}
+pub fn place_of(keys: Vec<str>, key: str) -> Option<u64> {
+    for i in 0..keys.len() { if keys[i] == key { return .Some(i) } }
+    .None
+}
+/// The slide to go after: the first of `after` from `here` on. When the talk is past all of them, or the agent
+/// did not say, that is `here` itself, so the slide comes next.
+pub fn next_spot(keys: Vec<str>, after: Vec<str>, here: str) -> str {
+    let from = place_of(keys, here) ?? 0
+    for i in from..keys.len() { if after.contains(keys[i]) { return keys[i].clone() } }
+    here.clone()
+}
+/// The running order with `key` after `spot`, or at the end when `spot` is not in it.
+pub fn with_line(order: str, key: str, spot: str) -> str {
+    let lines = order.split("\n")
+    let at: Option<u64> = .None
+    for i in 0..lines.len() {
+        let k = key_on(lines[i])
+        if k == spot && k.len() > 0 {
+            at = .Some(i)
+            break
+        }
+        if k.len() > 0 { at = .Some(i) }
+    }
+    let .Some(i) = at else { return order.clone() }
+    let mine = std.text.replace(lines[i], line_for(key_on(lines[i])), line_for(key))
+    let _ = try lines.insert(i + 1, move mine)
+    std.text.join(lines, "\n")
+}
+
+const SAMPLE: str = "fn order() {\n    [\n        a_slide()\n        b_two_slide()\n        c_slide()\n    ]\n}\n"
+
+test "a slide goes after the next slide it fits" {
+    let keys = keys_in(SAMPLE)
+    assert keys.len() == 3 && keys[1] == "b-two"
+    let fits: Vec<str> = ["a".clone(), "c".clone()]
+    assert next_spot(keys, fits, "a") == "a"
+    assert next_spot(keys, fits, "b-two") == "c"
+    let early: Vec<str> = ["a".clone()]
+    assert next_spot(keys, early, "c") == "c"
+    assert next_spot(keys, [], "b-two") == "b-two"
+}
+test "its line is written into the running order" {
+    let made = with_line(SAMPLE, "new-one", "b-two")
+    assert made.contains("        b_two_slide()\n        new_one_slide()\n        c_slide()\n")
+    assert keys_in(with_line(SAMPLE, "z", "gone")).len() == 4
+    assert with_line(SAMPLE, "z", "gone").contains("c_slide()\n        z_slide()\n")
+}

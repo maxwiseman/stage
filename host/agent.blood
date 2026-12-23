@@ -1,0 +1,81 @@
+/// The live agent's side door. An agent listening to the room sends one JSON object per line and gets
+/// one per line back; docs/agent-protocol.md is the reference. Nothing it sends reaches the audience
+/// until the presenter accepts it.
+namespace host
+
+@derive(std.Json)
+pub struct FileEdit { pub path: str, pub text: str }
+
+/// A slide an agent would like to add or change.
+pub struct Proposal {
+    pub id: str
+    pub title: str
+    pub why: str
+    /// The key of the slide it adds or changes.
+    pub slide: str
+    pub from: i32
+    pub paths: Vec<str> = []
+    /// The slides it could follow.
+    pub after: Vec<str> = []
+    /// The agent sent a running order of its own, so the app leaves it alone.
+    pub ordered: bool = false
+    /// The app adds its line to the running order, after `spot`.
+    pub adds: bool = false
+    pub spot: str = ""
+    pub job: Option<Build> = .None
+    /// The deck, the slide's files or its spot are no longer what the last build started from.
+    pub stale: bool = true
+    /// The last good build, and the library it loaded.
+    pub lib: str = ""
+    pub deck: Option<i32> = .None
+    /// The presenter has said yes: it goes in as soon as it is ready.
+    pub wanted: bool = false
+    /// It answers an offer the presenter accepted, so it is shown before the others.
+    pub asked: bool = false
+}
+pub fn Proposal.ready(p: Proposal) -> bool { p.deck is .Some(_) && p.job is .None && !p.stale }
+
+priv fn quote(s: str) -> str { std.json.encode(s) }
+
+pub fn tell(to: i32, line: str) needs { Native } { Native.agent_send(to, line) }
+pub fn verdict(to: i32, kind: str, id: str) needs { Native } { tell(to, "{\"type\":\"$kind\",\"id\":${quote(id)}}") }
+pub fn verdict_log(to: i32, kind: str, id: str, log: str) needs { Native } {
+    tell(to, "{\"type\":\"$kind\",\"id\":${quote(id)},\"log\":${quote(log)}}")
+}
+/// Where the talk is, sent when an agent joins and every time the slide changes.
+pub fn tell_slide(to: i32, p: Place, m: Meta, keys: Vec<str>) needs { Native } {
+    tell(to, "{\"type\":\"slide\",\"deck\":${quote(p.deck)},\"index\":${m.index},\"count\":${m.count},\"title\":${quote(m.title)},\"notes\":${quote(m.notes)},\"next\":${quote(m.next)},\"key\":${quote(m.name)},\"slides\":${std.json.encode(keys)}}")
+}
+
+/// Only plain paths inside the deck are allowed, and never `package.blood`: that file can pull in C code and
+/// system libraries, which a suggestion made during a talk has no business doing.
+pub fn safe_path(path: str) -> bool {
+    if path.len() == 0 || path.starts_with("/") || path.contains("\\") { return false }
+    for part in path.split("/") { if part.len() == 0 || part.starts_with(".") { return false } }
+    if path == "package.blood" || path.ends_with("/package.blood") { return false }
+    path.ends_with(".blood") || path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".json") || path.ends_with(".csv")
+}
+/// Ids become folder names.
+pub fn safe_id(id: str) -> bool {
+    if id.len() == 0 || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+test "an agent can only write inside the deck" {
+    assert safe_path("slides/space.blood")
+    assert !safe_path("../sdk/gfx.blood")
+    assert !safe_path("slides/../../x.blood")
+    assert !safe_path("/etc/hosts.blood")
+    assert !safe_path("slides/.hidden.blood")
+    assert !safe_path("run.sh")
+}
+test "proposal ids are safe folder names" {
+    assert safe_id("space-2")
+    assert !safe_id("../x")
+    assert !safe_id("")
+    assert !safe_id("A b")
+}

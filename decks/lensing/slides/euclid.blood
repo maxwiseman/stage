@@ -1,0 +1,60 @@
+namespace lensing
+
+fn euclid_slide() -> stage.Slide<State> {
+    stage.Slide { key: "euclid", title: "Euclid sees a ring", draw: euclid, ui: .Some(euclid_ui), notes: """
+        Find the faint ring in this Euclid image. Does it belong to the bright galaxy in the middle?
+        Press E. The whole foreground galaxy, NGC 6505, acts as a lens. We see a second galaxy billions of light-years behind it.
+        """ }
+}
+
+/// Keep the field circular and the image unaltered. Four marks frame the telescope view.
+fn field_of_view(mut g: stage.Gfx, x: f32, y: f32, r: f32, euclid: bool) {
+    if euclid {
+        g.image(stage.rect(x - r, y - r, r * 2.0, r * 2.0), "images/ngc6505.tif", r)
+    } else {
+        // The EHT image has wide black margins. Mask the central field to match Euclid.
+        let w = 3.434 * r
+        g.layer("m87-field", 2.0 * r, 2.0 * r) { mut g =>
+            g.image(stage.rect(r - w * 0.5, 0.0, w, r * 2.0), "images/m87.jpg")
+        }
+        g.show_layer(stage.rect(x - r, y - r, r * 2.0, r * 2.0), "m87-field", r)
+    }
+    g.arc(x, y, r + 3.0, 1.6, 0.0, stage.TAU, HAZE.fade(0.43))
+    for i in 0..4 {
+        let a = i.to_f32() * stage.TAU * 0.25
+        let dx = std.f32.cos(a)
+        let dy = std.f32.sin(a)
+        g.line(x + (r + 10.0) * dx, y + (r + 10.0) * dy, x + (r + 29.0) * dx, y + (r + 29.0) * dy, 2.0, HAZE.fade(0.85))
+    }
+}
+priv fn leader(mut g: stage.Gfx, y: f32, x1: f32, y1: f32, c: stage.Color) {
+    g.line(696.0, y, 865.0, y, 5.5, stage.BLACK.fade(0.6))
+    g.line(865.0, y, x1, y1, 5.5, stage.BLACK.fade(0.6))
+    g.line(696.0, y, 865.0, y, 2.4, c)
+    g.line(865.0, y, x1, y1, 2.4, c)
+    g.circle(x1, y1, 10.0, fill: c, border: 3.0, border_color: stage.BLACK)
+}
+priv fn euclid(mut s: State, mut g: stage.Gfx) {
+    let u = s.labels
+    field_of_view(mut g, 1345.0, 516.0, 429.0, true)
+    chapter(mut g, 152.0, "EUCLID   /   NGC 6505")
+    g.fade(1.0 - u) { mut g =>
+        heading(mut g, 106.0, 208.0, "How many\ngalaxies?", 98.0)
+        copy(mut g, 112.0, 511.0, "Look for a faint ring around\nthe bright center. Does it belong\nto the same galaxy?", 39.0)
+    }
+    g.fade(u) { mut g =>
+        heading(mut g, 106.0, 208.0, "One galaxy bends\nthe other’s light.", 79.0)
+        label(mut g, 112.0, 493.0, "THE NEARER GALAXY", WARM)
+        copy(mut g, 112.0, 525.0, "590 million light-years away", 37.0)
+        leader(mut g, 548.0, 1338.0, 516.0, WARM)
+        label(mut g, 112.0, 661.0, "THE GALAXY IN THE RING", COOL)
+        copy(mut g, 112.0, 693.0, "4.42 billion light-years away", 37.0)
+        leader(mut g, 716.0, 1217.0, 682.0, COOL)
+    }
+    center(mut g, 1345.0, 1021.0, "ESA/Euclid/Euclid Consortium/NASA", HAZE, 22.0)
+}
+priv fn euclid_ui(mut s: State, mut g: stage.Gfx) {
+    if g.button("identify", stage.rect(112.0, 848.0, 394.0, 74.0), if s.identify { "Hide distances" } else { "Reveal distances" }, symbol: "eye") || g.in.hit(.Letter('e')) { s.identify = !s.identify }
+    if g.in.hit(.Letter('r')) { s.identify = false }
+    s.labels = std.f32.clamp(s.labels + g.dt * (if s.identify { 3.0 } else { -3.0 }), 0.0, 1.0)
+}

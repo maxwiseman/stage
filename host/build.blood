@@ -1,0 +1,85 @@
+/// Turning deck folders into libraries.
+namespace host
+
+/// Where things are. `root` is this repository and `deck` the folder being presented.
+pub struct Place { pub root: str, pub deck: str, pub name: str }
+
+pub fn Place.of(root: str, deck: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = std.sys.Fs.resolve(deck)?
+    let cut = (full.rfind("/") ?? 0) + 1
+    let tail: view str = full[cut..]
+    let name = tail.to_owned()
+    Place { root: root.clone(), deck: full, name }
+}
+pub fn Place.scratch(p: Place) -> str { "${p.root}/.stage/${p.name}" }
+
+/// A build that is running or has finished.
+pub struct Build { pub job: i32, pub out: str, pub log: str }
+
+/// Starts a build. `serial` keeps every library's file name unique, because a loaded one stays in use.
+pub fn Build.start(p: Place, slot: str, serial: u64, proposal: str) -> Build needs { Native, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = p.scratch()
+    std.sys.Fs.make_dir_all("$dir/lib")?
+    let out = "$dir/lib/$slot-$serial.dylib"
+    let log = "$dir/$slot.log"
+    let argv = "sh\n${p.root}/tools/build-deck.sh\n${p.root}\n${p.deck}\n$dir/work-$slot\n$out"
+    if proposal.len() > 0 { argv.push("\n$proposal") }
+    Build { job: Native.job_start(argv, p.root, log), out, log }
+}
+/// Loads a finished build. `.None` when it did not compile.
+pub fn Build.load(b: Build, p: Place, status: i32) -> Option<i32> needs { Native } {
+    if status != 0 { return .None }
+    let deck = Native.deck_load(b.out, p.deck)
+    if deck < 0 { .None } else { .Some(deck) }
+}
+pub fn Build.log_text(b: Build) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(b.log)? } catch { _ => "The build log could not be read." }
+}
+/// True when a deck built as `new` can go on from the running state of `old`: the state is described the same way,
+/// or has only had fields added at its end.
+pub fn carries_over(old: str, new: str) -> bool needs { std.sys.Fs } {
+    try { extends(std.sys.Fs.read_text("$old.layout")?, std.sys.Fs.read_text("$new.layout")?) } catch { _ => false }
+}
+priv fn extends(old: str, new: str) -> bool {
+    if old.len() == 0 { return false }
+    let kinds = new.split("typedef struct ")
+    for kind in old.split("typedef struct ") {
+        if kinds.contains(kind) { continue }
+        let name = kind.split(" ")[0].clone()
+        if !name.ends_with("_State") { return false }
+        let fields = kind.split("}")[0].clone()
+        let grown = false
+        for k in kinds { if k.starts_with(fields) { grown = true } }
+        if !grown { return false }
+    }
+    true
+}
+test "running state survives fields added at the end" {
+    let old = "typedef struct a_Hook {\n    float z;\n} a_Hook;\ntypedef struct a_State {\n    a_Hook hook;\n} a_State;\n"
+    let more = "typedef struct a_Hook {\n    float z;\n} a_Hook;\ntypedef struct a_New {\n    float q;\n} a_New;\ntypedef struct a_State {\n    a_Hook hook;\n    a_New new;\n} a_State;\n"
+    let other = "typedef struct a_Hook {\n    float y;\n} a_Hook;\ntypedef struct a_State {\n    a_Hook hook;\n} a_State;\n"
+    assert extends(old, old)
+    assert extends(old, more)
+    assert !extends(more, old)
+    assert !extends(old, other)
+}
+
+/// A number that changes whenever a source file in the deck or the toolkit does.
+pub fn fingerprint(p: Place) -> u64 needs { std.sys.Fs } {
+    let sum: u64 = 0
+    stamp(p.deck, 0, mut sum)
+    stamp("${p.root}/sdk", 0, mut sum)
+    sum
+}
+priv fn stamp(dir: str, depth: u64, mut sum: u64) needs { std.sys.Fs } {
+    if depth > 6 { return }
+    let list = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    for e in list {
+        if e.name.starts_with(".") || e.name == "proposals" { continue }
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir { stamp(path, depth + 1, mut sum) } else {
+            let ns = try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 }
+            sum = sum.rotate_left(7) ^ ns.to_u64() ^ stage.wire.id(path).to_u64()
+        }
+    }
+}

@@ -1,0 +1,117 @@
+/// A vote, then the answer: a left turn with nothing at the sides of the truck.
+namespace inertia
+
+/// The slide itself.
+fn guess_slide() -> stage.Slide<State> {
+    stage.Slide { key: "guess", title: "Which way will Duck go?", draw: guess_words, ui: .Some(guess_ui), scene: .Some(stage.Scene { tick: guess_tick, shot: guess_shot, set: guess_set }), notes: """
+        Take a vote with hands before you click. Click the answer most of the class picked.
+
+        Most people get this wrong the first time, and that is fine. The next slide shows why.
+        """ }
+}
+
+/// `pick`: 0 not yet, then 1 left, 2 stays, 3 right.
+@derive(Copy) @repr(C)
+pub struct Guess { pub pick: u32 = 0, pub d: f32 = 0.0, pub speed: f32 = 0.0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {}, pub done: f32 = 0.0, pub ax: f32 = 0.0, pub az: f32 = 0.0, pub ex: f32 = 0.0, pub ez: f32 = 0.0 }
+
+const GUESS_START: Pose = Pose { x: 150.0, z: 0.0 }
+fn guess_road() -> Vec<Leg> { [straight(17.0), bend(8.5, 90.0), straight(70.0)] }
+
+fn guess_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.guess
+    if begin || p.truck.x == 0.0 {
+        p = Guess { truck: GUESS_START, duck: place_on(GUESS_START, 0.0, BED_Y, -1.2) }
+        p.ax = 150.0
+        p.az = 2.0
+    }
+    if p.pick == 0 {
+        if in.hit(.Digit { n: 1 }) { p.pick = 1 }
+        if in.hit(.Digit { n: 2 }) { p.pick = 2 }
+        if in.hit(.Digit { n: 3 }) { p.pick = 3 }
+    }
+    let turning = p.d > 16.0 && p.done < 0.2
+    let (n, dt) = slices(in.dt * (if turning { 0.38 } else { 1.0 }))
+    if p.pick > 0 {
+        for _ in 0..n {
+            p.speed = if p.duck.off { std.f32.max(p.speed - 7.0 * dt, 0.0) } else { std.f32.min(p.speed + 3.4 * dt, 9.0) }
+            p.d += p.speed * dt
+            p.truck = along(GUESS_START, guess_road(), p.d, p.speed)
+            ride(mut p.duck, p.truck, bed(0.4, false), dt)
+        }
+        if p.duck.off && p.duck.y < 0.05 { p.done += in.dt }
+    }
+    let ax = (p.truck.x + p.duck.x) * 0.5
+    let az = (p.truck.z + p.duck.z) * 0.5 + 1.5
+    stage.chase(mut p.ax, ax, 0.25, in.dt)
+    stage.chase(mut p.az, az, 0.25, in.dt)
+    st.guess = p
+}
+fn guess_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let p = st.guess
+    // Step back at the end to fit both the truck and Duck in.
+    let back = stage.ease_in_out(stage.span(p.done, 0.0, 1.4)) * 7.0
+    let cam = stage.Camera { eye: stage.v3(p.ax - 1.0, 6.4 + back * 0.25, p.az - 15.5 - back), at: stage.v3(p.ax, 2.9, p.az + 1.0), fov: 38.0 }
+    stage.Shot { cam, focus: stage.v3(p.ax, 0.0, p.az + 2.0), reach: 20.0 }
+}
+/// Everything here that never moves.
+fn guess_place(mut s: stage.Space) {
+    road(mut s, "guess road", 6.4, line(Pose { x: 150.0, z: -40.0 }, [straight(57.0), bend(8.5, 90.0), straight(70.0)]))
+    for i in 0..26u32 {
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let z = i.to_f32() * 3.4 - 28.0
+        let x = 150.0 + side * ((if side > 0.0 { 15.0 } else { 8.0 }) + dice(i * 7 + 5) * 17.0)
+        // Keep trees off the road and out of Duck's way.
+        if !(side > 0.0 && z > 17.0 && z < 34.0) && !(z > 26.0 && z < 46.0 && x < 156.0 && x > 144.0) { tree(mut s, x, z, dice(i * 7 + 6), 0.9 + dice(i * 7 + 7) * 0.6) }
+    }
+    for i in 0..30u32 {
+        let a = along(GUESS_START, guess_road(), i.to_f32() * 2.0 - 8.0, 0.0)
+        let out = 4.7 + dice(i * 41 + 11) * 3.0
+        // On the left of the road, and past the bend. The right is where Duck lands.
+        verge(mut s, a.x + cos(a.yaw) * out, a.z - sin(a.yaw) * out, i * 41 + 7000)
+        if i < 10 { verge(mut s, a.x - cos(a.yaw) * out, a.z + sin(a.yaw) * out, i * 41 + 9000) }
+    }
+    house(mut s, 194.0, 60.0, 3.3, "red")
+    house(mut s, 139.0, 50.0, 2.7, "blue")
+}
+fn guess_set(st: State, mut s: stage.Space) {
+    let p = st.guess
+    truck_at(mut s, p.truck, Rig { steer: p.truck.spin * 0.35, roll_dist: p.d, sides: false, brakes: p.duck.off })
+    duck_at(mut s, p.duck, false)
+    if p.done == 0.0 && p.d > 14.0 { going(mut s, p.duck, 1.65) }
+    if p.pick == 0 {
+        // The plan: a painted arrow around the corner.
+        let paint = stage.Mat { color: stage.WHITE, rough: 0.9, glow: 0.15, casts: false }
+        s.mesh("turn arrow", stage.v3(0.0, 0.07, 0.0), math.Vec3.ONE, paint) { mut m =>
+            let pts: Vec<math.Vec3> = []
+            for i in 0..23 {
+                let a = along(GUESS_START, guess_road(), 9.0 + i.to_f32(), 0.0)
+                pts.push(stage.v3(a.x, 0.0, a.z))
+            }
+            m.ribbon(pts, 0.7)
+            let e = along(GUESS_START, guess_road(), 31.0, 0.0)
+            m.face(stage.v3(e.x, 0.0, e.z - 1.2), stage.v3(e.x, 0.0, e.z + 1.2), stage.v3(e.x + 2.0, 0.0, e.z + 0.05), stage.v3(e.x + 2.0, 0.0, e.z - 0.05))
+        }
+    }
+}
+fn guess_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.guess
+    if p.pick == 0 { headline(mut g, "The truck will turn left.\nWhich way will Duck go?", 92.0) }
+    if p.done > 0.5 {
+        g.fade(stage.span(p.done, 0.5, 0.3)) { mut g => headline(mut g, if p.pick == 3 { "You got it!\nOff the right side." } else { "Surprise!\nOff the right side." }, 92.0) }
+    }
+}
+fn guess_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.guess
+    let y = g.h - 172.0
+    if p.pick == 0 {
+        let w: f32 = 330.0
+        let x = g.w * 0.5 - w * 1.5 - 28.0
+        if g.button("left", stage.rect(x, y, w, 92.0), "Left", symbol: "arrow.left") { st.guess.pick = 1 }
+        if g.button("stay", stage.rect(x + w + 28.0, y, w, 92.0), "Stays put", symbol: "equal") { st.guess.pick = 2 }
+        if g.button("right", stage.rect(x + (w + 28.0) * 2.0, y, w, 92.0), "Right", symbol: "arrow.right") { st.guess.pick = 3 }
+    }
+    if p.done > 0.5 && g.button("guess again", stage.rect(g.w * 0.5 - 150.0, y, 300.0, 92.0), "Again", symbol: "arrow.counterclockwise") {
+        let duck = place_on(GUESS_START, 0.0, BED_Y, -1.2)
+        st.guess = Guess { truck: GUESS_START, duck, ax: 150.0, az: 2.0 }
+    }
+}

@@ -1,0 +1,23 @@
+namespace stage
+
+/// An sRGB colour with straight alpha, every channel 0..1.
+@derive(Copy, Eq) @repr(C)
+pub struct Color { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 1.0 }
+
+/// `stage.rgb(0xff8800)`.
+pub fn rgb(hex: u32) -> Color {
+    Color {
+        r: ((hex >> 16) & 255).to_f32() / 255.0
+        g: ((hex >> 8) & 255).to_f32() / 255.0
+        b: (hex & 255).to_f32() / 255.0
+    }
+}
+pub const WHITE: Color = Color { r: 1.0, g: 1.0, b: 1.0 }
+pub const BLACK: Color = Color {}
+pub const CLEAR: Color = Color { a: 0.0 }
+
+/// The same colour at `a` times its alpha.
+pub fn Color.fade(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+pub fn Color.mix(c: Color, to: Color, t: f32) -> Color {
+    Color { r: c.r + (to.r - c.r) * t, g: c.g + (to.g - c.g) * t, b: c.b + (to.b - c.b) * t, a: c.a + (to.a - c.a) * t }
+}

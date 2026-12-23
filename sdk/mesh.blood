@@ -1,0 +1,180 @@
+/// Building shapes out of triangles.
+namespace stage
+
+/// Triangles with a normal at every corner. Used inside `Space.mesh`.
+pub struct Mesh {
+    pub verts: Vec<f32> = []
+    pub index: Vec<u32> = []
+}
+
+pub fn Mesh.vert(mut m: Mesh, p: math.Vec3, n: math.Vec3) -> u32 {
+    let at = (m.verts.len() / 6).to_u32()
+    for v in [p.x, p.y, p.z, n.x, n.y, n.z] { m.verts.push(v) }
+    at
+}
+pub fn Mesh.tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    m.index.push(a)
+    m.index.push(b)
+    m.index.push(c)
+}
+/// A flat four-cornered face, corners in order around its edge, anticlockwise seen from the front.
+pub fn Mesh.face(mut m: Mesh, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3) {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let i = m.vert(a, n)
+    let j = m.vert(b, n)
+    let k = m.vert(c, n)
+    let l = m.vert(d, n)
+    m.tri(i, j, k)
+    m.tri(i, k, l)
+}
+/// Joins a grid of `rows` by `cols` vertices, stored row by row from `first`.
+pub fn Mesh.grid(mut m: Mesh, first: u32, rows: u32, cols: u32) {
+    for r in 0..(rows - 1) {
+        for c in 0..(cols - 1) {
+            let a = first + r * cols + c
+            m.tri(a, a + 1, a + cols)
+            m.tri(a + 1, a + cols + 1, a + cols)
+        }
+    }
+}
+/// Spins an outline around the y axis. Points are (radius, height) from bottom to top; `normals` match them.
+pub fn Mesh.lathe(mut m: Mesh, points: [math.Vec2], normals: [math.Vec2], around: u32) {
+    let first = (m.verts.len() / 6).to_u32()
+    for i in 0..points.len() {
+        for k in 0..(around + 1) {
+            let a = k.to_f32() / around.to_f32() * TAU
+            let s = std.f32.sin(a)
+            let c = std.f32.cos(a)
+            let _ = m.vert(v3(points[i].x * s, points[i].y, points[i].x * c), v3(normals[i].x * s, normals[i].y, normals[i].x * c))
+        }
+    }
+    m.grid(first, points.len().to_u32(), around + 1)
+}
+/// A flat strip along `line`, `width` across, facing up. Roads, rivers, trails.
+pub fn Mesh.ribbon(mut m: Mesh, line: [math.Vec3], width: f32) {
+    let first = (m.verts.len() / 6).to_u32()
+    let n = line.len()
+    if n < 2 { return }
+    for i in 0..n {
+        let a = line[if i == 0 { 0 } else { i - 1 }]
+        let b = line[if i + 1 == n { i } else { i + 1 }]
+        let d = b.sub(a).normalize_or_zero()
+        let side = v3(0.0 - d.z, 0.0, d.x).scale(width * 0.5)
+        let _ = m.vert(line[i].sub(side), math.Vec3.Y)
+        let _ = m.vert(line[i].add(side), math.Vec3.Y)
+    }
+    m.grid(first, n.to_u32(), 2)
+}
+/// Pulls a flat outline (x, y) into a solid `depth` thick, centred on z. The outline must be convex.
+pub fn Mesh.extrude(mut m: Mesh, outline: [math.Vec2], depth: f32) {
+    let n = outline.len()
+    if n < 3 { return }
+    let z = depth * 0.5
+    for i in 0..n {
+        let a = outline[i]
+        let b = outline[(i + 1) % n]
+        m.face(v3(a.x, a.y, 0.0 - z), v3(b.x, b.y, 0.0 - z), v3(b.x, b.y, z), v3(a.x, a.y, z))
+    }
+    for side in 0..2 {
+        let f: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let first = (m.verts.len() / 6).to_u32()
+        for p in outline { let _ = m.vert(v3(p.x, p.y, z * f), v3(0.0, 0.0, f)) }
+        for i in 2..n.to_u32() { m.tri(first, first + i - 1, first + i) }
+    }
+}
+
+pub fn Mesh.floor(mut m: Mesh) { m.face(v3(-0.5, 0.0, 0.5), v3(0.5, 0.0, 0.5), v3(0.5, 0.0, -0.5), v3(-0.5, 0.0, -0.5)) }
+
+pub fn Mesh.ball(mut m: Mesh, around: u32) {
+    let pts: Vec<math.Vec2> = []
+    let rows = around / 2
+    for i in 0..(rows + 1) {
+        let a = (i.to_f32() / rows.to_f32() - 0.5) * TAU * 0.5
+        pts.push(math.Vec2.new(std.f32.cos(a), std.f32.sin(a)))
+    }
+    m.lathe(pts, pts, around)
+}
+
+pub fn Mesh.cone(mut m: Mesh, low: f32, high: f32, h: f32) {
+    let pts: Vec<math.Vec2> = []
+    let nrm: Vec<math.Vec2> = []
+    let round = std.f32.min(0.08, std.f32.min(h, std.f32.max(low, high)) * 0.12)
+    let slope = math.Vec2.new(h, low - high).normalize_or_zero()
+    let y = h * 0.5
+    pts.push(math.Vec2.new(0.0, 0.0 - y))
+    nrm.push(math.Vec2.NEG_Y)
+    let rl = std.f32.min(round, low)
+    for i in 0..5 {
+        let u = i.to_f32() / 4.0
+        let n = math.Vec2.NEG_Y.lerp(slope, u).normalize_or_zero()
+        pts.push(math.Vec2.new(std.f32.max(low - rl, 0.0) + n.x * rl, 0.0 - y + rl + n.y * rl))
+        nrm.push(n)
+    }
+    let rh = std.f32.min(round, high)
+    for i in 0..5 {
+        let u = i.to_f32() / 4.0
+        let n = slope.lerp(math.Vec2.Y, u).normalize_or_zero()
+        pts.push(math.Vec2.new(std.f32.max(high - rh, 0.0) + n.x * rh, y - rh + n.y * rh))
+        nrm.push(n)
+    }
+    pts.push(math.Vec2.new(0.0, y))
+    nrm.push(math.Vec2.Y)
+    m.lathe(pts, nrm, 48)
+}
+
+pub fn Mesh.ring(mut m: Mesh, r: f32, tube: f32) {
+    let pts: Vec<math.Vec2> = []
+    let nrm: Vec<math.Vec2> = []
+    for i in 0..21 {
+        let a = i.to_f32() / 20.0 * TAU
+        let n = math.Vec2.new(std.f32.cos(a), std.f32.sin(a))
+        pts.push(math.Vec2.new(r + n.x * tube * 0.5, n.y * tube * 0.5))
+        nrm.push(n)
+    }
+    m.lathe(pts, nrm, 64)
+}
+
+/// A box whose edges and corners are rounded by `r`.
+pub fn Mesh.block(mut m: Mesh, size: math.Vec3, r: f32) {
+    let core = size.scale(0.5).sub(math.Vec3.splat(r))
+    // Each side is a grid whose points are pushed out from the inner core, which rounds the edges.
+    let steps: u32 = 5
+    let n = steps * 2
+    for side in 0..6u32 {
+        let first = (m.verts.len() / 6).to_u32()
+        for j in 0..n {
+            for i in 0..n {
+                let u = block_step(i, steps)
+                let v = block_step(j, steps)
+                let d = match side {
+                    0 => v3(1.0, v.0, 0.0 - u.0)
+                    1 => v3(-1.0, v.0, u.0)
+                    2 => v3(u.0, 1.0, 0.0 - v.0)
+                    3 => v3(u.0, -1.0, v.0)
+                    4 => v3(u.0, v.0, 1.0)
+                    _ => v3(0.0 - u.0, v.0, -1.0)
+                }
+                let c = match side {
+                    0 => v3(1.0, v.1, 0.0 - u.1)
+                    1 => v3(-1.0, v.1, u.1)
+                    2 => v3(u.1, 1.0, 0.0 - v.1)
+                    3 => v3(u.1, -1.0, v.1)
+                    4 => v3(u.1, v.1, 1.0)
+                    _ => v3(0.0 - u.1, v.1, -1.0)
+                }
+                let nrm = d.normalize_or_zero()
+                let _ = m.vert(core.mul(c).add(nrm.scale(r)), nrm)
+            }
+        }
+        m.grid(first, n, n)
+    }
+}
+/// For step `i` across a side: how far the normal leans, and which end of the core it belongs to.
+priv fn block_step(i: u32, steps: u32) -> (f32, f32) {
+    let k = steps - 1
+    if i < steps {
+        (0.0 - std.f32.tan((k - i).to_f32() / k.to_f32() * TAU / 8.0), -1.0)
+    } else {
+        (std.f32.tan((i - steps).to_f32() / k.to_f32() * TAU / 8.0), 1.0)
+    }
+}

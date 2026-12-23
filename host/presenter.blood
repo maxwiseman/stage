@@ -1,0 +1,168 @@
+/// The presenter's own window, drawn with the same toolkit as slides.
+namespace host
+
+pub struct Desk {
+    pub started: f32 = 0.0
+    pub scroll: f32 = 0.0
+    pub news: str = ""
+    pub news_at: f32 = -100.0
+    pub clock: str = ""
+    /// The question on show, and since when.
+    pub ask: str = ""
+    pub ask_at: f32 = 0.0
+    pub time: f32 = 0.0
+}
+
+/// Something for the presenter to say yes or no to.
+pub struct Ask {
+    pub id: str
+    pub tag: str
+    pub title: str
+    pub why: str
+    /// How many questions are waiting, this one included.
+    pub count: u64 = 1
+    /// There is a slide to look at already.
+    pub picture: bool = false
+    /// Answered with yes, and on its way in.
+    pub busy: bool = false
+}
+/// A slide being made, for the presenter to keep an eye on.
+pub struct Making { pub title: str, pub note: str, pub bar: f32 }
+
+/// Whether Return and Esc answer the question. Not in its first moments, so a key meant for the slides cannot
+/// answer something that appeared under it.
+pub fn Desk.listens(d: Desk, ask: Option<Ask>) -> bool {
+    if ask is .Some(a) { !a.busy && d.ask == a.id && d.time - d.ask_at > 0.6 } else { false }
+}
+
+/// What the presenter did this frame.
+@derive(Copy, Eq)
+pub enum Choice { Nothing, Accept, Decline }
+
+const INK: stage.Color = stage.Color { r: 0.93, g: 0.94, b: 0.95 }
+const DIM: stage.Color = stage.Color { r: 0.60, g: 0.62, b: 0.66 }
+const PAPER: stage.Color = stage.Color { r: 0.082, g: 0.086, b: 0.098 }
+const BLUE: stage.Color = stage.Color { r: 0.36, g: 0.66, b: 1.0 }
+const CARD: stage.Color = stage.Color { r: 0.135, g: 0.142, b: 0.16 }
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn minutes(t: f32) -> str {
+    let s = std.f32.max(t, 0.0).to_u64()
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+pub fn draw_desk(mut d: Desk, mut g: stage.Gfx, live: Meta, ask: Option<Ask>, making: Option<Making>, agents: u32, failed: bool) -> Choice {
+    let choice = Choice.Nothing
+    g.background(fill: PAPER)
+    let pad: f32 = 48.0
+    let side = std.f32.max(g.w * 0.31, 480.0)
+    let main = g.w - side - pad * 3.0
+    let top: f32 = 118.0
+
+    // Where we are, and for how long.
+    let elapsed = g.t - d.started
+    g.text(pad, 74.0, "${live.index + 1} of ${live.count}", size: 30.0, weight: 600.0, color: INK, anchor: .Middle)
+    g.text(pad + 126.0, 74.0, live.title, size: 30.0, color: DIM, anchor: .Middle)
+    let right = pad * 2.0 + main
+    g.text(right, 74.0, minutes(elapsed), size: 40.0, weight: 600.0, color: INK, anchor: .Middle, font: .Rounded)
+    if g.quiet_button("reset-clock", stage.rect(right + 130.0, 52.0, 120.0, 44.0), "Reset") { d.started = g.t }
+    g.text(g.w - pad, 74.0, d.clock, size: 30.0, color: DIM, align: .Right, anchor: .Middle)
+
+    // What the audience sees.
+    let shot_h = std.f32.min(main * 9.0 / 16.0, g.h * 0.56)
+    let shot = stage.rect(pad, top, shot_h * 16.0 / 9.0, shot_h)
+    g.show_view(shot, LIVE, 18.0)
+    if failed {
+        g.rect(stage.rect(shot.x, shot.y + shot.h - 64.0, shot.w, 64.0), fill: stage.rgb(0xb3261e), radius: 18.0)
+        g.text(shot.cx(), shot.y + shot.h - 32.0, "This slide stopped with an error. The last picture is still showing.", size: 24.0, weight: 600.0, align: .Center, anchor: .Middle)
+    }
+
+    // Notes, scrolled with the wheel.
+    let ny = top + shot_h + 44.0
+    let room = g.h - ny - 36.0
+    let look = stage.Type { size: 35.0, leading: 1.42, width: main, color: INK }
+    let tall = g.measure(live.notes, look).y
+    d.scroll = std.f32.clamp(d.scroll - g.in.wheel, 0.0, std.f32.max(tall - room, 0.0))
+    g.clip(stage.rect(pad, ny, main, room)) { mut g =>
+        if live.notes.len() == 0 { g.text(pad, ny, "No notes for this slide.", stage.Type { color: DIM, ..look }) }
+        g.text(pad, ny - d.scroll, live.notes, look)
+        // Fades out at the bottom while there is more to scroll to.
+        if tall - d.scroll > room + 4.0 { g.rect(stage.rect(pad, ny + room - 110.0, main, 110.0), fill: PAPER.fade(0.0), fill_to: .Some(PAPER)) }
+    }
+
+    // What comes next.
+    let small = side * 9.0 / 16.0
+    let nr = stage.rect(right, top, side, small)
+    if live.next.len() > 0 {
+        g.show_view(nr, NEXT, 14.0)
+        g.text(right, top + small + 20.0, "Next: ${live.next}", size: 26.0, color: DIM, width: side)
+    } else {
+        g.rect(nr, fill: CARD, radius: 14.0)
+        g.text(nr.cx(), nr.cy(), "Last slide", size: 28.0, color: DIM, align: .Center, anchor: .Middle)
+    }
+
+    // What the agent is doing, and what it asks.
+    d.time = g.t
+    let cy = top + small + 84.0
+    if making is .Some(w) {
+        let note = stage.Type { size: 24.0, color: DIM }
+        g.text(right, cy, "Making: ${w.title}", size: 26.0, color: INK, width: side)
+        let y = cy + g.measure("Making: ${w.title}", stage.Type { size: 26.0, width: side }).y + 8.0
+        g.text(right, y, w.note, note)
+        g.rect(stage.rect(right, y + 42.0, side, 6.0), fill: stage.WHITE.fade(0.12), radius: 3.0)
+        g.rect(stage.rect(right, y + 42.0, std.f32.max(side * w.bar, 6.0), 6.0), fill: BLUE, radius: 3.0)
+        cy = y + 76.0
+    }
+    if ask is .Some(a) {
+        if d.ask != a.id {
+            d.ask = a.id.clone()
+            d.ask_at = g.t
+        }
+        choice = draw_card(mut g, a, stage.rect(right, cy, side, g.h - cy - 36.0))
+    } else {
+        d.ask = ""
+        let fresh = g.t - d.news_at < 8.0
+        if making is .None || fresh {
+            let line = if fresh { d.news } else if agents > 0 { "The agent is listening" } else { "No agent connected" }
+            g.circle(right + 8.0, cy + 20.0, 7.0, fill: if agents > 0 { stage.rgb(0x34c759) } else { stage.rgb(0x5b5f68) })
+            g.text(right + 30.0, cy + 4.0, line, size: 26.0, color: DIM, width: side - 30.0)
+        }
+    }
+    choice
+}
+
+priv fn draw_card(mut g: stage.Gfx, p: Ask, room: stage.Rect) -> Choice {
+    let choice = Choice.Nothing
+    let in = 24.0f32
+    let w = room.w - in * 2.0
+    let thumb = if p.picture { std.f32.min(w * 9.0 / 16.0, std.f32.max(room.h - 330.0, 0.0)) } else { 0.0 }
+    let why = stage.Type { size: 25.0, leading: 1.32, width: w, color: DIM }
+    let title = stage.Type { size: 31.0, weight: 650.0, width: w, color: INK }
+    let th = g.measure(p.title, title).y
+    let wh = g.measure(p.why, why).y
+    let above = (if thumb > 110.0 { thumb + 20.0 } else { 0.0 }) + (if p.tag.len() > 0 { 36.0 } else { 0.0 })
+    let h = std.f32.min(in + above + th + 8.0 + wh + 24.0 + 58.0 + in, room.h)
+    g.rect(stage.rect(room.x, room.y, room.w, h), fill: CARD, radius: 22.0, border: 1.5, border_color: stage.WHITE.fade(0.08))
+    let y = room.y + in
+    if thumb > 110.0 {
+        let tw = thumb * 16.0 / 9.0
+        g.show_view(stage.rect(room.x + in + (w - tw) * 0.5, y, tw, thumb), PROPOSAL, 10.0)
+        y += thumb + 20.0
+    }
+    if p.tag.len() > 0 {
+        g.text(room.x + in, y, p.tag, size: 23.0, weight: 600.0, color: BLUE)
+        y += 36.0
+    }
+    g.text(room.x + in, y, p.title, title)
+    y += th + 8.0
+    let by = room.y + h - in - 58.0
+    g.clip(stage.rect(room.x, y, room.w, by - y - 8.0)) { mut g => g.text(room.x + in, y, p.why, why) }
+    if p.busy {
+        g.text(room.x + in, by + 29.0, "Adding it", size: 25.0, color: DIM, anchor: .Middle)
+        return choice
+    }
+    if g.main_button("accept", stage.rect(room.x + in, by, 190.0, 58.0), "Accept  ↵") { choice = .Accept }
+    if g.quiet_button("decline", stage.rect(room.x + in + 206.0, by, 130.0, 58.0), "Cancel") { choice = .Decline }
+    if p.count > 1 { g.text(room.x + room.w - in, by + 29.0, "1 of ${p.count}", size: 24.0, color: DIM, align: .Right, anchor: .Middle) }
+    choice
+}

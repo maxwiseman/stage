@@ -1,0 +1,45 @@
+/// The numbers shared with `host/native/stage.h`. Decks never need this file.
+namespace stage.wire
+
+pub const META: f32 = 1.0
+pub const MEASURE: f32 = 2.0
+pub const RECT: f32 = 10.0
+pub const ARC: f32 = 11.0
+pub const LINE: f32 = 12.0
+pub const TRI: f32 = 13.0
+pub const TEXT: f32 = 14.0
+pub const SYMBOL: f32 = 15.0
+pub const IMAGE: f32 = 16.0
+pub const LAYER: f32 = 17.0
+pub const SHADER: f32 = 18.0
+pub const CLIP: f32 = 20.0
+pub const UNCLIP: f32 = 21.0
+pub const VIEW: f32 = 22.0
+pub const SCENE: f32 = 30.0
+pub const MESH: f32 = 31.0
+pub const LIGHT: f32 = 32.0
+pub const MESHDATA: f32 = 33.0
+pub const TEXT3: f32 = 34.0
+pub const PANEL: f32 = 35.0
+pub const SCENE_END: f32 = 36.0
+pub const MODEL: f32 = 37.0
+pub const GRASS: f32 = 38.0
+pub const LAYER_BEGIN: f32 = 40.0
+pub const LAYER_END: f32 = 41.0
+pub const CONTROL: f32 = 50.0
+pub const GLASS: f32 = 51.0
+pub const GLASS_END: f32 = 52.0
+
+/// Ids travel as `f32`, which is exact up to 24 bits.
+pub fn id(s: str) -> u32 {
+    let h: u64 = 1469598103934665603
+    for i in 0..s.len() { h = ((h ^ s.byte(i).to_u64()) & 0xffff_ffff_ffff) * 16777 % 0x1_0000_0000_0000 }
+    let v = ((h >> 20) ^ h) & 0xff_ffff
+    if v == 0 { 1 } else { v.to_u32() }
+}
+
+@derive(Copy) @repr(C)
+pub struct Ctl { pub id: u32 = 0, pub value: f32 = 0.0, pub event: u32 = 0 }
+
+@derive(Copy) @repr(C)
+pub struct Measure { pub id: u32 = 0, pub w: f32 = 0.0, pub h: f32 = 0.0 }

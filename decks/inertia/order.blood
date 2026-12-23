@@ -1,0 +1,16 @@
+/// The running order, one slide a line. The app adds a line here when you accept a suggested slide, so keep it
+/// to one `name_slide()` per line, where `name` is the slide's key with `_` for `-`.
+namespace inertia
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        hook_slide()
+        stop_slide()
+        guess_slide()
+        above_slide()
+        push_slide()
+        space_slide()
+        game_slide()
+        belt_slide()
+    ]
+}

@@ -1,0 +1,77 @@
+/// Real AppKit views placed over the drawing. Draw them in a slide's `ui`, not in `draw`. The app fades each one
+/// in when it first appears and out when it is no longer drawn, so never fade or move them yourself. A control takes the current value and returns the new
+/// one, so the deck's state stays the only truth: `s.speed = g.slider("speed", r, s.speed, 0.0, 1.0)`.
+namespace stage
+
+/// What a control reports: whether it was used this frame, and its value if so.
+@derive(Copy)
+priv struct Used { yes: bool = false, value: f32 = 0.0 }
+
+priv fn used(g: Gfx, id: u32) -> Used {
+    for i in 0..g.in.n_ctl.to_u64() { if g.in.ctl[i].id == id { return Used { yes: true, value: g.in.ctl[i].value } } }
+    Used {}
+}
+priv fn control(mut g: Gfx, name: str, kind: f32, r: Rect, value: f32, lo: f32, hi: f32, label: str, p: ButtonStyle) -> Used {
+    let id = stage.wire.id(name)
+    let m = origin(g, r.x, r.y)
+    // The app does the fading, so inside a faded group a control is either there or not.
+    if m.alpha < 0.6 { return Used {} }
+    let (la, ln) = keep_text(mut g, label)
+    let (sa, sn) = keep_text(mut g, p.symbol)
+    emit(mut g, stage.wire.CONTROL, [
+        id.to_f32(), kind, m.tx, m.ty, r.w * m.a, r.h * m.d, value, lo, hi, la, ln, sa, sn,
+        p.tint.r, p.tint.g, p.tint.b, p.tint.a, if p.disabled { 1.0 } else { 0.0 },
+    ])
+    used(g, id)
+}
+
+/// Extras for buttons. `symbol` is an SF Symbol name shown before the label.
+pub struct ButtonStyle { pub symbol: str = "", pub tint: Color = stage.CLEAR, pub disabled: bool = false }
+
+/// A glass push button. True on the frame it is clicked.
+pub fn Gfx.button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
+    control(mut g, name, 0.0, r, 0.0, 0.0, 1.0, label, p).yes
+}
+/// The one main action on a slide: glass filled with `tint`.
+pub fn Gfx.main_button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
+    control(mut g, name, 1.0, r, 0.0, 0.0, 1.0, label, p).yes
+}
+/// A button with no background until the pointer is over it.
+pub fn Gfx.quiet_button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
+    control(mut g, name, 5.0, r, 0.0, 0.0, 1.0, label, p).yes
+}
+/// `label` is what VoiceOver says.
+pub fn Gfx.slider(mut g: Gfx, name: str, r: Rect, value: f32, lo: f32, hi: f32, label: str = "", tint: Color = stage.CLEAR) -> f32 {
+    let u = control(mut g, name, 2.0, r, value, lo, hi, label, ButtonStyle { tint })
+    if u.yes { u.value } else { value }
+}
+/// Side by side choices, one per line of `labels`. Returns the chosen index.
+pub fn Gfx.segments(mut g: Gfx, name: str, r: Rect, labels: str, chosen: u32) -> u32 {
+    let u = control(mut g, name, 3.0, r, chosen.to_f32(), 0.0, 1.0, labels, ButtonStyle {})
+    if u.yes { u.value.to_u32() } else { chosen }
+}
+/// A switch, centred in `r`. `label` is only what VoiceOver says, so draw the words beside it.
+pub fn Gfx.toggle(mut g: Gfx, name: str, r: Rect, on: bool, label: str = "") -> bool {
+    let u = control(mut g, name, 4.0, r, if on { 1.0 } else { 0.0 }, 0.0, 1.0, label, ButtonStyle {})
+    if u.yes { u.value > 0.5 } else { on }
+}
+
+/// `dark` picks glass meant for white text; `clear` is the see-through variant.
+@derive(Copy)
+pub struct Glass { pub radius: f32 = 32.0, pub dark: bool = true, pub clear: bool = false, pub tint: Color = stage.CLEAR }
+
+/// A panel of Liquid Glass over everything drawn so far. What `body` draws sits on the glass, crisp:
+/// `g.glass("card", r, radius: 40.0) { mut g => ... }`. Controls may be placed over it too.
+pub fn Gfx.glass(mut g: Gfx, name: str, r: Rect, p: Glass, body: (mut Gfx) -> ()) {
+    let m = origin(g, r.x, r.y)
+    if m.alpha < 0.6 { return }
+    emit(mut g, stage.wire.GLASS, [
+        stage.wire.id(name).to_f32(), m.tx, m.ty, r.w * m.a, r.h * m.d, p.radius * m.a, p.tint.r, p.tint.g, p.tint.b, p.tint.a,
+        if p.clear { 1.0 } else { 0.0 }, if p.dark { 1.0 } else { 0.0 },
+    ])
+    let old = g.xf
+    g.xf = Xf { alpha: 1.0, ..old }
+    body(mut g)
+    g.xf = old
+    emit(mut g, stage.wire.GLASS_END, [])
+}

@@ -3,3 +3,5 @@ Stage
 Stage.app/
 proposal.json
 preview*.png
+.stage/
+!/stage

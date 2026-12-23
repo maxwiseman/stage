@@ -1,0 +1,36 @@
+/// Behind a black hole. All distances in the close-up model are in Schwarzschild radii.
+namespace lensing
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub view: View = View {}
+    pub departure: View = View {}
+    pub shown: u32 = 0
+    pub leaving: u32 = 0
+    pub opacity: f32 = 1.0
+    pub outgoing: f32 = 1.0
+    pub aim: f32 = 3.65
+    pub trace: bool = false
+    pub traced: f32 = 0.0
+    pub offset: f32 = 0.62
+    pub align: bool = true
+    pub identify: bool = false
+    pub labels: f32 = 0.0
+    pub elevation: f32 = 11.0
+    pub curved: bool = true
+    pub answer: u32 = 0
+    pub auto_trace: bool = true
+    pub manual_align: bool = false
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides = order()
+    s.nav.step(slides, mut g)
+    if !s.nav.covered() { direct(mut s, slides, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

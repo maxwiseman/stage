@@ -1,0 +1,295 @@
+/// 2D drawing. Every call draws on top of what came before it.
+namespace stage
+
+/// A rectangle by its top left corner.
+@derive(Copy, Eq) @repr(C)
+pub struct Rect { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+pub fn Rect.inset(r: Rect, d: f32) -> Rect { Rect { x: r.x + d, y: r.y + d, w: r.w - d * 2.0, h: r.h - d * 2.0 } }
+pub fn Rect.cx(r: Rect) -> f32 { r.x + r.w * 0.5 }
+pub fn Rect.cy(r: Rect) -> f32 { r.y + r.h * 0.5 }
+
+/// How a filled shape looks. `fill_to` makes a gradient along `angle` (radians, 0 is left to right).
+@derive(Copy)
+pub struct Paint {
+    pub fill: Color = stage.WHITE
+    pub fill_to: Option<Color> = .None
+    pub angle: f32 = 1.5707964
+    pub radius: f32 = 0.0
+    pub border: f32 = 0.0
+    pub border_color: Color = stage.CLEAR
+    /// Softens the edge into a blur this wide, for shadows and glows.
+    pub blur: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center, Right }
+@derive(Copy, Eq)
+pub enum Anchor { Top, Middle, Baseline }
+
+/// `.System` is SF Pro. `.Named("Avenir Next")` uses any installed family.
+@derive(Copy)
+pub enum Font { System, Rounded, Serif, Mono, Named { family: view str } }
+
+priv fn font_name(f: Font) -> view str {
+    match f { .System => "", .Rounded => "rounded", .Serif => "serif", .Mono => "mono", .Named(family) => family }
+}
+
+/// How text looks.
+@derive(Copy)
+pub struct Type {
+    pub size: f32 = 40.0
+    pub weight: f32 = 400.0
+    pub color: Color = stage.WHITE
+    pub font: Font = .System
+    pub align: Align = .Left
+    pub anchor: Anchor = .Top
+    /// Wraps at this width; 0 keeps one line.
+    pub width: f32 = 0.0
+    pub leading: f32 = 1.15
+    /// Extra space between letters as a fraction of `size`, so -0.02 is a little tighter.
+    pub tracking: f32 = 0.0
+}
+
+/// A 2D transform: `x' = a x + c y + tx`, `y' = b x + d y + ty`.
+@derive(Copy)
+priv struct Xf { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, tx: f32 = 0.0, ty: f32 = 0.0, alpha: f32 = 1.0 }
+
+/// The canvas for one frame.
+pub struct Gfx {
+    pub in: Input
+    pub w: f32
+    pub h: f32
+    pub t: f32
+    pub dt: f32
+    priv xf: Xf = Xf {}
+    priv words: Vec<f32> = []
+    priv bytes: std.bytes.Bytes
+    priv sent: Vec<u32> = []
+}
+
+pub fn Gfx.new(input: Input) -> Gfx {
+    let words = Vec.with_capacity<f32>(16384)
+    Gfx { in: input, w: input.w, h: input.h, t: input.t, dt: input.dt, words: move words, bytes: std.bytes.Bytes.with_capacity(8192) }
+}
+
+/// Hands the frame to the app. Returns how much was written; a frame that does not fit is dropped whole.
+pub fn Gfx.finish(g: Gfx, mut words: [f32], mut text: [u8], mut out: Out) {
+    let n = g.words.len()
+    let m = g.bytes.len()
+    if n > words.len() || m > text.len() { return }
+    for i in 0..n { words[i] = g.words[i] }
+    let b = g.bytes.view_of()
+    for i in 0..m { text[i] = b[i] }
+    out.words = n.to_u32()
+    out.text = m.to_u32()
+}
+pub fn Gfx.words_view(g: Gfx) -> [f32] { g.words.view_of() }
+pub fn Gfx.text_view(g: Gfx) -> [u8] { g.bytes.view_of() }
+
+priv fn emit(mut g: Gfx, code: f32, args: [f32]) {
+    g.words.push(code)
+    g.words.push(args.len().to_f32())
+    for a in args { g.words.push(a) }
+}
+/// Stores `s` and returns where, as two numbers for a command.
+priv fn keep_text(mut g: Gfx, s: str) -> (f32, f32) {
+    let at = g.bytes.len()
+    g.bytes.push_str(s)
+    (at.to_f32(), s.len().to_f32())
+}
+/// The current transform with its origin moved to `x, y`.
+priv fn origin(g: Gfx, x: f32, y: f32) -> Xf {
+    let m = g.xf
+    Xf { tx: m.a * x + m.c * y + m.tx, ty: m.b * x + m.d * y + m.ty, ..m }
+}
+
+/// Where a group goes.
+@derive(Copy)
+pub struct Place { pub x: f32 = 0.0, pub y: f32 = 0.0, pub angle: f32 = 0.0, pub scale: f32 = 1.0, pub alpha: f32 = 1.0 }
+
+/// Draws `body` moved, turned, scaled and faded: `g.group(x: 960.0, y: 540.0, scale: 1.2) { mut g => ... }`.
+pub fn Gfx.group(mut g: Gfx, p: Place, body: (mut Gfx) -> ()) {
+    let old = g.xf
+    let m = origin(g, p.x, p.y)
+    let c = std.f32.cos(p.angle) * p.scale
+    let s = std.f32.sin(p.angle) * p.scale
+    g.xf = Xf { a: m.a * c + m.c * s, b: m.b * c + m.d * s, c: m.c * c - m.a * s, d: m.d * c - m.b * s, tx: m.tx, ty: m.ty, alpha: m.alpha * p.alpha }
+    if g.xf.alpha > 0.002 { body(mut g) }
+    g.xf = old
+}
+/// Draws `body` faded to `alpha`.
+pub fn Gfx.fade(mut g: Gfx, alpha: f32, body: (mut Gfx) -> ()) { g.group(Place { alpha }, body) }
+/// Draws `body` only inside `r`. Rotation is ignored.
+pub fn Gfx.clip(mut g: Gfx, r: Rect, body: (mut Gfx) -> ()) {
+    let m = origin(g, r.x, r.y)
+    emit(mut g, stage.wire.CLIP, [m.tx, m.ty, r.w * m.a, r.h * m.d])
+    body(mut g)
+    emit(mut g, stage.wire.UNCLIP, [])
+}
+
+/// Fills the whole canvas.
+pub fn Gfx.background(mut g: Gfx, p: Paint) { g.rect(stage.rect(0.0, 0.0, g.w, g.h), p) }
+
+pub fn Gfx.rect(mut g: Gfx, r: Rect, p: Paint) {
+    let m = origin(g, r.x + r.w * 0.5, r.y + r.h * 0.5)
+    let a = p.fill
+    let b = p.fill_to ?? p.fill
+    let e = p.border_color
+    let k = m.alpha
+    emit(mut g, stage.wire.RECT, [
+        m.a, m.b, m.c, m.d, m.tx, m.ty, r.w, r.h, p.radius,
+        a.r, a.g, a.b, a.a * k, b.r, b.g, b.b, b.a * k, p.angle,
+        p.border, e.r, e.g, e.b, e.a * k, p.blur,
+    ])
+}
+pub fn Gfx.circle(mut g: Gfx, x: f32, y: f32, r: f32, p: Paint) {
+    g.rect(stage.rect(x - r, y - r, r * 2.0, r * 2.0), Paint { radius: r, ..p })
+}
+/// A soft shadow for a shape at `r`. Draw it first.
+pub fn Gfx.shadow(mut g: Gfx, r: Rect, radius: f32, blur: f32, color: Color) {
+    g.rect(r, Paint { fill: color, radius, blur })
+}
+/// Part of a ring. `start` is clockwise from 12 o'clock; both angles are radians.
+pub fn Gfx.arc(mut g: Gfx, x: f32, y: f32, r: f32, thick: f32, start: f32, sweep: f32, color: Color) {
+    if sweep <= 0.0 { return }
+    let m = origin(g, x, y)
+    emit(mut g, stage.wire.ARC, [m.a, m.b, m.c, m.d, m.tx, m.ty, r + thick * 0.5, thick, start, sweep, color.r, color.g, color.b, color.a * m.alpha])
+}
+pub fn Gfx.line(mut g: Gfx, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, color: Color) {
+    let a = origin(g, x0, y0)
+    let b = origin(g, x1, y1)
+    let k = std.f32.sqrt(std.f32.abs(a.a * a.d - a.b * a.c))
+    emit(mut g, stage.wire.LINE, [a.tx, a.ty, b.tx, b.ty, thick * k, color.r, color.g, color.b, color.a * a.alpha])
+}
+/// A line of dashes. Change `phase` over time to make it march.
+pub fn Gfx.dashes(mut g: Gfx, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, dash: f32, gap: f32, phase: f32, color: Color) {
+    let len = std.f32.hypot(x1 - x0, y1 - y0)
+    let step = dash + gap
+    if len < 0.01 || step < 1.0 { return }
+    let at = std.f32.rem_euclid(phase, step) - step
+    while at < len {
+        let a = std.f32.clamp(at, 0.0, len) / len
+        let b = std.f32.clamp(at + dash, 0.0, len) / len
+        if b > a { g.line(stage.mix(x0, x1, a), stage.mix(y0, y1, a), stage.mix(x0, x1, b), stage.mix(y0, y1, b), thick, color) }
+        at += step
+    }
+}
+/// A connected line through `pts`, with round joints.
+pub fn Gfx.path(mut g: Gfx, pts: [math.Vec2], thick: f32, color: Color) {
+    let n = pts.len()
+    if n < 2 { return }
+    for i in 1..n { g.line(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick, color) }
+}
+/// A filled shape with no dents. For anything else, draw several.
+pub fn Gfx.polygon(mut g: Gfx, pts: [math.Vec2], color: Color) {
+    let n = pts.len()
+    if n < 3 { return }
+    let a = origin(g, pts[0].x, pts[0].y)
+    for i in 2..n {
+        let b = origin(g, pts[i - 1].x, pts[i - 1].y)
+        let c = origin(g, pts[i].x, pts[i].y)
+        emit(mut g, stage.wire.TRI, [a.tx, a.ty, b.tx, b.ty, c.tx, c.ty, color.r, color.g, color.b, color.a * a.alpha])
+    }
+}
+/// A line with an arrowhead at its second end.
+pub fn Gfx.arrow(mut g: Gfx, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, color: Color) {
+    let len = std.f32.hypot(x1 - x0, y1 - y0)
+    if len < 1.0 { return }
+    let ux = (x1 - x0) / len
+    let uy = (y1 - y0) / len
+    let head = std.f32.min(thick * 3.2, len)
+    let bx = x1 - ux * head
+    let by = y1 - uy * head
+    if len > head { g.line(x0, y0, bx, by, thick, color) }
+    let half = head * 0.62
+    g.polygon([math.Vec2.new(x1, y1), math.Vec2.new(bx - uy * half, by + ux * half), math.Vec2.new(bx + uy * half, by - ux * half)], color)
+}
+
+priv fn align_num(a: Align) -> f32 { match a { .Left => 0.0, .Center => 1.0, .Right => 2.0 } }
+priv fn anchor_num(a: Anchor) -> f32 { match a { .Top => 0.0, .Middle => 1.0, .Baseline => 2.0 } }
+
+/// Draws `s` with its anchor point at `x, y`.
+pub fn Gfx.text(mut g: Gfx, x: f32, y: f32, s: str, p: Type) {
+    if s.len() == 0 { return }
+    let m = origin(g, x, y)
+    let (at, n) = keep_text(mut g, s)
+    let (fa, fnn) = keep_text(mut g, font_name(p.font))
+    let c = p.color
+    emit(mut g, stage.wire.TEXT, [
+        m.a, m.b, m.c, m.d, m.tx, m.ty, p.size, p.weight, align_num(p.align), p.width, p.leading, p.tracking,
+        c.r, c.g, c.b, c.a * m.alpha, at, n, fa, fnn, anchor_num(p.anchor),
+    ])
+}
+/// The size `s` takes up, for placing things around it.
+pub fn Gfx.measure(mut g: Gfx, s: str, p: Type) -> math.Vec2 {
+    if s.len() == 0 { return math.Vec2.ZERO }
+    let id = stage.wire.id("$s|${font_name(p.font)}|${(p.size * 16.0).to_u32()}|${p.weight.to_u32()}|${(p.width * 4.0).to_u32()}|${(p.leading * 100.0).to_u32()}|${(p.tracking * 1000.0 + 1000.0).to_u32()}")
+    for i in 0..g.in.n_measure.to_u64() {
+        if g.in.measure[i].id == id { return math.Vec2.new(g.in.measure[i].w, g.in.measure[i].h) }
+    }
+    let (at, n) = keep_text(mut g, s)
+    let (fa, fnn) = keep_text(mut g, font_name(p.font))
+    emit(mut g, stage.wire.MEASURE, [id.to_f32(), p.size, p.weight, p.width, p.leading, p.tracking, at, n, fa, fnn])
+    math.Vec2.new(p.size * 0.55 * n, p.size * p.leading)
+}
+/// An SF Symbol centred on `x, y`.
+pub fn Gfx.symbol(mut g: Gfx, x: f32, y: f32, name: str, size: f32, color: Color, weight: f32 = 600.0) {
+    let m = origin(g, x, y)
+    let (at, n) = keep_text(mut g, name)
+    emit(mut g, stage.wire.SYMBOL, [m.a, m.b, m.c, m.d, m.tx, m.ty, size, weight, color.r, color.g, color.b, color.a * m.alpha, at, n])
+}
+/// A picture file, by its path from the deck's folder. `fit` keeps its proportions inside `r`.
+pub fn Gfx.image(mut g: Gfx, r: Rect, path: str, radius: f32 = 0.0, fit: bool = true) {
+    let m = origin(g, r.cx(), r.cy())
+    let (at, n) = keep_text(mut g, path)
+    emit(mut g, stage.wire.IMAGE, [m.a, m.b, m.c, m.d, m.tx, m.ty, r.w, r.h, radius, m.alpha, if fit { 1.0 } else { 0.0 }, at, n])
+}
+
+/// Draws `body` into an offscreen picture `w` by `h` instead of the screen. Show it afterwards with
+/// `show_layer`, on a panel in a 3D scene, or through a `shader`. This is how a whole slide becomes a
+/// page that can fold, shatter or fly away.
+pub fn Gfx.layer(mut g: Gfx, name: str, w: f32, h: f32, body: (mut Gfx) -> ()) {
+    emit(mut g, stage.wire.LAYER_BEGIN, [stage.wire.id(name).to_f32(), w, h])
+    let old = g.xf
+    g.xf = Xf {}
+    body(mut g)
+    g.xf = old
+    emit(mut g, stage.wire.LAYER_END, [])
+}
+pub fn Gfx.show_layer(mut g: Gfx, r: Rect, name: str, radius: f32 = 0.0) {
+    let m = origin(g, r.cx(), r.cy())
+    emit(mut g, stage.wire.LAYER, [m.a, m.b, m.c, m.d, m.tx, m.ty, r.w, r.h, radius, m.alpha, stage.wire.id(name).to_f32()])
+}
+/// Another deck's picture. Only the presenter window has any.
+pub fn Gfx.show_view(mut g: Gfx, r: Rect, which: u32, radius: f32) {
+    let m = origin(g, r.cx(), r.cy())
+    emit(mut g, stage.wire.VIEW, [m.a, m.b, m.c, m.d, m.tx, m.ty, r.w, r.h, radius, m.alpha, which.to_f32()])
+}
+
+/// Fills `r` with a Metal shader. `source` defines
+/// `float4 shade(float2 uv, float2 px, constant Frame &f, texture2d<float> a, texture2d<float> b)`
+/// returning premultiplied sRGB. `f` has `size`, `time` and your numbers in `p[0]` to `p[15]`; `a` and
+/// `b` are the named layers, sampled with `smp`.
+pub fn Gfx.shader(mut g: Gfx, r: Rect, source: str, params: [f32], a: str = "", b: str = "") {
+    let m = origin(g, r.cx(), r.cy())
+    let (at, n) = keep_text(mut g, source)
+    let v = [0.0f32; 29]
+    v[0] = m.a
+    v[1] = m.b
+    v[2] = m.c
+    v[3] = m.d
+    v[4] = m.tx
+    v[5] = m.ty
+    v[6] = r.w
+    v[7] = r.h
+    v[8] = at
+    v[9] = n
+    v[10] = stage.wire.id(a).to_f32()
+    v[11] = stage.wire.id(b).to_f32()
+    v[12] = g.t
+    for i in 0..params.len() { if i < 16 { v[13 + i] = params[i] } }
+    emit(mut g, stage.wire.SHADER, v)
+}

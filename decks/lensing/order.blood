@@ -1,0 +1,15 @@
+namespace lensing
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        behind_slide()
+        gas_slide()
+        ray_slide()
+        paths_slide()
+        ring_slide()
+        euclid_slide()
+        disk_slide()
+        shadow_slide()
+        compare_slide()
+    ]
+}

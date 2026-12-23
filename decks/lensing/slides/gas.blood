@@ -1,0 +1,14 @@
+namespace lensing
+
+fn gas_slide() -> stage.Slide<State> {
+    stage.Slide { key: "gas", title: "What’s glowing?", draw: gas, notes: """
+        Watch the camera rise. Gas heats up as it spirals inward. That hot gas shines.
+        The event horizon is a one-way boundary. Light reaches us from outside it. The shadow we see looks larger than the horizon itself.
+        """ }
+}
+priv fn gas(mut s: State, mut g: stage.Gfx) {
+    chapter(mut g, 217.0, "THE ACCRETION DISK")
+    heading(mut g, 106.0, 275.0, "What’s glowing?", 94.0)
+    copy(mut g, 112.0, 447.0, "Hot gas orbits the black hole\nin a thin, bright disk.")
+    copy(mut g, 112.0, 617.0, "Light that crosses the\nevent horizon can’t escape.")
+}

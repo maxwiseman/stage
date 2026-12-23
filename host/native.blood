@@ -1,0 +1,65 @@
+namespace host
+
+pub const LIVE: u32 = 0
+pub const NEXT: u32 = 1
+pub const PROPOSAL: u32 = 2
+pub const UI: u32 = 3
+
+/// `native/host.m`.
+pub extern service Native {
+    fn init() -> i32 = "sg_init"
+    fn open(title: [u8], presenter: u32, foreground: u32) = "sg_open"
+    fn poll() -> i32 = "sg_poll"
+    fn deck_load(path: [u8], dir: [u8]) -> i32 = "sg_deck_load"
+    fn view_deck(view: u32, deck: i32, keep: u32) = "sg_view_deck"
+    fn view_copy(to: u32, from: u32, same: u32) = "sg_view_copy"
+    fn view_send(view: u32, go: u32, hits: u32) = "sg_view_send"
+    fn view_step(view: u32, dt: f32, aspect: f32, keys: u32, letters: u32) -> i32 = "sg_view_step"
+    fn view_control(view: u32, id: u32, value: f32) = "sg_view_control"
+    fn view_click(view: u32, x: f32, y: f32) = "sg_view_click"
+    fn view_render(view: u32, height: u32) = "sg_view_render"
+    fn view_png(view: u32, height: u32, path: [u8]) -> i32 = "sg_view_png"
+    fn view_meta(view: u32, mut nums: [f32], mut text: [u8]) -> u64 = "sg_view_meta"
+    fn draft(on: u32, after: u32, done: u32, progress: f32, left: f32, text: [u8]) = "sg_draft"
+    fn view_failed(view: u32) -> i32 = "sg_view_failed"
+    fn ui_input(mut in: stage.Input) = "sg_ui_input"
+    fn ui_commit(words: [f32], text: [u8], height: u32) -> i32 = "sg_ui_commit"
+    fn ui_keys(pending: u32) -> u32 = "sg_ui_keys"
+    fn job_start(argv: [u8], cwd: [u8], log: [u8]) -> i32 = "sg_job_start"
+    fn job_poll(job: i32) -> i32 = "sg_job_poll"
+    fn job_wait(job: i32) -> i32 = "sg_job_wait"
+    fn agent_listen(path: [u8]) -> i32 = "sg_agent_listen"
+    fn agent_send(to: i32, line: [u8]) = "sg_agent_send"
+    fn agent_next(mut out: [u8], mut who: i32) -> i64 = "sg_agent_next"
+    fn agent_alive(who: i32) -> i32 = "sg_agent_alive"
+    fn agent_count() -> u32 = "sg_agent_count"
+    fn agent_bridge(path: [u8]) -> i32 = "sg_agent_bridge"
+    fn agent_ask(path: [u8], line: [u8], id: [u8], mut out: [u8], mut got: u64) -> i32 = "sg_agent_ask"
+    fn window_id(view: u32) -> u32 = "sg_window_id"
+}
+
+/// What a deck last said about its place.
+pub struct Meta {
+    pub index: u64 = 0
+    pub count: u64 = 0
+    pub key: u32 = 0
+    pub title: str = ""
+    pub notes: str = ""
+    pub next: str = ""
+    /// The key as the deck wrote it.
+    pub name: str = ""
+}
+pub fn meta(view: u32) -> Meta needs { Native } {
+    let nums = [0.0f32; 7]
+    let buf: Vec<u8> = std.Vec.filled<u8>(65536, 0)
+    let n = Native.view_meta(view, mut nums, mut buf)
+    let a = nums[3].to_u64()
+    let b = a + nums[4].to_u64()
+    let c = b + nums[5].to_u64()
+    let bytes = buf.view_of()
+    Meta {
+        index: nums[0].to_u64(), count: nums[1].to_u64(), key: nums[2].to_u32()
+        title: std.text.from_utf8_lossy(bytes[0..a]), notes: std.text.from_utf8_lossy(bytes[a..b]), next: std.text.from_utf8_lossy(bytes[b..c])
+        name: std.text.from_utf8_lossy(bytes[c..n])
+    }
+}

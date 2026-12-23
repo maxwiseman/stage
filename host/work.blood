@@ -1,0 +1,87 @@
+/// Slides an agent is still making. It offers one before starting, and once the presenter says yes, a
+/// placeholder with the steps and a bar sits in the talk until the real one is ready.
+namespace host
+
+@derive(Copy, Eq)
+pub enum Phase {
+    /// Waiting for the presenter's answer.
+    Asked
+    /// Its stand-in is in the talk.
+    Showing
+    /// The talk has moved on. It will be suggested once it is finished.
+    Passed
+}
+pub struct Work {
+    pub id: str
+    pub title: str
+    pub why: str
+    pub from: i32
+    pub after: Vec<str>
+    pub tasks: Vec<str>
+    pub done: u64 = 0
+    /// How far along it is when the agent says so itself, below 0 to go by the steps.
+    pub told: f32 = -1.0
+    /// Seconds the agent expects it to take, below 0 when it has not said.
+    pub eta: f32 = -1.0
+    pub due: f32 = -1.0
+    pub bar: f32 = 0.0
+    pub phase: Phase = .Asked
+    /// The slide its stand-in comes after.
+    pub spot: str = ""
+}
+
+/// Moves the bar on. Between reports it creeps through the step under way without ever finishing it.
+pub fn Work.creep(mut w: Work, dt: f32) {
+    let n = std.f32.max(w.tasks.len().to_f32(), 1.0)
+    let floor = if w.told >= 0.0 { w.told } else { w.done.to_f32() / n }
+    let hope = std.f32.min(floor + 0.85 / n, 1.0)
+    if w.bar < floor { w.bar += (floor - w.bar) * std.f32.min(dt * 5.0, 1.0) }
+    if w.bar < hope { w.bar += (hope - w.bar) * std.f32.min(dt * 0.18, 1.0) }
+}
+/// Seconds left, or below 0 when there is nothing honest to say.
+pub fn Work.left(w: Work, now: f32) -> f32 {
+    if w.due < 0.0 || now > w.due + 10.0 { -1.0 } else { std.f32.max(w.due - now, 0.0) }
+}
+pub fn Work.expect(mut w: Work, eta: f32, now: f32) {
+    w.eta = eta
+    w.due = if eta < 0.0 { -1.0 } else { now + eta }
+}
+/// Its title and then its steps, one a line, as `stage.Draft` wants them.
+pub fn Work.text(w: Work) -> str {
+    let all = std.text.replace(w.title, "\n", " ")
+    for t in w.tasks { all.push("\n${std.text.replace(t, "\n", " ")}") }
+    all
+}
+pub fn find_work(all: Vec<Work>, id: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The stand-in as the deck last heard of it.
+pub struct Standin {
+    /// As in `stage.Draft`.
+    pub on: u32 = 0
+    pub spot: str = ""
+    pub text: str = ""
+    pub done: u32 = 0
+    pub bar: f32 = 0.0
+    pub left: f32 = -1.0
+    /// The deck has been told about it.
+    pub told: bool = false
+}
+pub fn Standin.follow(mut d: Standin, w: Work, now: f32) {
+    d.on = 1
+    d.spot = w.spot.clone()
+    d.text = w.text()
+    d.done = w.done.to_u32()
+    d.bar = w.bar
+    d.left = w.left(now)
+}
+test "the bar waits at the step under way" {
+    let w = Work { id: "a", title: "A", why: "", from: 0, after: [], tasks: ["one".clone(), "two".clone()] }
+    for _ in 0..6000 { w.creep(0.016) }
+    assert w.bar > 0.3 && w.bar < 0.5
+    w.done = 2
+    for _ in 0..600 { w.creep(0.016) }
+    assert w.bar > 0.99
+}

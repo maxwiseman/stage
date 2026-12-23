@@ -1,0 +1,69 @@
+/// The idea in one sentence, and why it matters: a belt is the push that stops you.
+namespace inertia
+
+/// The slide itself.
+fn belt_slide() -> stage.Slide<State> {
+    stage.Slide { key: "belt", title: "Inertia", draw: belt_words, scene: .Some(stage.Scene { tick: belt_tick, shot: belt_shot, set: belt_set }), notes: """
+        Read the sentence together.
+
+        Ask: when the car stops fast, what stops you? The seat belt is the push that stops you gently, so the windshield does not have to.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Belt { pub clock: f32 = 0.0, pub z: f32 = 0.0, pub speed: f32 = 0.0, pub lean: f32 = 0.0, pub lean_v: f32 = 0.0, pub gone: f32 = 0.0 }
+
+const BELT_X: f32 = -40.0
+const BELT_Z: f32 = 170.0
+const LAP: f32 = 8.0
+
+fn belt_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.belt
+    if begin { p = Belt { clock: if in.preview() { 4.2 } else { 0.0 }, z: if in.preview() { 0.0 } else { -27.0 }, speed: if in.preview() { 0.0 } else { 10.0 } } }
+    let (n, dt) = slices(in.dt)
+    for _ in 0..n {
+        p.clock += dt
+        if p.clock > LAP { p = Belt { z: -27.0, speed: 10.0 } }
+        let was = p.speed
+        // Drive in, brake hard, wait, drive off.
+        if p.clock < 5.6 && p.z > -5.6 { p.speed = std.f32.max(p.speed - 9.0 * dt, 0.0) }
+        if p.clock > 5.6 { p.speed = std.f32.min(p.speed + 7.0 * dt, 14.0) }
+        p.z += p.speed * dt
+        p.gone += p.speed * dt
+        // Duck tips forward against the stretchy belt, which pulls it back.
+        let slowing = (was - p.speed) / dt
+        p.lean_v += (slowing * 5.0 - p.lean * 130.0 - p.lean_v * 11.0) * dt
+        p.lean += p.lean_v * dt
+    }
+    st.belt = p
+}
+fn belt_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let cam = stage.Camera { eye: stage.v3(BELT_X - 13.5, 3.4, BELT_Z + 3.4), at: stage.v3(BELT_X, 2.9, BELT_Z - 0.4), fov: 34.0 }
+    stage.Shot { cam, focus: stage.v3(BELT_X, 0.0, BELT_Z), reach: 18.0 }
+}
+/// Everything here that never moves.
+fn belt_place(mut s: stage.Space) {
+    road(mut s, "belt road", 6.4, straight_line(BELT_X, BELT_Z - 90.0, BELT_Z + 90.0))
+    for i in 0..22u32 { tree(mut s, BELT_X + 12.0 + dice(i + 1000) * 18.0, BELT_Z - 40.0 + i.to_f32() * 3.8, dice(i + 1020), 0.9 + dice(i + 1040) * 0.6) }
+    for i in 0..36u32 { verge(mut s, BELT_X + (if i % 3 == 0 { -1.0 } else { 1.0 }) * (4.7 + dice(i * 41 + 12) * 4.0), BELT_Z - 36.0 + i.to_f32() * 2.0, i * 41 + 11000) }
+}
+fn belt_set(st: State, mut s: stage.Space) {
+    let p = st.belt
+    s.group(x: BELT_X, z: BELT_Z + p.z) { mut s =>
+        truck(mut s, Rig { roll_dist: p.gone, sides: false, dip: p.lean * 0.12, brakes: p.clock > 2.0 && p.clock < 5.6 })
+        s.group(y: BED_Y, z: -1.25) { mut s =>
+            let seat = stage.Mat { color: BLUE, rough: 0.5 }
+            s.block(stage.v3(0.0, 0.12, 0.0), stage.v3(1.2, 0.24, 1.15), 0.08, seat)
+            s.group(z: -0.62, pitch: -0.12) { mut s => s.block(stage.v3(0.0, 0.85, 0.0), stage.v3(1.2, 1.5, 0.24), 0.1, seat) }
+            s.group(y: 0.2, z: 0.02, pitch: p.lean) { mut s =>
+                duck(mut s, false)
+                s.group(y: 0.37, z: -0.04, pitch: -0.1, sx: 0.46, sz: 0.59) { mut s => s.ring(math.Vec3.ZERO, 1.0, 0.09, stage.matte(INK)) }
+            }
+            for k in 0..2 { s.rod(stage.v3(if k == 0 { 0.5 } else { -0.5 }, 0.22, -0.45), stage.v3(if k == 0 { 0.44 } else { -0.44 }, 0.55, -0.02 + p.lean * 0.4), 0.05, stage.matte(INK)) }
+        }
+    }
+}
+fn belt_words(mut st: State, mut g: stage.Gfx) {
+    g.text(96.0, 70.0, "Things keep doing what they're doing\nuntil something pushes them.", size: 88.0, weight: 900.0, font: .Rounded, color: INK, leading: 1.02, tracking: -0.02)
+    g.text(96.0, 268.0, "That's inertia. A seat belt is the push that stops you.", size: 44.0, weight: 700.0, font: .Rounded, color: INK.fade(0.8))
+}

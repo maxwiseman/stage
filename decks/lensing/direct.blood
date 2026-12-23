@@ -1,0 +1,128 @@
+namespace lensing
+
+/// The disk stays in the same sky while we move the camera or back away to a diagram.
+@derive(Copy) @repr(C)
+pub struct View {
+    pub x: f32 = 1320.0
+    pub y: f32 = 540.0
+    pub scale: f32 = 44.0
+    pub elevation: f32 = 15.0
+    pub roll: f32 = 0.0
+    pub disk: f32 = 0.0
+    pub bend: f32 = 1.0
+    pub tag: f32 = 0.0
+}
+
+priv fn destination(s: State, key: str) -> View {
+    if key == "behind" { return View { x: 1370.0, y: 548.0, scale: 99.0, elevation: 9.0, roll: -0.21, disk: 1.0 } }
+    if key == "gas" { return View { x: 1355.0, scale: 54.0, elevation: 62.0, roll: -0.21, disk: 1.0 } }
+    if key == "disk" {
+        return View { x: 1340.0, y: 525.0, scale: 73.0, elevation: s.elevation, disk: 1.0, tag: 1.0, bend: if s.curved { 1.0 } else { 0.0 } }
+    }
+    View {}
+}
+
+priv fn blend(a: View, b: View, t: f32) -> View {
+    if t >= 1.0 { return b }
+    View {
+        x: stage.mix(a.x, b.x, t), y: stage.mix(a.y, b.y, t), scale: stage.mix(a.scale, b.scale, t),
+        elevation: stage.mix(a.elevation, b.elevation, t), roll: stage.mix(a.roll, b.roll, t),
+        disk: stage.mix(a.disk, b.disk, t), bend: stage.mix(a.bend, b.bend, t), tag: stage.mix(a.tag, b.tag, t)
+    }
+}
+
+fn fit(w: f32) -> f32 { std.f32.min(1.0, w / 1920.0) }
+priv fn picture(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    let k = fit(g.w)
+    let draw = slide.draw
+    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k, alpha: s.opacity) { mut g =>
+        draw(mut s, mut g)
+    }
+}
+priv fn controls(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    let k = fit(g.w)
+    let ready = s.nav.from == 0 && !s.nav.waiting
+    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k) { mut g =>
+        stage.show_ui(mut s, slide, ready, mut g)
+    }
+}
+
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    let i = s.nav.index(all)
+    // Stage gives each preview its own copy of the live state. Match the controls to the reveal.
+    if g.in.preview() {
+        s.aim = AIM
+        s.trace = true
+        s.traced = 1.0
+        s.offset = 0.0
+        s.identify = true
+        s.labels = 1.0
+        s.elevation = 11.0
+        s.curved = true
+        s.answer = 0
+    }
+    let end = destination(s, all[i].key)
+    if s.nav.fresh() {
+        // A second key press can land anywhere in a tilt or a fade. Keep the actual pose and ink.
+        s.leaving = s.shown
+        s.outgoing = s.opacity
+        s.departure = s.view
+    }
+    let live = s.nav.from == 0
+    if live {
+        // Comparing straight and curved paths animates the deflection, while the angle slider stays direct.
+        let bend = s.view.bend
+        s.view = end
+        if !g.in.preview() && !s.nav.fresh() && all[i].key == "disk" {
+            stage.chase(mut bend, end.bend, 0.65, g.dt)
+            if std.f32.abs(end.bend - bend) > 0.001 { s.view.bend = bend }
+        }
+        s.shown = s.nav.at
+        s.opacity = 1.0
+    } else {
+        let duration = if end.disk + s.departure.disk > 1.9 { 1.5 } else { 0.75 }
+        let t = s.nav.progress(duration)
+        s.view = blend(s.departure, end, t * t * (3.0 - 2.0 * t))
+        if s.leaving == s.nav.at {
+            s.opacity = stage.mix(s.outgoing, 1.0, stage.ease_out(t))
+        } else if t < 0.4 {
+            s.opacity = s.outgoing * (1.0 - stage.span(t, 0.0, 0.4))
+        } else {
+            s.shown = s.nav.at
+            s.opacity = stage.ease_out(stage.span(t, 0.4, 0.6))
+        }
+        if t >= 1.0 { s.nav.arrive() }
+    }
+    sky(s.view, mut g, if s.shown == stage.wire.id("ring") { s.opacity } else { 0.0 }, s.offset)
+    let place = s.nav
+    place.at = s.shown
+    picture(mut s, all[place.index(all)], mut g)
+    controls(mut s, all[i], mut g)
+}
+
+priv fn step_demo(mut s: State, dt: f32, hits: u32) {
+    let route: Vec<stage.Slide<State>> = [behind_slide(), gas_slide(), ray_slide()]
+    let g = stage.Gfx.new(stage.Input { dt, hits })
+    s.nav.step(route, mut g)
+    direct(mut s, route, mut g)
+}
+
+test "redirecting a tilt carries the visible disk and title through a reversal" {
+    let s = State {}
+    step_demo(mut s, 0.016, 0)
+    step_demo(mut s, 0.016, stage.key_bit(.Right))
+    step_demo(mut s, 0.22, 0)
+    let before = s.view
+    let ink = s.opacity
+    assert before.elevation > 9.0 && before.elevation < 62.0
+    step_demo(mut s, 0.016, stage.key_bit(.Right))
+    assert s.nav.at == stage.wire.id("ray") && s.shown == stage.wire.id("behind")
+    assert s.view.elevation == before.elevation && s.view.scale == before.scale && s.opacity == ink
+    step_demo(mut s, 0.12, 0)
+    let disk = s.view.disk
+    step_demo(mut s, 0.016, stage.key_bit(.Left))
+    assert disk > 0.0 && disk < 1.0 && s.view.disk == disk
+    step_demo(mut s, 1.6, 0)
+    assert s.nav.from == 0 && s.shown == stage.wire.id("gas")
+    assert s.view.elevation == 62.0 && s.opacity == 1.0
+}

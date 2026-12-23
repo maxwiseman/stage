@@ -1,0 +1,97 @@
+# Writing decks
+
+Read the [Stage Slides skill](.agents/skills/stage-slides/SKILL.md) before creating, editing, reviewing or debugging slides. Keep it up to date in the same change whenever the SDK, deck conventions or verification workflow changes. When you encounter a recurring issue, record the symptom, how to reproduce it, the cause if known, and a prevention or regression check. Update existing guidance rather than appending a work log, and distinguish known issues from verified fixes.
+
+A deck is a Blood package in `decks/<name>` that depends on `stage` (the `sdk/` folder). Copy the shape of `decks/inertia`: `package.blood`, `deck.blood` with the state and three exported functions, `order.blood` with the running order, and one file per slide in `slides/`.
+
+Load the Blood skill before writing Blood. Doc comments in `sdk/*.blood` are the reference for the toolkit.
+
+## How a deck runs
+
+Every frame, the app calls `deck_frame(state, input)` and the deck draws the whole picture again. Nothing is kept except the state struct.
+
+- State is one `@derive(Copy) @repr(C)` struct of plain numbers, bools and fixed arrays. No `str`, `Vec` or pointers.
+- The deck owns its place in the talk (`stage.Nav`) and draws its own transitions, so a change between slides can be anything, including a 3D flight. See `decks/inertia/direct.blood`.
+- Move things with `g.dt`, never by counting frames. Do physics in small fixed steps.
+- New state goes at the end of the struct. Then a rebuilt deck carries on where it was; any other change to the struct starts every slide afresh.
+- When `g.in.preview()` is true, the slide is in a presenter thumbnail. Show its most telling moment.
+
+The canvas is always 1080 units tall and `g.w` wide (1920 at 16:9). In 3D, `+y` is up.
+
+## What there is
+
+| Need | Use |
+| --- | --- |
+| Shapes, text, SF Symbols, images | `g.rect`, `g.circle`, `g.path`, `g.arrow`, `g.text`, `g.symbol`, `g.image` |
+| Liquid Glass and native controls | `g.glass`, `g.button`, `g.main_button`, `g.slider`, `g.segments`, `g.toggle` |
+| 3D with light, shadow and solid type | `g.scene` with `model`, `block`, `ball`, `can`, `arrow`, `text`, `mesh`, `lawn`, `lamp` |
+| A slide as a picture inside 3D | `g.layer`, then `panel` in a scene |
+| Custom effects | `g.shader` with Metal source |
+| Motion | `stage.span`, `ease_*`, `chase`, `Spring`, and the `motion`, `noise` and `math` packages |
+
+Use the native control or glass before drawing an imitation.
+
+## A slide
+
+A slide is one function, `fn <key>_slide() -> stage.Slide<State>` with `_` for `-`, and one line in `order.blood`:
+
+```
+stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .Some(stop_ui),
+    scene: .Some(stage.Scene { tick: stop_tick, shot: stop_shot, set: stop_set }) }
+```
+
+- `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
+- `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
+- A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
+- Give a scene its own spot, away from its neighbours in the running order.
+
+The placeholder for a slide still being made comes from the toolkit and looks the same in every deck: `s.nav.covered()` and `s.nav.curtain(mut g)` in `deck.blood`.
+
+## Controls go in `ui`
+
+`ui` is the slide's glass and native controls. The deck calls `stage.show_ui` once per frame, for the slide being shown, and says when it is ready for controls.
+
+The app fades each control in when it first appears and out when it is no longer drawn, whatever the picture behind is doing. So do not draw controls inside a transition, move them, or fade them yourself.
+
+## Keys
+
+The arrow keys, Space, Return and Page Up and Down always change slides. Steer games with WASD: `g.in.steer()` reads A and D.
+
+## Make 3D look good
+
+- Place real models with `s.model("models/truck.glb", "wheel")` instead of building things from blocks and balls. `decks/inertia/models/make.py` makes this deck's with Blender. Any tool that exports `.glb` works, and a changed file reloads while presenting.
+- Give surfaces a reason to look real: `mottle` for ground and roads, `soft` for leaves and rubber, `coat` for car paint.
+- `s.lawn` grows grass everywhere except through things marked `bare`.
+- `Camera.blur` around 3 separates the subject from what is behind it.
+- Keep headlines over sky or open ground, not over trees.
+- Prefer one world with a place for each slide, and fly between them.
+
+## Check your work
+
+```sh
+./stage check decks/inertia
+./stage shot decks/inertia /tmp/a.png "go stop, wait 2, use brake, wait 1"
+blood check && blood test
+```
+
+`shot` plays the deck off screen and saves a picture. Look at it. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
+
+`blood check` accepts a few things the build does not, so always run `./stage check` or `shot` too. Blood 0.0.19 also reuses old code when only the order of similar calls changed. `stage` always builds decks from nothing, which avoids that.
+
+## Blood habits that matter here
+
+- Labels at the end of a call fill the options struct: `g.text(x, y, "Hi", size: 60.0, font: .Rounded)`.
+- `tracking` is a fraction of the text size: `-0.02`, not `-1.5`.
+- Vectors have methods, not operators: `a.add(b.scale(2.0))`.
+- If the compiler reports `UseUninit` or `LenderKilled` around a closure that captures the state, move that call into its own function.
+- `Space.mesh` caches by name. Put anything that changes the shape in the name.
+- A list of slides must come from a function, not a `const`.
+
+## Good slides
+
+- One idea each, and few words. Details go in `notes`, which only the presenter sees.
+- Let people do something: press, drag, predict, play.
+- Simulate honestly. In `decks/inertia/physics.blood` only friction, the truck's sides and gravity ever change Duck's motion.
+- Keep a slide's `key` once it has been shown. It is how the app keeps its place.
+
+To suggest slides during a talk, see [docs/agent-protocol.md](docs/agent-protocol.md).

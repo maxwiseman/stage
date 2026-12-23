@@ -1,0 +1,58 @@
+/// A question from the class: what if Duck was glued down?
+namespace inertia
+
+fn glue_slide() -> stage.Slide<State> {
+    stage.Slide { key: "glue", title: "What if Duck was glued down?", draw: glue_words, scene: .Some(stage.Scene { tick: glue_tick, shot: glue_shot, set: glue_set }), notes: """
+        Now something does hold Duck. The red arrow is the glue pushing Duck into each bend.
+
+        Ask: what does that job when you are in a car? (The seat, the belt, and the door.)
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Glue { pub z: f32 = 0.0, pub gone: f32 = 0.0 }
+
+const GLUE_SPEED: f32 = 8.0
+
+fn glue_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.glue
+    let step = GLUE_SPEED * in.dt
+    p.z += cos(heading(p.z)) * step
+    p.gone += step
+    // Never during a flight, which would see the jump.
+    if p.z > WAVE && st.nav.from == 0 {
+        p.z -= WAVE
+        st.drift += WAVE
+    }
+    st.glue = p
+}
+/// How fast the truck is turning, to the left when positive.
+priv fn glue_turn(z: f32) -> f32 { (heading(z + 0.05) - heading(z - 0.05)) * 10.0 * cos(heading(z)) * GLUE_SPEED }
+fn glue_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let z = st.glue.z
+    let x = winding(z) * 0.7
+    let cam = stage.Camera { eye: stage.v3(x - 5.5, 4.0, z + 11.5), at: stage.v3(x, 3.3, z), fov: 34.0 }
+    stage.Shot { cam, focus: stage.v3(x, 0.0, z), reach: 18.0 }
+}
+fn glue_set(st: State, mut s: stage.Space) {
+    let z = st.glue.z
+    let turn = glue_turn(z)
+    s.group(x: winding(z), z: z, yaw: heading(z)) { mut s =>
+        truck(mut s, Rig { steer: turn * 0.35, roll_dist: st.glue.gone, lean: turn * 0.035 })
+        s.group(y: ROOF_Y, z: 0.55) { mut s =>
+            // The glue, squeezed out all round.
+            for i in 0..11u32 {
+                let a = i.to_f32() / 11.0 * stage.TAU
+                s.ball(stage.v3(sin(a) * 0.5, 0.02, cos(a) * 0.62), 0.13 + dice(i + 1300) * 0.08, stage.Mat { color: stage.WHITE, rough: 0.15, coat: 1.0 })
+            }
+            duck(mut s, false)
+            // The push that turns Duck, as long as it is strong.
+            let push = turn * 2.6
+            if std.f32.abs(push) > 0.25 { s.arrow(stage.v3(0.0, 1.75, 0.0), stage.v3(push, 1.75, 0.0), 0.12, stage.Mat { color: RED, rough: 0.6, glow: 0.35, casts: false }) }
+        }
+    }
+}
+fn glue_words(mut st: State, mut g: stage.Gfx) {
+    headline(mut g, "What if Duck\nwas glued down?", 92.0)
+    g.text(98.0, 290.0, "The glue pushes Duck into every bend.", size: 42.0, weight: 700.0, font: .Rounded, color: INK.fade(0.8))
+}

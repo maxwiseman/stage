@@ -1,0 +1,30 @@
+namespace lensing
+
+fn compare_slide() -> stage.Slide<State> {
+    stage.Slide { key: "compare", title: "Where did the light start?", draw: compare, ui: .Some(compare_ui), notes: """
+        Vote A or B, then press that key. R resets. A shows light from a distant galaxy. B shows hot gas near M87*.
+        Light can take more than one path to us. That’s how we see behind a black hole even though nothing inside escapes.
+        """ }
+}
+
+priv fn compare(mut s: State, mut g: stage.Gfx) {
+    let answer = s.answer
+    chapter(mut g, 81.0, if answer == 0 { "TWO TELESCOPE VIEWS" } else if answer == 1 { "CORRECT   /   EUCLID" } else { "B SHOWS HOT GAS   /   LOOK AT A" })
+    heading(mut g, 105.0, 125.0, if answer == 0 { "Which ring is a background galaxy?" } else { "In A, one galaxy bends light from another." }, 80.0)
+    field_of_view(mut g, 516.0, 552.0, 279.0, true)
+    field_of_view(mut g, 1404.0, 552.0, 279.0, false)
+    if answer != 0 {
+        center(mut g, 516.0, 907.0, "A   /   A galaxy behind NGC 6505", COOL, 36.0)
+        center(mut g, 1404.0, 907.0, "B   /   Gas orbiting M87*", WARM, 36.0)
+    }
+    g.text(110.0, 1002.0, "ESA/Euclid/Euclid Consortium/NASA", size: 22.0, color: HAZE)
+    g.text(1810.0, 1002.0, "EHT Collaboration", align: .Right, size: 22.0, color: HAZE)
+}
+priv fn compare_ui(mut s: State, mut g: stage.Gfx) {
+    if s.answer == 0 {
+        if g.button("euclid-ring", stage.rect(364.0, 884.0, 304.0, 74.0), "A   /   Euclid") || g.in.hit(.Letter('a')) { s.answer = 1 }
+        if g.button("eht-ring", stage.rect(1252.0, 884.0, 304.0, 74.0), "B   /   EHT") || g.in.hit(.Letter('b')) { s.answer = 2 }
+    } else {
+        if g.button("retry", stage.rect(829.0, 970.0, 262.0, 66.0), "Try again", symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r')) { s.answer = 0 }
+    }
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Builds the app when needed, then runs it. See README.md.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+export STAGE_ROOT="$here"
+mkdir -p "$here/.stage"
+# The first run downloads the toolkit's Blood packages, pinned by package.lock.
+[ -f "$here/.stage/fetched" ] || { (cd "$here" && blood --no-color pkg fetch) >&2 && touch "$here/.stage/fetched"; }
+(cd "$here" && blood --no-color build host.main -o "$here/.stage/stage" >"$here/.stage/app.log" 2>&1) || { cat "$here/.stage/app.log" >&2; exit 1; }
+exec "$here/.stage/stage" "$@"

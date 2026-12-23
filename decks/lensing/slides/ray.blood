@@ -1,0 +1,89 @@
+namespace lensing
+
+fn ray_slide() -> stage.Slide<State> {
+    stage.Slide { key: "ray", title: "Bending a ray", draw: ray, ui: .Some(ray_ui), notes: """
+        The dashes show the path without gravity. Aim closer with A or the slider. The bend gets stronger.
+        Try Loop, then move left a little. The ray crosses the gold horizon. D moves out. R resets. Dots show which way light travels.
+        """ }
+}
+
+const AIM: f32 = 3.65
+const CX: f32 = 1275.0
+const CY: f32 = 562.0
+const UNIT: f32 = 73.0
+
+/// Integrate in fixed angle steps from the incoming asymptote. The moving highlights
+/// indicate travel direction. Their speed is illustrative.
+priv fn orbit(mut g: stage.Gfx, impact: f32) -> bool {
+    let h: f32 = 0.01
+    let u: f32 = 0.0
+    let prev = 0.0 - std.f32.sin(h) / impact
+    let x = CX - 900.0
+    let y = CY - impact * UNIT
+    let dist: f32 = 0.0
+    let phase = std.f32.rem_euclid(g.t * 235.0, 356.0)
+    let started = false
+    for j in 1..1650 {
+        let angle = j.to_f32() * h
+        let next = 2.0 * u - prev + h * h * (1.5 * u - 1.0) * u
+        if next <= 0.0 { return false }
+        prev = u
+        u = next
+        let r = UNIT / next
+        if r > 950.0 { continue }
+        let nx = CX - std.f32.cos(angle) * r
+        let ny = CY - std.f32.sin(angle) * r
+        if started {
+            let len = std.f32.hypot(nx - x, ny - y)
+            let pulse = std.f32.rem_euclid(phase - dist, 356.0)
+            let ink = stage.span(x, 688.0, 78.0)
+            if ink > 0.0 {
+                g.line(x, y, nx, ny, 13.0, COOL.fade(0.073 * ink))
+                g.line(x, y, nx, ny, 3.3, COOL.fade(0.97 * ink))
+                if pulse < len && len > 0.0 {
+                    glow(mut g, stage.mix(x, nx, pulse / len), stage.mix(y, ny, pulse / len), 8.0, COOL.fade(ink))
+                }
+            }
+            dist += len
+        }
+        started = true
+        x = nx
+        y = ny
+        if next >= 1.0 { return true }
+    }
+    // Exactly critical rays linger on the unstable circular orbit.
+    impact < 2.598076
+}
+
+priv fn ray(mut s: State, mut g: stage.Gfx) {
+    let b = s.aim
+    for i in 2..9 {
+        g.arc(CX, CY, UNIT * i.to_f32(), 1.4, 0.0, stage.TAU, HAZE.fade(0.19 - i.to_f32() * 0.019))
+    }
+    let high = CY - UNIT * b
+    g.dashes(CX, high, 1870.0, high, 2.5, 12.0, 11.0, 0.0, HAZE.fade(0.67))
+    center(mut g, 1650.0, high - 36.0, "Without gravity", HAZE, 27.0)
+    let caught = orbit(mut g, b)
+    hole(mut g, CX, CY, UNIT)
+    center(mut g, CX, CY, "Black\nhole", PAPER, 26.0)
+    chapter(mut g, 156.0, "GRAVITATIONAL LENSING")
+    heading(mut g, 106.0, 212.0, "Will the light\nget away?", 90.0)
+    copy(mut g, 112.0, 453.0, "Mass curves spacetime.\nLight follows that curve.", 38.0)
+    label(mut g, 112.0, 639.0, if caught { "CAPTURED" } else { "ESCAPES" }, if caught { WARM } else { COOL })
+    copy(mut g, 112.0, 687.0, if caught { "The ray crosses the horizon." } else { "The ray bends and flies past." }, 32.0)
+    center(mut g, 157.0, 779.0, "Closer", HAZE, 28.0)
+    center(mut g, 557.0, 779.0, "Farther", HAZE, 28.0)
+}
+priv fn ray_ui(mut s: State, mut g: stage.Gfx) {
+    s.aim = g.slider("aim", stage.rect(116.0, 803.0, 484.0, 56.0), s.aim, 0.6, 5.8, "Passing distance", COOL)
+    s.aim = std.f32.clamp(s.aim + g.in.steer() * g.dt * 1.3, 0.6, 5.8)
+    if g.button("loop", stage.rect(111.0, 893.0, 210.0, 68.0), "Loop", symbol: "arrow.trianglehead.clockwise") || g.in.hit(.Letter('l')) { s.aim = 2.6005 }
+    if g.button("reset-ray", stage.rect(345.0, 893.0, 210.0, 68.0), "Reset", symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r')) { s.aim = AIM }
+}
+
+test "rays on opposite sides of the capture threshold" {
+    let g = stage.Gfx.new(stage.Input {})
+    assert orbit(mut g, 2.597)
+    assert !orbit(mut g, 2.6005)
+    assert !orbit(mut g, AIM)
+}

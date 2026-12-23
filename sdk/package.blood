@@ -1,0 +1,10 @@
+/// Everything a slide can draw with.
+Package {
+    name: "stage"
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+    ]
+}

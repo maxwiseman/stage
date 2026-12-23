@@ -1,0 +1,149 @@
+/// Motion for things riding on a moving truck. Everything is worked out as seen from the ground: Duck has
+/// a velocity of its own, and only friction, the truck's sides and gravity ever change it. That is the
+/// whole lesson, so nothing here ever pushes Duck sideways to make a corner look right.
+///
+/// It is a simple model: Duck is a sliding point with a size, friction does not depend on speed, and air
+/// does nothing.
+namespace inertia
+
+pub const GRAVITY: f32 = 9.8
+
+/// A truck's position and motion on flat ground.
+@derive(Copy) @repr(C)
+pub struct Pose { pub x: f32 = 0.0, pub z: f32 = 0.0, pub yaw: f32 = 0.0, pub speed: f32 = 0.0, pub spin: f32 = 0.0 }
+
+/// Something riding, in ground coordinates.
+@derive(Copy) @repr(C)
+pub struct Rider {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub vz: f32 = 0.0
+    pub yaw: f32 = 0.0
+    /// It has left the truck.
+    pub off: bool = false
+    /// It is pressed against a side.
+    pub held: bool = false
+}
+
+/// The rider's place as seen from the truck: `x` to the left, `z` forwards.
+pub fn local_of(r: Rider, t: Pose) -> math.Vec2 {
+    let dx = r.x - t.x
+    let dz = r.z - t.z
+    math.Vec2.new(dx * cos(t.yaw) - dz * sin(t.yaw), dx * sin(t.yaw) + dz * cos(t.yaw))
+}
+pub fn place_on(t: Pose, lx: f32, y: f32, lz: f32) -> Rider {
+    let c = cos(t.yaw)
+    let s = sin(t.yaw)
+    let x = lx * c + lz * s
+    let z = lz * c - lx * s
+    Rider { x: t.x + x, y, z: t.z + z, vx: s * t.speed + t.spin * z, vz: c * t.speed - t.spin * x, yaw: t.yaw }
+}
+
+/// The part of a truck something rides on.
+@derive(Copy)
+pub struct Deck { pub y: f32, pub half: f32, pub back: f32, pub front: f32, pub grip: f32, pub sides: bool }
+
+pub fn ride(mut r: Rider, t: Pose, d: Deck, dt: f32) {
+    if r.off {
+        r.vy -= GRAVITY * dt
+        r.y += r.vy * dt
+        if r.y <= 0.0 {
+            r.y = 0.0
+            r.vy = if r.vy < -1.5 { 0.0 - r.vy * 0.35 } else { 0.0 }
+            drag(mut r, 0.0, 0.0, 0.5 * GRAVITY * dt)
+        }
+        r.x += r.vx * dt
+        r.z += r.vz * dt
+        return
+    }
+    // The floor under Duck moves with the truck, including its turning. Friction pulls towards that.
+    let dx = r.x - t.x
+    let dz = r.z - t.z
+    let fx = sin(t.yaw) * t.speed + t.spin * dz
+    let fz = cos(t.yaw) * t.speed - t.spin * dx
+    drag(mut r, fx, fz, d.grip * GRAVITY * dt)
+    r.x += r.vx * dt
+    r.z += r.vz * dt
+    r.yaw += t.spin * dt * std.f32.min(d.grip * 2.0, 1.0)
+    let at = local_of(r, t)
+    r.held = false
+    if d.sides {
+        // A side stops Duck from leaving: it changes only the speed towards the side.
+        wall(mut r, t, at.x - d.half, 1.0, true)
+        wall(mut r, t, 0.0 - at.x - d.half, -1.0, true)
+        wall(mut r, t, at.y - d.front, 1.0, false)
+        wall(mut r, t, d.back - at.y, -1.0, false)
+    } else if at.x > d.half || at.x < 0.0 - d.half || at.y > d.front || at.y < d.back { r.off = true }
+}
+
+/// Changes the rider's speed towards `fx, fz` by at most `most`.
+priv fn drag(mut r: Rider, fx: f32, fz: f32, most: f32) {
+    let ex = fx - r.vx
+    let ez = fz - r.vz
+    let e = std.f32.hypot(ex, ez)
+    if e < 0.00001 { return }
+    let k = std.f32.min(most / e, 1.0)
+    r.vx += ex * k
+    r.vz += ez * k
+}
+
+priv fn wall(mut r: Rider, t: Pose, past: f32, dir: f32, across: bool) {
+    if past < 0.0 { return }
+    let nx = (if across { cos(t.yaw) } else { sin(t.yaw) }) * dir
+    let nz = (if across { 0.0 - sin(t.yaw) } else { cos(t.yaw) }) * dir
+    r.x -= nx * past
+    r.z -= nz * past
+    let wx = sin(t.yaw) * t.speed + t.spin * (r.z - t.z)
+    let wz = cos(t.yaw) * t.speed - t.spin * (r.x - t.x)
+    let out = (r.vx - wx) * nx + (r.vz - wz) * nz
+    if out > 0.0 {
+        r.vx -= nx * out
+        r.vz -= nz * out
+    }
+    r.held = true
+}
+
+test "with no friction and no sides, Duck keeps a straight line while the truck turns" {
+    let d = Deck { y: 1.0, half: 100.0, back: -100.0, front: 100.0, grip: 0.0, sides: false }
+    let t = Pose { speed: 8.0, spin: 1.0 }
+    let r = place_on(Pose { speed: 8.0 }, 0.0, 1.0, 0.0)
+    for _ in 0..240 {
+        t.yaw += t.spin / 240.0
+        t.x += sin(t.yaw) * t.speed / 240.0
+        t.z += cos(t.yaw) * t.speed / 240.0
+        ride(mut r, t, d, 1.0 / 240.0)
+    }
+    assert std.f32.abs(r.x) < 0.001
+    assert std.f32.abs(r.z - 8.0) < 0.01
+    // Seen from the truck, turning left, that same straight line drifts to the right.
+    assert local_of(r, t).x < -1.0
+}
+test "good grip carries Duck around a gentle corner" {
+    let d = Deck { y: 1.0, half: 1.0, back: -2.0, front: 1.0, grip: 0.9, sides: false }
+    let t = Pose { speed: 5.0, spin: 0.5 }
+    let r = place_on(t, 0.0, 1.0, -1.0)
+    for _ in 0..480 {
+        t.yaw += t.spin / 240.0
+        t.x += sin(t.yaw) * t.speed / 240.0
+        t.z += cos(t.yaw) * t.speed / 240.0
+        ride(mut r, t, d, 1.0 / 240.0)
+    }
+    assert !r.off
+    assert std.f32.abs(local_of(r, t).x) < 0.1
+}
+test "a side turns Duck instead of letting it through" {
+    let d = Deck { y: 1.0, half: 0.6, back: -2.0, front: 1.0, grip: 0.1, sides: true }
+    let t = Pose { speed: 8.0, spin: 1.0 }
+    let r = place_on(Pose { speed: 8.0 }, 0.0, 1.0, -1.0)
+    for _ in 0..480 {
+        t.yaw += t.spin / 240.0
+        t.x += sin(t.yaw) * t.speed / 240.0
+        t.z += cos(t.yaw) * t.speed / 240.0
+        ride(mut r, t, d, 1.0 / 240.0)
+    }
+    assert r.held && !r.off
+    assert std.f32.abs(local_of(r, t).x + 0.6) < 0.02
+}

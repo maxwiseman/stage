@@ -1,0 +1,13 @@
+namespace lensing
+
+fn behind_slide() -> stage.Slide<State> {
+    stage.Slide { key: "behind", title: "Behind a black hole", draw: behind, notes: """
+        Point to the bright arch in this simulation. Suppose all that gas lies in one flat disk. How can any of it appear up there?
+        Take a vote. Can we see gas on the far side of a black hole? Save the guesses.
+        """ }
+}
+priv fn behind(mut s: State, mut g: stage.Gfx) {
+    chapter(mut g, 285.0, "GRAVITATIONAL LENSING")
+    heading(mut g, 102.0, 346.0, "Behind a\nblack hole", 148.0)
+    copy(mut g, 112.0, 715.0, "Can we see the gas on the far side?", 39.0)
+}

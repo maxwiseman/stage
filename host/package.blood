@@ -1,0 +1,18 @@
+/// The app that shows decks: windows, live reload, presenter view and the agent connection.
+Package {
+    name: "host"
+    entry: "host.main"
+    deps: [
+        Dep { name: "stage" }
+        Dep { name: "math", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["sg_*"]
+        macos: Link {
+            c_sources: ["native/host.m", "native/render.m", "native/model.m", "native/glyphs.m", "native/agent.m"]
+            include_dirs: ["native"]
+            c_flags: ["-fobjc-arc", "-std=gnu23", "-O2"]
+            frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "Foundation", "CoreGraphics"]
+        }
+    }
+}

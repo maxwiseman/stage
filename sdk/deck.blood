@@ -1,0 +1,115 @@
+/// Running order and navigation. The deck keeps its place in its own state, so a deck that wants
+/// chapters, branches or no order at all can ignore this file and do its own thing.
+namespace stage
+
+/// A camera and the patch of ground that needs sharp shadows. Safe to retain in deck state.
+@derive(Copy) @repr(C)
+pub struct Shot { pub cam: Camera, pub focus: math.Vec3, pub reach: f32 = 16.0 }
+
+/// Where a slide is in a deck's shared 3D world. A slide says only this much and never how it is reached: the
+/// deck flies there from whatever was showing. That is why a slide made during a talk fits in anywhere.
+@derive(Copy)
+pub struct Scene<S> {
+    /// Moves things on. The last argument is true on the frame the slide begins.
+    pub tick: fn(mut S, Input, bool) -> ()
+    pub shot: fn(S, Gfx) -> Shot
+    /// Puts in the world what only this slide needs.
+    pub set: fn(S, mut Space) -> ()
+}
+
+/// One slide. `key` never changes once an audience may have seen it: it is how the place is kept when
+/// slides are added or edited during a talk.
+pub struct Slide<S> {
+    pub key: str
+    pub title: str
+    pub notes: str = ""
+    pub draw: fn(mut S, mut Gfx) -> ()
+    /// The slide's controls and glass, kept apart from `draw` so the app can fade them in and out by itself
+    /// whatever the picture behind them is doing. Shown by `show_ui`.
+    pub ui: Option<fn(mut S, mut Gfx) -> ()> = .None
+    /// Its place in the shared world. Without one, `draw` fills the whole canvas, background included.
+    pub scene: Option<Scene<S>> = .None
+}
+
+@derive(Copy) @repr(C)
+pub struct Nav {
+    pub at: u32 = 0
+    /// The slide being left, until the deck decides the change is over.
+    pub from: u32 = 0
+    /// Seconds since the last change.
+    pub clock: f32 = 0.0
+    /// 1 forwards, -1 backwards.
+    pub dir: f32 = 1.0
+    /// Its position when last seen, in case the slide is taken away.
+    pub place: u32 = 0
+    /// The placeholder is up, after the current slide. See `curtain`.
+    pub waiting: bool = false
+    /// How much of the picture the placeholder covers, 0 to 1.
+    pub veil: f32 = 0.0
+}
+
+priv fn find<S>(slides: Vec<Slide<S>>, key: u32) -> Option<u64> {
+    for i in 0..slides.len() { if stage.wire.id(slides[i].key) == key { return .Some(i) } }
+    .None
+}
+/// The position of the current slide.
+pub fn Nav.index<S>(n: Nav, slides: Vec<Slide<S>>) -> u64 { find(slides, n.at) ?? 0 }
+pub fn Nav.from_index<S>(n: Nav, slides: Vec<Slide<S>>) -> Option<u64> { if n.from == 0 { .None } else { find(slides, n.from) } }
+/// True on the first frame of a slide: the moment to reset its state.
+pub fn Nav.fresh(n: Nav) -> bool { n.clock == 0.0 }
+/// How far a change lasting `len` seconds has got, 0..1.
+pub fn Nav.progress(n: Nav, len: f32) -> f32 { if n.from == 0 { 1.0 } else { span(n.clock, 0.0, len) } }
+
+/// Reads the keys, moves, and tells the presenter view where the deck is. Call it once, first thing.
+pub fn Nav.step<S>(mut n: Nav, slides: Vec<Slide<S>>, mut g: Gfx) {
+    let count = slides.len()
+    if count == 0 { return }
+    n.clock += g.dt
+    // A slide that was removed while showing falls back to its neighbour.
+    let i = if n.at == 0 { 0 } else { find(slides, n.at) ?? std.num.min(n.place.to_u64(), count - 1) }
+    let in = g.in
+    let next = in.hit(.Return) || in.hit(.Space) || in.hit(.PageDown) || in.hit(.Right) || in.hit(.Down)
+    let back = in.hit(.PageUp) || in.hit(.Delete) || in.hit(.Left) || in.hit(.Up)
+    // A slide being made counts as the one after `draft.after`, though it is not in the list.
+    let made = in.draft.on != 0
+    let spot = if made { find(slides, in.draft.after) ?? i } else { count }
+    let ask = made && in.go == stage.wire.id(DRAFT)
+    let was = n.waiting && made
+    let to = if ask { spot } else if in.go != 0 { find(slides, in.go) ?? i } else if next && (was || i != spot) { std.num.min(i + 1, count - 1) } else if back && !was && i > 0 { i - 1 } else { i }
+    n.waiting = ask || (in.go == 0 && if was { !next && !back } else { next && i == spot })
+    if ask && n.at == 0 { n.veil = 1.0 }
+    let key = stage.wire.id(slides[to].key)
+    if key != n.at {
+        n.from = n.at
+        n.dir = if to >= i { 1.0 } else { -1.0 }
+        n.at = key
+        n.clock = 0.0
+    }
+    // Previews show where a change ends up, not the change.
+    if in.preview() { n.from = 0 }
+    // It opens slowly, so that a flight under it is well on its way by the time it can be seen.
+    let step = if n.waiting { g.dt / 0.6 } else { 0.0 - g.dt / 1.2 }
+    n.veil = if in.preview() { if n.waiting { 1.0 } else { 0.0 } } else { std.f32.clamp(n.veil + step, 0.0, 1.0) }
+    n.place = to.to_u32()
+    let here = slides[to]
+    let (ta, tn) = keep_text(mut g, if n.waiting { in.draft.title() } else { here.title.clone() })
+    let (na, nn) = keep_text(mut g, if n.waiting { DRAFT_NOTES.clone() } else { here.notes.clone() })
+    let coming = if to == spot && !n.waiting { in.draft.title() } else if to + 1 < count { slides[to + 1].title.clone() } else { "" }
+    let (xa, xn) = keep_text(mut g, coming)
+    let (ka, kn) = keep_text(mut g, if n.waiting { DRAFT.clone() } else { here.key.clone() })
+    let place = to + (if n.waiting || to > spot { 1 } else { 0 })
+    let total = count + (if made { 1 } else { 0 })
+    let id = if n.waiting { stage.wire.id(DRAFT) } else { key }
+    emit(mut g, stage.wire.META, [place.to_f32(), total.to_f32(), id.to_f32(), ta, tn, na, nn, xa, xn, ka, kn])
+}
+/// Ends a change early or on time; `from` stops being drawn.
+pub fn Nav.arrive(mut n: Nav) { n.from = 0 }
+
+/// Puts a slide's controls over the picture. Call it last, outside any group. Pass `ready: false` while a
+/// change of slide is still under way: the old controls fade out at once and the new ones fade in when it is
+/// true. The fading is the app's job, so `ui` always draws at full strength and in place.
+pub fn show_ui<S>(mut s: S, slide: Slide<S>, ready: bool, mut g: Gfx) {
+    if !ready { return }
+    let .Some(ui) = slide.ui else { return }
+    ui(mut s, mut g)
+}

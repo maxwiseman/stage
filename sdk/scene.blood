@@ -1,0 +1,357 @@
+/// 3D scenes: lit, shadowed and antialiased. Units are yours to choose; `+y` is up and the ground is `y = 0`.
+namespace stage
+
+pub fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3 { x, y, z } }
+
+@derive(Copy) @repr(C)
+pub struct Camera {
+    pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 3.0, z: 8.0 }
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub up: math.Vec3 = math.Vec3.Y
+    /// Vertical field of view in degrees. Small numbers look like a long lens.
+    pub fov: f32 = 35.0
+    /// Slides the picture sideways, in half screens, to leave room for words.
+    pub shift: f32 = 0.0
+    pub near: f32 = 0.1
+    pub far: f32 = 400.0
+    /// Lens blur for what is out of focus: about how many canvas units wide a far-away point gets. 0 is
+    /// sharp everywhere and 6 is gentle.
+    pub blur: f32 = 0.0
+    /// The distance in focus. 0 focuses on `at`.
+    pub sharp: f32 = 0.0
+}
+
+/// The camera part way between two others, for flying from one shot to the next.
+pub fn Camera.mix(a: Camera, b: Camera, t: f32) -> Camera {
+    Camera {
+        eye: a.eye.lerp(b.eye, t), at: a.at.lerp(b.at, t), up: a.up.lerp(b.up, t).normalize_or_zero()
+        fov: stage.mix(a.fov, b.fov, t), shift: stage.mix(a.shift, b.shift, t), near: stage.mix(a.near, b.near, t), far: stage.mix(a.far, b.far, t)
+        blur: stage.mix(a.blur, b.blur, t), sharp: stage.mix(a.focus(), b.focus(), t)
+    }
+}
+/// The distance that is in focus.
+pub fn Camera.focus(c: Camera) -> f32 { if c.sharp > 0.0 { c.sharp } else { c.eye.distance(c.at) } }
+/// A camera `dist` away from `at`, `yaw` around it and `pitch` above it (radians).
+pub fn orbit(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, fov: f32) -> Camera {
+    let c = std.f32.cos(pitch)
+    Camera { eye: at.add(v3(std.f32.sin(yaw) * c * dist, std.f32.sin(pitch) * dist, std.f32.cos(yaw) * c * dist)), at, fov }
+}
+
+priv struct Basis { x: math.Vec3, y: math.Vec3, z: math.Vec3 }
+priv fn basis(c: Camera) -> Basis {
+    let z = c.eye.sub(c.at).normalize_or_zero()
+    let x = c.up.cross(z).try_normalize() ?? math.Vec3.X
+    Basis { x, y: z.cross(x), z }
+}
+/// Where a 3D point lands on the canvas, for labels that follow things. `z` is the distance in front of
+/// the camera; do not draw when it is negative.
+pub fn Camera.project(c: Camera, p: math.Vec3, r: Rect) -> math.Vec3 {
+    let b = basis(c)
+    let d = p.sub(c.eye)
+    let depth = 0.0 - d.dot(b.z)
+    if depth < 0.001 { return v3(0.0, 0.0, -1.0) }
+    let s = 1.0 / std.f32.tan(c.fov * 0.5 * TAU / 360.0) / depth
+    v3(r.cx() + (d.dot(b.x) * s * r.h / r.w + c.shift) * r.w * 0.5, r.cy() - d.dot(b.y) * s * r.h * 0.5, depth)
+}
+/// The point on the horizontal plane at height `y` that is under a canvas position.
+pub fn Camera.ground(c: Camera, px: f32, py: f32, r: Rect, y: f32) -> Option<math.Vec3> {
+    let b = basis(c)
+    let k = std.f32.tan(c.fov * 0.5 * TAU / 360.0)
+    let nx = ((px - r.cx()) / (r.w * 0.5) - c.shift) * k * r.w / r.h
+    let ny = (r.cy() - py) / (r.h * 0.5) * k
+    let d = b.x.scale(nx).add(b.y.scale(ny)).sub(b.z)
+    if d.y > -0.0001 { return .None }
+    .Some(c.eye.add(d.scale((y - c.eye.y) / d.y)))
+}
+
+/// Light and air.
+@derive(Copy)
+pub struct World {
+    /// Points towards the sun.
+    pub sun: math.Vec3 = math.Vec3 { x: 0.45, y: 0.8, z: 0.4 }
+    pub sun_color: Color = Color { r: 1.0, g: 0.96, b: 0.9 }
+    pub sun_power: f32 = 4.6
+    /// How fast shadows soften: 0.06 blurs an edge by 6 cm for each metre between it and what casts it.
+    pub sun_soft: f32 = 0.06
+    pub sky: Color = Color { r: 0.42, g: 0.68, b: 0.98 }
+    pub horizon: Color = Color { r: 0.86, g: 0.94, b: 1.0 }
+    pub ground: Color = Color { r: 0.62, g: 0.6, b: 0.56 }
+    /// Strength of the light from the sky.
+    pub ambient: f32 = 0.95
+    pub fog: f32 = 0.0
+    pub exposure: f32 = 1.0
+    pub bloom: f32 = 0.08
+    pub vignette: f32 = 0.0
+    /// Leaves the background see-through, to lay a model over a 2D slide.
+    pub clear: bool = false
+    /// Shadows cover a circle of radius `reach` around `focus`. Smaller is sharper.
+    pub focus: math.Vec3 = math.Vec3.ZERO
+    pub reach: f32 = 14.0
+    /// Darkening in creases and where things touch; radius in scene units.
+    pub crease: f32 = 0.9
+    pub crease_radius: f32 = 0.5
+    /// Slides the pattern of grass and mottle along z. A slide that drives forever by jumping back should add
+    /// each jump here, so that the ground does not change under it.
+    pub drift: f32 = 0.0
+}
+
+/// What a surface is made of. `glow` adds light of the surface's own colour.
+@derive(Copy)
+pub struct Mat {
+    pub color: Color = stage.WHITE
+    pub rough: f32 = 0.55
+    pub metal: f32 = 0.0
+    pub glow: f32 = 0.0
+    pub casts: bool = true
+    pub shaded: bool = true
+    /// False keeps the fog off it, for things in the sky.
+    pub fogged: bool = true
+    /// Keeps grass from growing through it: roads, floors, ponds.
+    pub bare: bool = false
+    /// Uneven colour, for ground, roads and walls. It stays put in the world, so not for things that move.
+    pub mottle: f32 = 0.0
+    /// How much light passes through, for leaves, wax and thin rubber.
+    pub soft: f32 = 0.0
+    /// A clear lacquer on top, for car paint and glazed toys.
+    pub coat: f32 = 0.0
+}
+pub fn matte(c: Color) -> Mat { Mat { color: c, rough: 0.85 } }
+pub fn glossy(c: Color) -> Mat { Mat { color: c, rough: 0.25 } }
+pub fn metal(c: Color) -> Mat { Mat { color: c, rough: 0.28, metal: 1.0 } }
+
+/// Where a group of things stands. Angles are radians, applied roll, then pitch, then yaw.
+@derive(Copy)
+pub struct Spot {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub roll: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub sx: f32 = 1.0
+    pub sy: f32 = 1.0
+    pub sz: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct Affine { x: math.Vec3 = math.Vec3.X, y: math.Vec3 = math.Vec3.Y, z: math.Vec3 = math.Vec3.Z, t: math.Vec3 = math.Vec3.ZERO }
+priv fn Affine.dir(m: Affine, v: math.Vec3) -> math.Vec3 { m.x.scale(v.x).add(m.y.scale(v.y)).add(m.z.scale(v.z)) }
+priv fn Affine.point(m: Affine, v: math.Vec3) -> math.Vec3 { m.dir(v).add(m.t) }
+
+/// The inside of a 3D scene.
+pub struct Space {
+    pub t: f32
+    pub cam: Camera
+    priv m: Affine = Affine {}
+    priv words: Vec<f32>
+    priv bytes: std.bytes.Bytes
+    priv sent: Vec<u32>
+}
+
+/// Draws a 3D scene into `r`: `g.scene(g.full(), cam, world) { mut s => s.ball(...) }`. `radius` rounds
+/// the picture's corners. A slide may have several.
+pub fn Gfx.scene(mut g: Gfx, r: Rect, cam: Camera, w: World, body: (mut Space) -> ()) { g.scene_card(r, 0.0, cam, w, body) }
+
+pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, body: (mut Space) -> ()) {
+    if g.sent.len() == 0 { for i in 0..g.in.n_mesh.to_u64() { g.sent.push(g.in.mesh[i]) } }
+    let m = origin(g, r.x, r.y)
+    emit(mut g, stage.wire.SCENE, [
+        m.tx, m.ty, r.w * m.a, r.h * m.d, radius, m.alpha,
+        cam.eye.x, cam.eye.y, cam.eye.z, cam.at.x, cam.at.y, cam.at.z, cam.up.x, cam.up.y, cam.up.z, cam.fov * TAU / 360.0, 0.0 - cam.shift,
+        w.sun.x, w.sun.y, w.sun.z, w.sun_color.r, w.sun_color.g, w.sun_color.b, w.sun_power,
+        w.sky.r, w.sky.g, w.sky.b, w.horizon.r, w.horizon.g, w.horizon.b, w.ground.r, w.ground.g, w.ground.b, w.ambient,
+        w.fog, w.exposure, w.bloom, if w.clear { 1.0 } else { 0.0 }, cam.near, cam.far, w.focus.x, w.focus.y, w.focus.z, w.reach,
+        w.sun_soft, w.crease_radius, w.crease, w.vignette, cam.blur, cam.focus(), g.t, w.drift,
+    ])
+    let s = Space { t: g.t, cam, words: std.mem.take(mut g.words), bytes: std.mem.replace(mut g.bytes, std.bytes.Bytes.new()), sent: std.mem.take(mut g.sent) }
+    body(mut s)
+    let Space { words, bytes, sent, .. } = move s
+    g.words = move words
+    g.bytes = move bytes
+    g.sent = move sent
+    emit(mut g, stage.wire.SCENE_END, [])
+}
+/// The whole canvas.
+pub fn Gfx.full(g: Gfx) -> Rect { Rect { w: g.w, h: g.h } }
+
+/// Draws `body` standing somewhere else: `s.group(x: 2.0, yaw: 0.4) { mut s => ... }`.
+pub fn Space.group(mut s: Space, p: Spot, body: (mut Space) -> ()) {
+    let q = math.Quat.from_rotation_y(p.yaw).mul(math.Quat.from_rotation_x(p.pitch)).mul(math.Quat.from_rotation_z(p.roll))
+    s.turned(v3(p.x, p.y, p.z), q, v3(p.sx, p.sy, p.sz).scale(p.scale), body)
+}
+/// Like `group`, with a quaternion, for things that tumble.
+pub fn Space.turned(mut s: Space, at: math.Vec3, q: math.Quat, size: math.Vec3, body: (mut Space) -> ()) {
+    let old = s.m
+    let r = q.to_mat3()
+    s.m = Affine { x: old.dir(r.x_axis).scale(size.x), y: old.dir(r.y_axis).scale(size.y), z: old.dir(r.z_axis).scale(size.z), t: old.point(at) }
+    body(mut s)
+    s.m = old
+}
+/// Where a point inside the current group is in the world.
+pub fn Space.world(s: Space, p: math.Vec3) -> math.Vec3 { s.m.point(p) }
+
+priv fn put(mut s: Space, id: u32, at: math.Vec3, size: math.Vec3, p: Mat) {
+    let x = s.m.x.scale(size.x)
+    let y = s.m.y.scale(size.y)
+    let z = s.m.z.scale(size.z)
+    put_axes(mut s, id, x, y, z, s.m.point(at), p)
+}
+priv fn put_axes(mut s: Space, id: u32, x: math.Vec3, y: math.Vec3, z: math.Vec3, t: math.Vec3, p: Mat) {
+    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 })
+    let c = p.color
+    let row = [stage.wire.MESH, 24.0, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
+    for v in row { s.words.push(v) }
+}
+
+/// Makes sure the app has the shape called `name`, building it the first time only.
+priv fn ensure(mut s: Space, name: str, build: (mut Mesh) -> ()) -> u32 {
+    let id = stage.wire.id(name)
+    if s.sent.contains(id) { return id }
+    let m = Mesh {}
+    build(mut m)
+    s.words.push(stage.wire.MESHDATA)
+    s.words.push((3 + m.verts.len() + m.index.len()).to_f32())
+    s.words.push(id.to_f32())
+    s.words.push((m.verts.len() / 6).to_f32())
+    s.words.push(m.index.len().to_f32())
+    for v in m.verts { s.words.push(v) }
+    for i in m.index { s.words.push(i.to_f32()) }
+    s.sent.push(id)
+    id
+}
+
+/// How a placed model may differ from its file.
+@derive(Copy)
+pub struct Look {
+    /// Multiplies its colours.
+    pub tint: Color = stage.WHITE
+    pub soft: f32 = 0.0
+    pub glow: f32 = 0.0
+    pub casts: bool = true
+    pub fogged: bool = true
+}
+/// Places a 3D model from a `.glb` file in the deck's folder, with its own materials, painted colours and colour
+/// textures. `part` names one outermost object in the file, placed by its own origin; "" places the whole
+/// file. Any 3D tool can export these. Animations and skeletons are ignored, so move parts yourself.
+pub fn Space.model(mut s: Space, path: str, part: str, p: Look = Look {}) {
+    let at = s.bytes.len()
+    s.bytes.push_str(path)
+    let name = s.bytes.len()
+    s.bytes.push_str(part)
+    let m = s.m
+    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 })
+    let row = [stage.wire.MODEL, 24.0, m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.t.x, m.t.y, m.t.z,
+        p.tint.r, p.tint.g, p.tint.b, p.tint.a, flags, p.soft, p.glow, at.to_f32(), path.len().to_f32(), name.to_f32(), part.len().to_f32(), 0.0]
+    for v in row { s.words.push(v) }
+}
+
+/// Your own shape. `build` runs once per `name`, so put anything that changes its form in the name.
+pub fn Space.mesh(mut s: Space, name: str, at: math.Vec3, size: math.Vec3, p: Mat, build: (mut Mesh) -> ()) {
+    let id = ensure(mut s, name, build)
+    put(mut s, id, at, size, p)
+}
+
+priv fn milli(x: f32) -> i32 { (x * 1000.0).to_i32() }
+
+/// A box centred on `at` with rounded edges. Every new size makes a new shape: to animate a box's size,
+/// put a unit box in a `group` with `sx`, `sy`, `sz`.
+pub fn Space.block(mut s: Space, at: math.Vec3, size: math.Vec3, round: f32, p: Mat) {
+    let r = std.f32.min(round, std.f32.min(size.x, std.f32.min(size.y, size.z)) * 0.499)
+    let id = ensure(mut s, "block ${milli(size.x)} ${milli(size.y)} ${milli(size.z)} ${milli(r)}") { mut m => m.block(size, r) }
+    put(mut s, id, at, math.Vec3.ONE, p)
+}
+pub fn Space.ball(mut s: Space, at: math.Vec3, r: f32, p: Mat) { s.egg(at, math.Vec3.splat(r), p) }
+/// A ball stretched to a radius per axis.
+pub fn Space.egg(mut s: Space, at: math.Vec3, radii: math.Vec3, p: Mat) {
+    let id = ensure(mut s, "ball") { mut m => m.ball(48) }
+    put(mut s, id, at, radii, p)
+}
+/// An upright cylinder centred on `at`, with softened rims.
+pub fn Space.can(mut s: Space, at: math.Vec3, r: f32, h: f32, p: Mat) { s.cone(at, r, r, h, p) }
+/// An upright cone or bucket centred on `at`: radius `low` at the bottom and `high` at the top.
+pub fn Space.cone(mut s: Space, at: math.Vec3, low: f32, high: f32, h: f32, p: Mat) {
+    let id = ensure(mut s, "cone ${milli(low)} ${milli(high)} ${milli(h)}") { mut m => m.cone(low, high, h) }
+    put(mut s, id, at, math.Vec3.ONE, p)
+}
+/// A ring lying flat: `r` to the middle of the tube, `tube` its thickness.
+pub fn Space.ring(mut s: Space, at: math.Vec3, r: f32, tube: f32, p: Mat) {
+    let id = ensure(mut s, "ring ${milli(r)} ${milli(tube)}") { mut m => m.ring(r, tube) }
+    put(mut s, id, at, math.Vec3.ONE, p)
+}
+/// A round bar from `a` to `b`. Cheap to move every frame.
+pub fn Space.rod(mut s: Space, a: math.Vec3, b: math.Vec3, r: f32, p: Mat) {
+    let id = ensure(mut s, "rod") { mut m => m.cone(1.0, 1.0, 1.0) }
+    let d = b.sub(a)
+    let up = d.try_normalize() ?? math.Vec3.Y
+    let side = (if std.f32.abs(up.y) < 0.95 { up.cross(math.Vec3.Y) } else { up.cross(math.Vec3.X) }).normalize_or_zero()
+    let fwd = side.cross(up)
+    let m = s.m
+    put_axes(mut s, id, m.dir(side.scale(r)), m.dir(d), m.dir(fwd.scale(r)), m.point(a.add(b).scale(0.5)), p)
+}
+/// An arrow from `a` to `b`, for forces and directions.
+pub fn Space.arrow(mut s: Space, a: math.Vec3, b: math.Vec3, r: f32, p: Mat) {
+    let d = b.sub(a)
+    let len = d.length()
+    if len < 0.001 { return }
+    let up = d.scale(1.0 / len)
+    let head = std.f32.min(r * 5.0, len)
+    let neck = b.sub(up.scale(head))
+    if len > head { s.rod(a, neck, r, p) }
+    let id = ensure(mut s, "arrowhead") { mut m => m.cone(1.0, 0.02, 1.0) }
+    let side = (if std.f32.abs(up.y) < 0.95 { up.cross(math.Vec3.Y) } else { up.cross(math.Vec3.X) }).normalize_or_zero()
+    let m = s.m
+    put_axes(mut s, id, m.dir(side.scale(r * 2.5)), m.dir(up.scale(head)), m.dir(side.cross(up).scale(r * 2.5)), m.point(b.sub(up.scale(head * 0.5))), p)
+}
+/// A flat rectangle on the ground, facing up.
+pub fn Space.floor(mut s: Space, at: math.Vec3, w: f32, d: f32, p: Mat) {
+    let id = ensure(mut s, "floor") { mut m => m.floor() }
+    put(mut s, id, at, v3(w, 1.0, d), p)
+}
+
+/// Ground covered in grass blades `height` tall, all around the camera and out to the horizon. Things whose
+/// material is `bare` stay clear of it. One per scene.
+pub fn Space.lawn(mut s: Space, y: f32, color: Color, height: f32) {
+    let id = ensure(mut s, "floor") { mut m => m.floor() }
+    let row = [stage.wire.MESH, 24.0, id.to_f32(), 1600.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1600.0, s.cam.eye.x, y, s.cam.eye.z,
+        color.r, color.g, color.b, 1.0, 0.95, 0.0, 0.0, 17.0, 0.0, 0.0, 0.0,
+        stage.wire.GRASS, 5.0, y, height, color.r, color.g, color.b]
+    for v in row { s.words.push(v) }
+}
+
+/// Solid type. `size` is the height of a line in scene units and `depth` a fraction of it.
+@derive(Copy)
+pub struct Type3 { pub size: f32 = 1.0, pub depth: f32 = 0.22, pub weight: f32 = 800.0, pub font: Font = .Rounded, pub align: Align = .Center }
+
+/// Extruded words standing upright at `at`, facing `+z`, with their baseline on it.
+pub fn Space.text(mut s: Space, at: math.Vec3, words: str, p: Mat, look: Type3 = Type3 {}) {
+    if words.len() == 0 { return }
+    let off = s.bytes.len()
+    s.bytes.push_str(words)
+    let foff = s.bytes.len()
+    let font = font_name(look.font)
+    s.bytes.push_str(font)
+    let x = s.m.x.scale(look.size)
+    let y = s.m.y.scale(look.size)
+    let z = s.m.z.scale(look.size)
+    let t = s.m.point(at)
+    let c = p.color
+    let flags: f32 = if p.casts { 0.0 } else { 1.0 }
+    let row = [stage.wire.TEXT3, 27.0, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags,
+        look.depth, look.weight, align_num(look.align), off.to_f32(), words.len().to_f32(), foff.to_f32(), font.len().to_f32()]
+    for v in row { s.words.push(v) }
+}
+/// A layer drawn earlier with `g.layer`, standing upright and centred on `at`, facing `+z`.
+pub fn Space.panel(mut s: Space, name: str, at: math.Vec3, w: f32, h: f32, alpha: f32 = 1.0, glow: f32 = 1.0) {
+    let x = s.m.x.scale(w)
+    let y = s.m.y.scale(h)
+    let t = s.m.point(at)
+    let row = [stage.wire.PANEL, 15.0, x.x, x.y, x.z, y.x, y.y, y.z, s.m.z.x, s.m.z.y, s.m.z.z, t.x, t.y, t.z, stage.wire.id(name).to_f32(), alpha, glow]
+    for v in row { s.words.push(v) }
+}
+/// A lamp that fades out at `reach`. Up to 16 per scene.
+pub fn Space.lamp(mut s: Space, at: math.Vec3, reach: f32, color: Color, power: f32) {
+    let t = s.m.point(at)
+    let row = [stage.wire.LIGHT, 8.0, t.x, t.y, t.z, reach, color.r, color.g, color.b, power]
+    for v in row { s.words.push(v) }
+}

@@ -1,0 +1,524 @@
+/// Presenting: one loop that shows the deck, rebuilds it when its files change, and lets an agent
+/// suggest slides while it runs.
+namespace host
+
+pub struct App {
+    pub place: Place
+    pub serial: u64 = 1
+    pub live_lib: str = ""
+    pub live_deck: i32 = -1
+    pub seen: u64 = 0
+    pub rebuild: Option<Build> = .None
+    pub waiting: Vec<Proposal> = []
+    pub work: Vec<Work> = []
+    pub standin: Standin = Standin {}
+    /// The running order as it is in the deck on screen, by key.
+    pub keys: Vec<str> = []
+    /// The deck whose slide is in the suggestion's preview.
+    pub previewing: i32 = -1
+    /// A slide to go to on the next frame.
+    pub fly: u32 = 0
+    /// The slide the talk is at. On the stand-in, that is the slide before it.
+    pub at: str = ""
+    pub now: f32 = 0.0
+    pub desk: Desk = Desk {}
+    pub frame: u64 = 0
+    pub shown: u32 = 0
+}
+
+pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let first = Build.start(place, "live", 0, "")?
+    let status = Native.job_wait(first.job)
+    let .Some(deck) = first.load(place, status) else {
+        std.sys.Stdio.eprintln(first.log_text())
+        return 1
+    }
+    let seen = fingerprint(place)
+    if Native.agent_listen("${place.scratch()}/agent.sock") == 0 { std.sys.Stdio.eprintln("stage: agents cannot connect: the socket could not be opened") }
+    Native.view_deck(LIVE, deck, 0)
+    Native.view_deck(NEXT, deck, 0)
+    Native.open(place.name, 1, if foreground { 1 } else { 0 })
+    std.sys.Stdio.eprintln("stage: windows ${Native.window_id(LIVE)} ${Native.window_id(UI)}")
+    let app = App { place: move place, live_lib: first.out, live_deck: deck, seen }
+    app.keys = running_order(app.place)
+    while Native.poll() != 0 {
+        app.frame += 1
+        if app.fly != 0 {
+            Native.view_send(LIVE, app.fly, 0)
+            app.fly = 0
+            // It opens on the slide being gone to, so it is taken away in the same frame.
+            if !any_showing(app) { app.standin.on = 0 }
+        }
+        tick(mut app)
+        hear(mut app)
+        if app.frame % 30 == 0 { watch(mut app) }
+        let m = meta(LIVE)
+        finish_builds(mut app)
+        settle(mut app, m)
+        if m.key != app.shown && m.key != 0 {
+            app.shown = m.key
+            app.desk.scroll = 0.0
+            tell_slide(-1, app.place, m, app.keys)
+            aim_next(app)
+        }
+        previews(mut app)
+        desk(mut app, m)
+    }
+    0
+}
+
+/// Points the "next" preview at the slide after the current one.
+priv fn aim_next(app: App) needs { Native } {
+    let _ = app
+    Native.view_copy(NEXT, LIVE, 1)
+    Native.view_send(NEXT, 0, 16)
+}
+
+priv fn previews(mut app: App) needs { Native, std.sys.Fs } {
+    let turn = app.frame % 4
+    if turn == 0 { Native.view_render(LIVE, 640) }
+    if turn == 1 {
+        let _ = Native.view_step(NEXT, 0.05, 1.7777778, 0, 0)
+        Native.view_render(NEXT, 360)
+    }
+    if card(app) is .Slide(i) {
+        let deck = app.waiting[i].deck ?? -1
+        if app.previewing != deck {
+            app.previewing = deck
+            let same = if carries_over(app.live_lib, app.waiting[i].lib) { 1u32 } else { 0u32 }
+            Native.view_deck(PROPOSAL, deck, 0)
+            Native.view_copy(PROPOSAL, LIVE, same)
+            Native.view_send(PROPOSAL, stage.wire.id(app.waiting[i].slide), 0)
+        }
+        if turn == 2 {
+            let _ = Native.view_step(PROPOSAL, 0.05, 1.7777778, 0, 0)
+            Native.view_render(PROPOSAL, 360)
+        }
+    } else { app.previewing = -1 }
+}
+
+/// What the presenter is being asked. An offer to make a slide comes first, because someone is waiting for it.
+@derive(Copy)
+priv enum Card { Nothing, Offer { i: u64 }, Slide { i: u64 } }
+priv fn card(app: App) -> Card {
+    for i in 0..app.work.len() { if app.work[i].phase == .Asked { return .Offer { i } } }
+    let pick: Option<u64> = .None
+    for i in 0..app.waiting.len() {
+        if app.waiting[i].deck is .None || showing(app, app.waiting[i].id) { continue }
+        if app.waiting[i].asked { return .Slide { i } }
+        if pick is .None { pick = .Some(i) }
+    }
+    if pick is .Some(i) { .Slide { i } } else { .Nothing }
+}
+/// True while the stand-in for this slide is in the talk.
+priv fn showing(app: App, id: str) -> bool {
+    if find_work(app.work, id) is .Some(i) { app.work[i].phase == .Showing } else { false }
+}
+priv fn ask_of(app: App) -> Option<Ask> {
+    let more: u64 = 0
+    for w in app.work { if w.phase == .Asked { more += 1 } }
+    for p in app.waiting { if p.deck is .Some(_) && !showing(app, p.id) { more += 1 } }
+    match card(app) {
+        .Nothing => .None
+        .Offer(i) => {
+            let w = app.work[i]
+            let time = if w.eta >= 0.0 { ", about ${std.f32.ceil(w.eta).to_u64()} seconds" } else { "" }
+            .Some(Ask { id: "offer ${w.id}", tag: "Make a slide$time", title: w.title.clone(), why: w.why.clone(), count: more })
+        }
+        .Slide(i) => {
+            let p = app.waiting[i]
+            .Some(Ask { id: "slide ${p.id}", tag: spot_text(app, p), title: p.title.clone(), why: p.why.clone(), count: more, picture: true, busy: p.wanted })
+        }
+    }
+}
+priv fn spot_text(app: App, p: Proposal) -> str {
+    if p.adds && p.spot == app.at { return "Goes next" }
+    let .Some(at) = place_of(app.keys, if p.adds { p.spot } else { p.slide }) else { return "" }
+    // The stand-in counts as a slide while it is in the talk.
+    let ahead = if app.standin.on == 1 && at > (place_of(app.keys, app.standin.spot) ?? at) { 1u64 } else { 0u64 }
+    if p.adds { "Goes after slide ${at + 1 + ahead}" } else { "Changes slide ${at + 1 + ahead}" }
+}
+priv fn making_of(app: App) -> Option<Making> {
+    for w in app.work {
+        if w.phase == .Asked { continue }
+        let n = w.tasks.len()
+        let left = w.left(app.now)
+        let time = if left >= 3.0 { "about ${std.f32.ceil(left).to_u64()} seconds left" } else if left >= 0.0 { "almost ready" } else { "" }
+        let steps = if n > 0 { "${std.num.min(w.done + 1, n)} of $n" } else { "" }
+        return .Some(Making { title: w.title.clone(), note: if n > 0 && time.len() > 0 { "$steps, $time" } else { "$steps$time" }, bar: w.bar })
+    }
+    .None
+}
+
+priv fn desk(mut app: App, m: Meta) needs { Native, std.sys.Fs, std.sys.Clock } {
+    let choice = Choice.Nothing
+    if app.frame % 60 == 1 {
+        let now = std.sys.Clock.wall()
+        let zone = std.sys.Clock.zone_offset(now) ?? 0
+        let mins = ((now.ns / 1_000_000_000 + zone) / 60).to_u64() % 1440
+        let hour = (mins / 60 + 11) % 12 + 1
+        app.desk.clock = "$hour:${two(mins % 60)} ${if mins >= 720 { "PM" } else { "AM" }}"
+    }
+    let ask = ask_of(app)
+    let making = making_of(app)
+    let in = stage.Input {}
+    for _ in 0..3 {
+        Native.ui_input(mut in)
+        let g = stage.Gfx.new(in)
+        choice = draw_desk(mut app.desk, mut g, m, ask, making, Native.agent_count(), Native.view_failed(LIVE) != 0)
+        if Native.ui_commit(g.words_view(), g.text_view(), 0) == 0 { break }
+    }
+    let keys = Native.ui_keys(if app.desk.listens(ask) { 1 } else { 0 })
+    if (keys & 32) != 0 { choice = .Accept }
+    if (keys & 64) != 0 { choice = .Decline }
+    if choice == .Nothing { return }
+    let yes = choice == .Accept
+    match card(app) {
+        .Nothing => {}
+        .Offer(i) => if yes { begin_work(mut app, i, m) } else { refuse_work(mut app, i) }
+        .Slide(i) => if yes { app.waiting[i].wanted = true } else { decline(mut app, i) }
+    }
+}
+
+priv fn announce(mut app: App, line: str) {
+    app.desk.news = line.clone()
+    app.desk.news_at = app.now
+}
+
+/// Swaps a new library in without losing the place in the talk.
+priv fn go_live(mut app: App, lib: str, deck: i32) needs { Native, std.sys.Fs } {
+    let keep = carries_over(app.live_lib, lib)
+    let m = meta(LIVE)
+    Native.view_deck(LIVE, deck, if keep { 1 } else { 0 })
+    if !keep { Native.view_send(LIVE, m.key, 0) }
+    Native.view_deck(NEXT, deck, 0)
+    app.live_lib = lib.clone()
+    app.live_deck = deck
+    app.keys = running_order(app.place)
+    app.shown = 0
+}
+
+/// Notices edits to the deck's files and rebuilds. A build that fails leaves the running deck alone.
+priv fn watch(mut app: App) needs { Native, std.sys.Fs } {
+    if app.rebuild is .Some(_) { return }
+    let now = fingerprint(app.place)
+    if now == app.seen { return }
+    app.seen = now
+    try {
+        app.rebuild = .Some(Build.start(app.place, "live", app.serial, "")?)
+        app.serial += 1
+    } catch { _ => announce(mut app, "The deck changed but could not be rebuilt") }
+}
+
+priv fn finish_builds(mut app: App) needs { Native, std.sys.Fs, std.sys.Stdio } {
+    if std.mem.take(mut app.rebuild) is .Some(b) {
+        let status = Native.job_poll(b.job)
+        if status < 0 { app.rebuild = .Some(b) } else {
+            if b.load(app.place, status) is .Some(deck) {
+                go_live(mut app, b.out, deck)
+                announce(mut app, "Deck updated")
+                for p in mut app.waiting { p.stale = true }
+            } else {
+                std.sys.Stdio.eprintln(b.log_text())
+                announce(mut app, "The edited deck does not compile, so the last good version is still showing")
+            }
+        }
+    }
+    let i: u64 = 0
+    while i < app.waiting.len() {
+        let .Some(b) = std.mem.take(mut app.waiting[i].job) else {
+            i += 1
+            continue
+        }
+        let status = Native.job_poll(b.job)
+        if status < 0 { app.waiting[i].job = .Some(b) } else if !app.waiting[i].stale {
+            let first = app.waiting[i].deck is .None
+            if b.load(app.place, status) is .Some(deck) {
+                app.waiting[i].deck = .Some(deck)
+                app.waiting[i].lib = b.out.clone()
+                if first { verdict(app.waiting[i].from, "built", app.waiting[i].id) }
+            } else {
+                // The presenter never hears about a slide that does not work; the agent does.
+                verdict_log(app.waiting[i].from, "build_failed", app.waiting[i].id, b.log_text())
+                let _ = try app.waiting.remove(i)
+                continue
+            }
+        }
+        i += 1
+    }
+}
+
+/// The running order on disk, by key. Empty for a deck that keeps its order some other way.
+priv fn running_order(p: Place) -> Vec<str> needs { std.sys.Fs } { keys_in(std.sys.Fs.read_text("${p.deck}/order.blood") ?? "") }
+
+/// Keeps the time.
+priv fn tick(mut app: App) needs { Native } {
+    let in = stage.Input {}
+    Native.ui_input(mut in)
+    app.now = in.t
+    for w in mut app.work { if w.phase != .Asked { w.creep(in.dt) } }
+}
+
+/// Everything that follows from where the talk is now: whether a stand-in has been left behind, where each
+/// suggestion would go, and whether one that was accepted can go in.
+priv fn settle(mut app: App, m: Meta) needs { Native, std.sys.Fs } {
+    if m.name != stage.DRAFT { app.at = m.name.clone() }
+    let i: u64 = 0
+    while i < app.work.len() {
+        if app.work[i].phase == .Showing && beyond(app, app.work[i].spot) { pass_by(mut app, i) }
+        let id = app.work[i].id.clone()
+        if Native.agent_alive(app.work[i].from) == 0 && !proposed(app, id) {
+            announce(mut app, "The agent left before finishing: ${app.work[i].title}")
+            drop_work(mut app, i)
+            continue
+        }
+        // A finished one that was left behind has its own card now.
+        if app.work[i].phase == .Passed && built(app, id) {
+            let _ = try app.work.remove(i)
+            continue
+        }
+        i += 1
+    }
+    let k: u64 = 0
+    while k < app.waiting.len() {
+        aim(mut app, k)
+        if app.waiting[k].stale && app.waiting[k].job is .None && !start_build(mut app, k) {
+            verdict_log(app.waiting[k].from, "build_failed", app.waiting[k].id, "The files could not be written.")
+            let _ = try app.waiting.remove(k)
+            continue
+        }
+        if app.waiting[k].wanted && app.waiting[k].ready() {
+            put_in(mut app, k, m)
+            break
+        }
+        k += 1
+    }
+    show_standin(mut app)
+}
+priv fn proposed(app: App, id: str) -> bool {
+    for p in app.waiting { if p.id == id { return true } }
+    false
+}
+priv fn built(app: App, id: str) -> bool {
+    for p in app.waiting { if p.id == id && p.deck is .Some(_) { return true } }
+    false
+}
+/// True once the talk is past a stand-in that comes after `spot`.
+priv fn beyond(app: App, spot: str) -> bool {
+    let .Some(a) = place_of(app.keys, app.at) else { return app.at != spot }
+    a > (place_of(app.keys, spot) ?? a)
+}
+/// Works out where a suggestion goes from here.
+priv fn aim(mut app: App, i: u64) {
+    if !app.waiting[i].adds { return }
+    let spot = next_spot(app.keys, app.waiting[i].after, app.at)
+    if find_work(app.work, app.waiting[i].id) is .Some(w) { if app.work[w].phase == .Showing { spot = app.work[w].spot.clone() } }
+    if spot == app.waiting[i].spot { return }
+    app.waiting[i].spot = spot
+    app.waiting[i].stale = true
+}
+/// Compiles a suggestion on top of the deck as it is now, with its line in the running order.
+priv fn start_build(mut app: App, i: u64) -> bool needs { Native, std.sys.Fs } {
+    let p = app.waiting[i]
+    let dir = "${app.place.scratch()}/suggest/${p.id}"
+    let order = std.sys.Fs.read_text("${app.place.deck}/order.blood") ?? ""
+    let adds = !p.ordered && order.len() > 0 && place_of(keys_in(order), p.slide) is .None
+    let made = try {
+        if !p.ordered {
+            // The same text on both sides means no change.
+            std.sys.Fs.make_dir_all("$dir/base")?
+            std.sys.write_text("$dir/base/order.blood", order)?
+            std.sys.write_text("$dir/files/order.blood", if adds { with_line(order, p.slide, p.spot) } else { order })?
+        }
+        Build.start(app.place, "try-${p.id}", app.serial, dir)?
+    } catch { _ => return false }
+    app.serial += 1
+    app.waiting[i].adds = adds
+    app.waiting[i].job = .Some(made)
+    app.waiting[i].stale = false
+    true
+}
+
+/// Puts a finished slide into the deck. If its stand-in is on screen, the talk moves on to it.
+priv fn put_in(mut app: App, i: u64, m: Meta) needs { Native, std.sys.Fs } {
+    let p = app.waiting.remove(i) ?? { return }
+    // The merged files become part of the deck on disk.
+    try {
+        let paths = p.paths.clone()
+        if p.adds { paths.push("order.blood") }
+        for path in paths {
+            let to = "${app.place.deck}/$path"
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? app.place.deck)?
+            let _ = std.sys.Fs.copy_file("${app.place.scratch()}/work-try-${p.id}/deck/$path", to)?
+        }
+    } catch { _ => announce(mut app, "The slide is showing but could not be saved to the deck") }
+    app.seen = fingerprint(app.place)
+    if p.deck is .Some(deck) { go_live(mut app, p.lib, deck) }
+    if find_work(app.work, p.id) is .Some(w) {
+        if app.work[w].phase == .Showing {
+            if m.name == stage.DRAFT { app.fly = stage.wire.id(p.slide) } else { app.standin.on = 0 }
+        }
+        let _ = try app.work.remove(w)
+    }
+    announce(mut app, "Added: ${p.title}")
+    verdict(p.from, "accepted", p.id)
+    for other in mut app.waiting { other.stale = true }
+}
+
+priv fn decline(mut app: App, i: u64) needs { Native } {
+    let p = app.waiting.remove(i) ?? { return }
+    announce(mut app, "Left out: ${p.title}")
+    verdict(p.from, "declined", p.id)
+}
+
+/// The presenter wants a slide that does not exist yet. Its stand-in goes in next and the talk moves to it.
+priv fn begin_work(mut app: App, i: u64, m: Meta) needs { Native } {
+    for k in 0..app.work.len() { if app.work[k].phase == .Showing { pass_by(mut app, k) } }
+    app.work[i].phase = .Showing
+    app.work[i].spot = app.at.clone()
+    app.work[i].expect(app.work[i].eta, app.now)
+    verdict(app.work[i].from, "wanted", app.work[i].id)
+    show_standin(mut app)
+    // Already on the last stand-in: this one takes its place.
+    if m.name != stage.DRAFT { app.fly = stage.wire.id(stage.DRAFT) }
+    app.shown = 0
+}
+priv fn refuse_work(mut app: App, i: u64) needs { Native } {
+    let w = app.work.remove(i) ?? { return }
+    announce(mut app, "Left out: ${w.title}")
+    verdict(w.from, "declined", w.id)
+}
+/// The talk went on without waiting, so the slide will have to be suggested when it is done.
+priv fn pass_by(mut app: App, i: u64) {
+    app.work[i].phase = .Passed
+    app.standin.on = 0
+    for p in mut app.waiting { if p.id == app.work[i].id { p.wanted = false } }
+}
+priv fn drop_work(mut app: App, i: u64) {
+    let w = app.work.remove(i) ?? { return }
+    if w.phase == .Showing { app.standin.on = 0 }
+}
+priv fn show_standin(mut app: App) needs { Native } {
+    for w in app.work { if w.phase == .Showing { app.standin.follow(w, app.now) } }
+    if app.standin.on == 0 && !app.standin.told { return }
+    app.standin.told = app.standin.on != 0
+    let d = app.standin
+    Native.draft(d.on, stage.wire.id(d.spot), d.done, d.bar, d.left, d.text)
+}
+priv fn any_showing(app: App) -> bool {
+    for w in app.work { if w.phase == .Showing { return true } }
+    false
+}
+
+/// Reads what agents sent.
+priv fn hear(mut app: App) needs { Native, std.sys.Fs } {
+    let buf: Vec<u8> = std.Vec.filled<u8>(4 << 20, 0)
+    for _ in 0..8 {
+        let who: i32 = -1
+        let n = Native.agent_next(mut buf, mut who)
+        if n < 0 { return }
+        if n == 0 {
+            tell(who, "{\"type\":\"hello\",\"protocol\":2}")
+            tell_slide(who, app.place, meta(LIVE), app.keys)
+            continue
+        }
+        let line = buf.view_of()[0..n.to_u64()]
+        try { obey(mut app, who, line)? } catch {
+            _ => tell(who, "{\"type\":\"error\",\"message\":\"That line was not a message this version understands.\"}")
+        }
+    }
+}
+
+priv fn obey(mut app: App, who: i32, line: [u8]) needs { Native, std.sys.Fs } fails { std.json.Bad, std.sys.IoError } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.field("type")?.as_str()?
+    if kind == "say" {
+        announce(mut app, c.field("text")?.as_str()?)
+        return
+    }
+    let id = c.field("id")?.as_str()?
+    if kind == "withdraw" {
+        if find_work(app.work, id) is .Some(i) { drop_work(mut app, i) }
+        app.waiting.retain { p => p.id != id }
+        return
+    }
+    if !safe_id(id) { return verdict_log(who, "refused", id, "An id may use a-z, 0-9 and dashes.") }
+    if kind == "offer" { return offer(mut app, who, id, c)? }
+    if kind == "progress" {
+        if find_work(app.work, id) is .Some(i) { progress(mut app.work[i], c, app.now)? }
+        return
+    }
+    if kind != "propose" { return tell(who, "{\"type\":\"error\",\"message\":\"Unknown message type.\"}") }
+    propose_slide(mut app, who, id, c)?
+}
+priv fn strings(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } {
+    if c.opt_field(key)? is .Some(list) { list.decode()? } else { [] }
+}
+
+/// The agent asks before making a slide.
+priv fn offer(mut app: App, who: i32, id: str, c: std.json.Cursor) fails { std.json.Bad } {
+    let w = Work { id: id.clone(), title: c.str_or("title", "New slide")?, why: c.str_or("why", "")?, from: who, after: strings(c, "after")?, tasks: [] }
+    progress(mut w, c, app.now)?
+    // Offering again while the first is under way would lose its place in the talk.
+    if find_work(app.work, id) is .Some(i) {
+        if app.work[i].phase != .Asked { return }
+        let _ = try app.work.remove(i)
+    }
+    app.work.push(w)
+}
+priv fn progress(mut w: Work, c: std.json.Cursor, now: f32) fails { std.json.Bad } {
+    if c.opt_field("tasks")? is .Some(list) {
+        w.tasks = list.decode()?
+        w.tasks.truncate(6)
+    }
+    w.done = std.num.min(c.u64_or("done", w.done)?, w.tasks.len())
+    if c.opt_f64("progress")? is .Some(p) { w.told = std.f32.clamp(p.to_f32(), 0.0, 1.0) }
+    if c.opt_f64("eta")? is .Some(e) { w.expect(std.f32.clamp(e.to_f32(), 0.0, 3600.0), now) }
+}
+
+/// The agent has a slide ready.
+priv fn propose_slide(mut app: App, who: i32, id: str, c: std.json.Cursor) needs { Native, std.sys.Fs } fails { std.json.Bad, std.sys.IoError } {
+    let files: Vec<FileEdit> = c.field("files")?.decode()?
+    if files.len() == 0 { return verdict_log(who, "refused", id, "At least one file is needed.") }
+    for f in files { if !safe_path(f.path) { return verdict_log(who, "refused", id, "Files must be plain paths inside the deck: ${f.path}") } }
+    let slide = c.str_or("slide", id)?
+    if !safe_id(slide) { return verdict_log(who, "refused", id, "A slide's key may use a-z, 0-9 and dashes.") }
+    let p = Proposal { id: id.clone(), title: c.str_or("title", "New slide")?, why: c.str_or("why", "")?, slide, from: who, after: strings(c, "after")? }
+    let dir = "${app.place.scratch()}/suggest/$id"
+    if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+    for f in files {
+        let to = "$dir/files/${f.path}"
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)?
+        std.sys.write_text(to, f.text)?
+        let now = "${app.place.deck}/${f.path}"
+        if std.sys.Fs.exists(now)? {
+            let base = "$dir/base/${f.path}"
+            std.sys.Fs.make_dir_all(std.path.parent(base) ?? dir)?
+            let _ = std.sys.Fs.copy_file(now, base)?
+        }
+        p.paths.push(f.path.clone())
+    }
+    p.ordered = p.paths.contains("order.blood")
+    p.adds = !p.ordered && place_of(app.keys, p.slide) is .None
+    if find_work(app.work, id) is .Some(i) {
+        if p.after.len() == 0 { p.after = app.work[i].after.clone() }
+        let phase = app.work[i].phase
+        if phase == .Asked { let _ = try app.work.remove(i) } else {
+            // Its steps are done; what is left is the compiler.
+            app.work[i].done = app.work[i].tasks.len()
+            app.work[i].told = -1.0
+            app.work[i].expect(2.0, app.now)
+            p.wanted = phase == .Showing
+            p.asked = true
+        }
+    }
+    // Sending the same id again replaces the earlier version, once the build under way is out of its folder.
+    for i in 0..app.waiting.len() {
+        if app.waiting[i].id == id {
+            p.job = std.mem.take(mut app.waiting[i].job)
+            let _ = try app.waiting.remove(i)
+            break
+        }
+    }
+    app.waiting.push(p)
+}

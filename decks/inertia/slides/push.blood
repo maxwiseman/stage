@@ -1,0 +1,120 @@
+/// The same push on a light duck and a heavy one.
+namespace inertia
+
+/// The slide itself.
+fn push_slide() -> stage.Slide<State> {
+    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { tick: push_tick, shot: push_shot, set: push_set }), notes: """
+        Two ducks on ice. One is rubber, one is solid gold. Both get exactly the same push.
+
+        Ask who will win, then press Push. Then change how heavy the gold duck is and push again.
+
+        More stuff means more inertia: harder to start, and harder to stop.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Push { pub heavy: f32 = 10.0, pub clock: f32 = -1.0, pub a: f32 = 0.0, pub va: f32 = 0.0, pub b: f32 = 0.0, pub vb: f32 = 0.0, pub look: f32 = 0.0 }
+
+const ICE_X: f32 = 60.0
+const ICE_Z: f32 = -150.0
+/// The push: this many newtons on each duck, for this long. The rubber duck has a mass of 1 kg.
+const SHOVE: f32 = 15.0
+const SHOVE_TIME: f32 = 0.3
+const ICE_GRIP: f32 = 0.09
+const LANE: f32 = 2.1
+
+priv fn slide(mut x: f32, mut v: f32, mass: f32, pushing: bool, dt: f32) {
+    if pushing { v += SHOVE / mass * dt }
+    v = std.f32.max(v - ICE_GRIP * GRAVITY * dt * (if pushing { 0.0 } else { 1.0 }), 0.0)
+    x += v * dt
+}
+fn push_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.push
+    if begin { p = Push { heavy: p.heavy, clock: if in.preview() { 0.0 } else { -1.0 } } }
+    let (n, dt) = slices(if begin && in.preview() { 0.1 } else { in.dt })
+    if p.clock >= 0.0 {
+        for _ in 0..(if begin && in.preview() { n * 20 } else { n }) {
+            let pushing = p.clock < SHOVE_TIME
+            slide(mut p.a, mut p.va, 1.0, pushing, dt)
+            slide(mut p.b, mut p.vb, p.heavy, pushing, dt)
+            p.clock += dt
+        }
+    }
+    stage.chase(mut p.look, p.a * 0.42, 0.35, in.dt)
+    if begin { p.look = p.a * 0.42 }
+    st.push = p
+}
+fn push_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let k = st.push.look
+    let cam = stage.Camera { eye: stage.v3(ICE_X - 12.0 - k * 1.3, 5.8 + k * 0.3, ICE_Z - 1.0 + k * 0.9), at: stage.v3(ICE_X, 1.45 + k * 0.1, ICE_Z + 2.6 + k), fov: 34.0 }
+    stage.Shot { cam, focus: stage.v3(ICE_X, 0.0, ICE_Z + 3.0 + k), reach: 18.0 }
+}
+/// A toy boxing glove on a spring. `out` is how far it has punched.
+priv fn puncher(mut s: stage.Space, out: f32, color: stage.Color) {
+    let steel = stage.Mat { color: stage.rgb(0xc9d1da), rough: 0.3, metal: 0.8 }
+    s.block(stage.v3(0.0, 0.5, -2.6), stage.v3(1.2, 1.0, 0.7), 0.12, stage.matte(INK))
+    for i in 0..9 { s.group(y: 0.5, z: stage.mix(-2.25, -0.95 + out, i.to_f32() / 8.0), pitch: stage.TAU * 0.25) { mut s => s.ring(math.Vec3.ZERO, 0.17, 0.035, steel) } }
+    s.group(y: 0.5, z: -0.9 + out) { mut s =>
+        s.can(stage.v3(0.0, 0.0, 0.0), 0.05, 0.05, steel)
+        s.group(pitch: stage.TAU * 0.25) { mut s => s.can(stage.v3(0.0, -0.02, 0.0), 0.24, 0.24, stage.matte(CREAM)) }
+        s.egg(stage.v3(0.0, 0.03, 0.27), stage.v3(0.36, 0.33, 0.3), stage.Mat { color, rough: 0.35 })
+        s.egg(stage.v3(0.26, 0.16, 0.2), stage.v3(0.13, 0.13, 0.2), stage.Mat { color, rough: 0.35 })
+    }
+}
+/// Everything here that never moves.
+fn push_place(mut s: stage.Space) {
+    s.group(x: ICE_X, z: ICE_Z) { mut s =>
+        s.block(stage.v3(0.0, 0.02, 11.0), stage.v3(9.6, 0.1, 34.0), 0.04, stage.Mat { color: CREAM, rough: 0.85, bare: true })
+        s.block(stage.v3(0.0, 0.05, 11.0), stage.v3(8.9, 0.1, 33.3), 0.04, stage.Mat { color: stage.rgb(0xcdeafa), rough: 0.12, casts: false, mottle: 0.07, coat: 1.0 })
+        let line = stage.Mat { color: stage.rgb(0x8cc4e6), rough: 0.3, casts: false }
+        for m in 1..14 { s.block(stage.v3(0.0, 0.101, m.to_f32() * 2.0), stage.v3(8.6, 0.004, 0.07), 0.001, line) }
+        s.block(stage.v3(0.0, 0.101, 0.62), stage.v3(8.6, 0.004, 0.16), 0.001, stage.Mat { color: RED, rough: 0.3, casts: false })
+        for i in 0..16u32 {
+            let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+            tree(mut s, if side > 0.0 { 58.0 + dice(i + 500) * 26.0 } else { -24.0 - dice(i + 500) * 9.0 }, if side > 0.0 { 52.0 + i.to_f32() * 3.0 } else { i.to_f32() * 3.2 - 12.0 }, 0.3 * dice(i + 520), 0.9 + dice(i + 540) * 0.6)
+        }
+    }
+}
+fn push_set(st: State, mut s: stage.Space) {
+    let p = st.push
+    s.group(x: ICE_X, z: ICE_Z) { mut s =>
+        let q = stage.span(p.clock, 0.0, SHOVE_TIME)
+        let back = 1.0 - stage.ease_in_out(stage.span(p.clock, 0.6, 0.6))
+        s.group(x: LANE, y: 0.1) { mut s => puncher(mut s, std.f32.min(0.5 * SHOVE * SHOVE_TIME * SHOVE_TIME * q * q, 0.7) * back, RED) }
+        s.group(x: 0.0 - LANE, y: 0.1) { mut s => puncher(mut s, std.f32.min(0.5 * SHOVE / p.heavy * SHOVE_TIME * SHOVE_TIME * q * q, 0.7) * back, RED) }
+        s.group(x: LANE, y: 0.1, z: p.a) { mut s => duck(mut s, false) }
+        s.group(x: 0.0 - LANE, y: 0.1, z: p.b) { mut s => duck(mut s, true) }
+    }
+}
+fn push_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.push
+    let times = std.f32.round(p.heavy).to_u32()
+    let still = p.clock > 1.0 && p.va == 0.0
+    headline(mut g, if still { "Same push. $times times heavier,\nso $times times slower." } else { "One is rubber. One is solid gold.\nSame push for both." }, 84.0)
+    if st.nav.from == 0 && p.clock < 0.0 {
+        let cam = push_shot(st, g).cam
+        tag(mut g, cam.project(stage.v3(ICE_X + LANE, 0.55, ICE_Z + 2.7), g.full()), "Rubber")
+        tag(mut g, cam.project(stage.v3(ICE_X - LANE, 0.55, ICE_Z + 2.9), g.full()), "Gold, $times times heavier")
+    }
+}
+fn push_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.push
+    let times = std.f32.round(p.heavy).to_u32()
+    let y = g.h - 168.0
+    g.glass("push bar", stage.rect(g.w * 0.5 - 590.0, y - 20.0, 1180.0, 128.0), radius: 64.0, dark: false) { mut g =>
+        g.text(g.w * 0.5 - 535.0, y + 44.0, "Gold duck", size: 34.0, weight: 700.0, font: .Rounded, color: INK, anchor: .Middle)
+        g.text(g.w * 0.5 + 285.0, y + 44.0, "×$times", size: 44.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle, align: .Right)
+    }
+    let heavy = g.slider("heavy", stage.rect(g.w * 0.5 - 340.0, y + 14.0, 520.0, 60.0), p.heavy, 2.0, 20.0, "How heavy the gold duck is", BLUE)
+    if heavy != p.heavy { st.push = Push { heavy: std.f32.round(heavy), look: p.look } }
+    if p.clock < 0.0 {
+        if g.main_button("push", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Push", symbol: "hand.point.right.fill", tint: RED) { st.push.clock = 0.0 }
+    } else if g.button("reset", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Again", symbol: "arrow.counterclockwise") { st.push = Push { heavy: p.heavy, look: p.look } }
+}
+/// A small label hanging over a point.
+fn tag(mut g: stage.Gfx, at: math.Vec3, words: str) {
+    if at.z < 0.0 { return }
+    let w = g.measure(words, size: 34.0, weight: 700.0, font: .Rounded).x + 48.0
+    g.rect(stage.rect(at.x - w * 0.5, at.y - 60.0, w, 58.0), fill: INK, radius: 29.0)
+    g.text(at.x, at.y - 31.0, words, size: 34.0, weight: 700.0, font: .Rounded, align: .Center, anchor: .Middle)
+}

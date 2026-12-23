@@ -1,0 +1,17 @@
+namespace lensing
+
+fn shadow_slide() -> stage.Slide<State> {
+    stage.Slide { key: "shadow", title: "A shadow in radio waves", draw: shadow, notes: """
+        In 2017, eight radio telescopes observed M87*, the black hole in Messier 87. The team released this image in 2019.
+        The hole captures some rays and deflects others. That leaves a shadow larger than the event horizon.
+        """ }
+}
+priv fn shadow(mut s: State, mut g: stage.Gfx) {
+    g.image(stage.rect(-410.0, -430.0, 3465.0, 2020.0), "images/m87.jpg")
+    g.rect(stage.rect(-410.0, -430.0, 1410.0, 2020.0), fill: stage.rgb(0x07070b), fill_to: .Some(stage.CLEAR), angle: 0.0)
+    chapter(mut g, 180.0, "EVENT HORIZON TELESCOPE   /   M87*")
+    heading(mut g, 104.0, 245.0, "A shadow in\nradio waves", 102.0)
+    copy(mut g, 112.0, 538.0, "Orange shows radio waves from\nhot gas around the black hole.", 39.0)
+    copy(mut g, 112.0, 695.0, "The dark center is its shadow.", 39.0)
+    g.text(112.0, 992.0, "EHT Collaboration, 2019", size: 23.0, color: HAZE)
+}

@@ -1,0 +1,39 @@
+/// A question from the class: what if the truck starts too fast?
+namespace inertia
+
+fn start_slide() -> stage.Slide<State> {
+    stage.Slide { key: "start", title: "What if the truck starts too fast?", draw: start_words, scene: .Some(stage.Scene { tick: start_tick, shot: start_shot, set: start_set }), notes: """
+        Ask: this time the truck speeds up. Which way does Duck go?
+
+        Duck was standing still, so Duck stays behind. The truck drives out from under it.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Start { pub clock: f32 = 0.0, pub gone: f32 = 0.0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {} }
+
+const START: Pose = Pose { x: -40.0, z: 150.0 }
+
+fn start_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.start
+    if begin || p.clock > 7.0 { p = Start { truck: START, duck: place_on(START, 0.0, BED_Y, -0.9) } }
+    let (n, dt) = slices(in.dt)
+    for _ in 0..n {
+        p.clock += dt
+        // Time to land and look around first.
+        if p.clock > 3.0 { p.truck.speed += 6.0 * dt }
+        p.truck.z += p.truck.speed * dt
+        p.gone += p.truck.speed * dt
+        ride(mut p.duck, p.truck, bed(0.1, false), dt)
+    }
+    st.start = p
+}
+fn start_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let cam = stage.Camera { eye: stage.v3(START.x - 17.0, 4.2, START.z + 3.0), at: stage.v3(START.x, 3.4, START.z + 3.0), fov: 34.0 }
+    stage.Shot { cam, focus: stage.v3(START.x, 0.0, START.z + 2.0), reach: 20.0 }
+}
+fn start_set(st: State, mut s: stage.Space) {
+    truck_at(mut s, st.start.truck, Rig { roll_dist: st.start.gone, sides: false })
+    duck_at(mut s, st.start.duck, false)
+}
+fn start_words(mut st: State, mut g: stage.Gfx) { headline(mut g, "What if the truck\nstarts too fast?", 92.0) }

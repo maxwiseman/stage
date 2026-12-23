@@ -1,0 +1,49 @@
+/// Time helpers. `motion.*` (springs, beziers) and `noise.*` from Blood are available to decks too.
+namespace stage
+
+pub const TAU: f32 = 6.2831855
+
+/// How far `t` is through the window that starts at `from` and lasts `len`, held to 0..1.
+pub fn span(t: f32, from: f32, len: f32) -> f32 {
+    if len <= 0.0 { return if t >= from { 1.0 } else { 0.0 } }
+    std.f32.clamp((t - from) / len, 0.0, 1.0)
+}
+/// Fast start, soft landing: the default for things arriving.
+pub fn ease_out(u: f32) -> f32 {
+    let k = 1.0 - std.f32.clamp(u, 0.0, 1.0)
+    1.0 - k * k * k * k
+}
+/// Slow, fast, slow: for things moving from one place on screen to another.
+pub fn ease_in_out(u: f32) -> f32 {
+    let x = std.f32.clamp(u, 0.0, 1.0)
+    if x < 0.5 { 8.0 * x * x * x * x } else {
+        let k = 1.0 - x
+        1.0 - 8.0 * k * k * k * k
+    }
+}
+/// Goes past its target once and settles.
+pub fn ease_back(u: f32) -> f32 {
+    let k = std.f32.clamp(u, 0.0, 1.0) - 1.0
+    1.0 + 2.4 * k * k * k + 1.4 * k * k
+}
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Moves `x` towards `to`, covering most of the distance in `time` seconds at any frame rate.
+pub fn chase(mut x: f32, to: f32, time: f32, dt: f32) {
+    x += (to - x) * (1.0 - std.f32.exp(0.0 - dt * 4.0 / std.f32.max(time, 0.001)))
+}
+
+/// A spring that can be kept in deck state and retargeted while it moves.
+@derive(Copy) @repr(C)
+pub struct Spring { pub x: f32 = 0.0, pub v: f32 = 0.0 }
+/// `time` is roughly the seconds to arrive, `bounce` 0 (none) to 1 (a lot).
+pub fn Spring.to(mut s: Spring, target: f32, time: f32, bounce: f32, dt: f32) {
+    let w = TAU / std.f32.max(time, 0.02)
+    let z = 1.0 - std.f32.clamp(bounce, 0.0, 0.95)
+    let steps = (std.f32.ceil(dt * w * 4.0)).to_u32() + 1
+    let h = dt / steps.to_f32()
+    for _ in 0..steps {
+        s.v += (w * w * (target - s.x) - 2.0 * z * w * s.v) * h
+        s.x += s.v * h
+    }
+}

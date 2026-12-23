@@ -1,0 +1,91 @@
+namespace lensing
+
+fn paths_slide() -> stage.Slide<State> {
+    stage.Slide { key: "paths", title: "One star, two images", draw: paths, ui: .Some(paths_ui), notes: """
+        The star shines in every direction. Two paths bring light to us at different angles.
+        Follow the blue dashes backward to find the two images. T hides or shows them. What if the star sat exactly behind the lens?
+        """ }
+}
+
+/// A side view of a thin lens halfway between the star and the observer.
+/// The two apparent positions solve theta - 1/theta = beta in Einstein units.
+fn images(beta: f32) -> (f32, f32) {
+    let d = std.f32.sqrt(beta * beta + 4.0)
+    ((beta + d) * 0.5, (beta - d) * 0.5)
+}
+
+const SX: f32 = 278.0
+const EYE: f32 = 1642.0
+const AXIS: f32 = 627.0
+const OFFSET: f32 = 0.33
+const RING: f32 = 234.0
+
+/// Round the corner of the schematic near the lens, preserving the two arrival directions.
+priv fn path_y(t: f32, theta: f32) -> f32 {
+    let v = t - 0.5
+    let corner = if std.f32.abs(v) > 0.1 { std.f32.abs(v) } else { 5.0 * v * v + 0.05 }
+    AXIS - RING * (OFFSET * (1.0 - t) + (theta - OFFSET) * (0.5 - corner))
+}
+priv fn route(mut g: stage.Gfx, theta: f32, name: str, trace: f32) {
+    let prev = AXIS - OFFSET * RING
+    for j in 1..115 {
+        let t = j.to_f32() / 114.0
+        let y = path_y(t, theta)
+        let x = stage.mix(SX, EYE, t)
+        let x0 = x - (EYE - SX) / 114.0
+        g.line(x0, prev, x, y, 13.0, WARM.fade(0.07))
+        g.line(x0, prev, x, y, 3.5, WARM)
+        prev = y
+    }
+    for i in 0..4 {
+        let t = std.f32.rem_euclid(g.t * 0.19 + 0.25 * i.to_f32(), 1.0)
+        glow(mut g, stage.mix(SX, EYE, t), path_y(t, theta), 8.0, WARM)
+    }
+    if trace <= 0.0 { return }
+    let y = AXIS - theta * RING
+    let t = 0.39 + 0.61 * trace
+    g.dashes(stage.mix(EYE, SX, 0.39), stage.mix(AXIS, y, 0.39), stage.mix(EYE, SX, t), stage.mix(AXIS, y, t), 3.0, 13.0, 11.0, 0.0, COOL)
+    g.fade(stage.span(trace, 0.85, 0.15)) { mut g =>
+        g.arc(SX, y, 24.0, 2.0, 0.0, stage.TAU, COOL)
+        glow(mut g, SX, y, 12.0, COOL)
+        center(mut g, SX, y + (if theta > 0.0 { -57.0 } else { 57.0 }), name, COOL)
+    }
+}
+priv fn paths(mut s: State, mut g: stage.Gfx) {
+    chapter(mut g, 88.0, "SIDE VIEW")
+    heading(mut g, 106.0, 127.0, "One star, two images", 87.0)
+    copy(mut g, 1122.0, 100.0, "Your eye traces each ray back\nin a straight line.", 37.0)
+    let (a, b) = images(OFFSET)
+    let t = s.traced
+    route(mut g, a, "Image 1", t)
+    route(mut g, b, "Image 2", t)
+    hole(mut g, 960.0, AXIS, 61.0)
+    center(mut g, 960.0, AXIS, "Lens", WARM, 29.0)
+    let y = AXIS - OFFSET * RING
+    glow(mut g, SX, y, 37.0, WARM)
+    center(mut g, SX, y + 78.0, "Star", WARM)
+    g.circle(EYE, AXIS, 57.0, fill: stage.rgb(0x09121e))
+    g.symbol(EYE, AXIS, "eye", 78.0, PAPER, 400.0)
+    center(mut g, EYE, AXIS + 83.0, "Observer")
+}
+priv fn paths_ui(mut s: State, mut g: stage.Gfx) {
+    if s.auto_trace && s.nav.clock >= 1.65 { s.trace = true }
+    if g.button("trace", stage.rect(781.0, 902.0, 358.0, 74.0), if s.trace { "Hide images" } else { "Trace the images" }, symbol: "scope") || g.in.hit(.Letter('t')) {
+        s.auto_trace = false
+        s.trace = !s.trace
+    }
+    if g.in.hit(.Letter('r')) {
+        s.auto_trace = false
+        s.trace = false
+    }
+    s.traced = std.f32.clamp(s.traced + g.dt * (if s.trace { 1.35 } else { -3.0 }), 0.0, 1.0)
+}
+
+test "both directions in the sky point back to one source" {
+    let (a, b) = images(OFFSET)
+    assert a > 1.0 && b < 0.0 && b > -1.0
+    assert std.f32.abs(a - 1.0 / a - OFFSET) < 0.00001
+    assert std.f32.abs(b - 1.0 / b - OFFSET) < 0.00001
+    let (top, bottom) = images(0.0)
+    assert top == 1.0 && bottom == -1.0
+}

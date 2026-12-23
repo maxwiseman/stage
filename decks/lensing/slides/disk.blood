@@ -1,0 +1,27 @@
+namespace lensing
+
+fn disk_slide() -> stage.Slide<State> {
+    stage.Slide { key: "disk", title: "The far side", draw: disk, ui: .Some(disk_ui), notes: """
+        Return to the vote. Blue marks the far half of one flat disk. Press B to turn bending off. Tilt with A and D.
+        Press B again. Blue light reaches us above and below the shadow without crossing the horizon. R resets.
+        """ }
+}
+
+priv fn disk(mut s: State, mut g: stage.Gfx) {
+    chapter(mut g, 149.0, "THE ACCRETION DISK")
+    heading(mut g, 106.0, 205.0, "The far side\ncomes into view", 85.0)
+    label(mut g, 112.0, 463.0, "FAR SIDE", COOL)
+    label(mut g, 323.0, 463.0, "NEAR SIDE", WARM)
+    copy(mut g, 112.0, 516.0, if s.curved { "Gravity bends light from the\nfar side above and below\nthe black hole." } else { "Imagine light traveling straight.\nNow the blue half sits behind\nthe orange half." }, 37.0)
+    center(mut g, 179.0, 744.0, "Edge-on", HAZE, 27.0)
+    center(mut g, 578.0, 744.0, "Face-on", HAZE, 27.0)
+}
+priv fn disk_ui(mut s: State, mut g: stage.Gfx) {
+    s.elevation = g.slider("tilt", stage.rect(118.0, 771.0, 518.0, 58.0), s.elevation, 4.0, 84.0, "View above disk", COOL)
+    s.elevation = std.f32.clamp(s.elevation + 35.0 * g.in.steer() * g.dt, 4.0, 84.0)
+    if g.button("bend", stage.rect(111.0, 867.0, 326.0, 69.0), if s.curved { "Straight paths" } else { "Bend the light" }, symbol: "point.topleft.down.to.point.bottomright.curvepath") || g.in.hit(.Letter('b')) { s.curved = !s.curved }
+    if g.button("reset-disk", stage.rect(459.0, 867.0, 193.0, 69.0), "Reset", symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r')) {
+        s.elevation = 11.0
+        s.curved = true
+    }
+}

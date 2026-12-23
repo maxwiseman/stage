@@ -1,0 +1,79 @@
+/// Roads made of straights and bends, and where a truck is after driving some way along one.
+namespace inertia
+
+/// A piece of road. `radius` 0 is straight, above 0 bends left, below 0 bends right.
+@derive(Copy)
+pub struct Leg { pub len: f32, pub radius: f32 = 0.0 }
+
+fn straight(len: f32) -> Leg { Leg { len } }
+/// A bend through `degrees`, to the left when positive.
+fn bend(radius: f32, degrees: f32) -> Leg {
+    let a = degrees / 360.0 * stage.TAU
+    Leg { len: std.f32.abs(a) * radius, radius: if a > 0.0 { radius } else { 0.0 - radius } }
+}
+
+/// The truck after `d` metres of `legs` from `start`, going at `speed`.
+fn along(start: Pose, legs: Vec<Leg>, d: f32, speed: f32) -> Pose {
+    let p = Pose { speed, spin: 0.0, ..start }
+    let left = d
+    for i in 0..legs.len() {
+        let l = legs[i]
+        let run = if i + 1 == legs.len() { left } else { std.f32.min(left, l.len) }
+        if l.radius == 0.0 {
+            p.x += sin(p.yaw) * run
+            p.z += cos(p.yaw) * run
+            p.spin = 0.0
+        } else {
+            let cx = p.x + cos(p.yaw) * l.radius
+            let cz = p.z - sin(p.yaw) * l.radius
+            p.yaw += run / l.radius
+            p.x = cx - cos(p.yaw) * l.radius
+            p.z = cz + sin(p.yaw) * l.radius
+            p.spin = speed / l.radius
+        }
+        left -= run
+        if left <= 0.0 { return p }
+    }
+    p
+}
+fn length(legs: Vec<Leg>) -> f32 {
+    let n: f32 = 0.0
+    for l in legs { n += l.len }
+    n
+}
+/// The middle of the road, one point a metre.
+fn line(start: Pose, legs: Vec<Leg>) -> Vec<math.Vec3> {
+    let pts: Vec<math.Vec3> = []
+    for i in 0..(length(legs).to_u32() + 1) {
+        let p = along(start, legs, i.to_f32(), 0.0)
+        pts.push(stage.v3(p.x, 0.0, p.z))
+    }
+    pts
+}
+fn straight_line(x: f32, z0: f32, z1: f32) -> Vec<math.Vec3> {
+    let pts: Vec<math.Vec3> = []
+    for i in 0..((z1 - z0).to_u32() + 1) { pts.push(stage.v3(x, 0.0, z0 + i.to_f32())) }
+    pts
+}
+/// How many small steps to split a frame into, and how long each is.
+fn slices(dt: f32) -> (u32, f32) {
+    let n = std.f32.ceil(std.f32.min(dt, 0.1) * 240.0)
+    if n < 1.0 { (0u32, 0.0) } else { (n.to_u32(), std.f32.min(dt, 0.1) / n) }
+}
+/// Draws the truck and whatever `load` puts beside it, in the truck's own space.
+fn truck_at(mut s: stage.Space, p: Pose, r: Rig) { s.group(x: p.x, z: p.z, yaw: p.yaw) { mut s => truck(mut s, r) } }
+fn duck_at(mut s: stage.Space, r: Rider, gold: bool) { s.group(x: r.x, y: r.y, z: r.z, yaw: r.yaw) { mut s => duck(mut s, gold) } }
+
+/// The back of the truck as somewhere to ride, leaving room for Duck's own size.
+fn bed(grip: f32, sides: bool) -> Deck {
+    if sides { Deck { y: BED_Y, half: 0.6, back: -1.8, front: -0.5, grip, sides } } else { Deck { y: BED_Y, half: 1.18, back: -2.4, front: -0.45, grip, sides } }
+}
+/// A yellow arrow over Duck showing which way it is really moving, longer when faster.
+fn going(mut s: stage.Space, r: Rider, y: f32) {
+    let v = std.f32.hypot(r.vx, r.vz)
+    if v < 0.6 { return }
+    let a = stage.v3(r.x, r.y + y, r.z)
+    s.arrow(a, a.add(stage.v3(r.vx, 0.0, r.vz).scale(0.42)), 0.1, stage.Mat { color: stage.WHITE, rough: 0.6, glow: 0.4, casts: false })
+}
+/// Big words at the top left of a scene.
+fn headline(mut g: stage.Gfx, words: str, size: f32) { g.text(96.0, 78.0, words, size: size, weight: 900.0, font: .Rounded, color: INK, leading: 1.0, tracking: -0.02) }
