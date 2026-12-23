@@ -526,14 +526,20 @@ def house(name, wall_color, roof_low, roof_high, door_color):
     door = mat(name + " door", door_color, 0.4, coat=0.6)
     tile = mat("tile", 0xffffff, 0.7, shade=True)
     out = [box((0, 1.45, 0), (4.1, 2.9, 3.5), wall, 0.03), box((0, 0.12, 0), (4.3, 0.24, 3.7), mat("base", 0xb9b4aa, 0.9), 0.04)]
-    out.append(slab([(-1.75, 2.88), (1.75, 2.88), (0, 4.42)], -2.05, 2.05, wall, 0.0))
-    slope, run = math.atan2(1.62, 1.95), math.hypot(1.62, 1.95)
+    ridge, drop, span = 4.62, 1.72, 2.07
+    slope, run = math.atan2(drop, span), math.hypot(drop, span)
+    edge = ridge - 1.75 * drop / span - 0.08
+    out.append(slab([(-1.75, 2.88), (1.75, 2.88), (1.75, edge), (0, ridge - 0.08), (-1.75, edge)], -2.05, 2.05, wall, 0.0))
     rows = 7
     for k in (1, -1):
+        # Stage +z is Blender -y. A positive X rotation pitches the front tiles down.
+        deck = Matrix.Rotation(k * slope, 3, "X")
+        out.append(box((0, ridge - drop / 2 - 0.12, k * span / 2), (4.54, 0.12, run), trim, 0.02, 2, deck))
+        # A shallower pitch lets the downhill lip overlap the next row.
+        t = Matrix.Rotation(k * (slope - 0.075), 3, "X")
         for i in range(rows):
             f = (i + 0.5) / rows
-            y, z = 4.62 - 1.72 * f, k * 2.07 * f
-            t = Matrix.Rotation(-k * (slope + 0.05), 3, "X")
+            y, z = ridge - drop * f, k * span * f
             p = box((0, y, z), (4.75, 0.085, run / rows * 1.32), tile, 0.03, 2, t)
             paint(p, lambda q, n, s=i + k * 20: blend(roof_low, roof_high, 0.5 + 0.8 * noise.noise(Vector((math.floor(q.x * 2.4 + (s % 2) * 0.5) * 3.1, s * 1.7, 0.3)))))
             out.append(p)

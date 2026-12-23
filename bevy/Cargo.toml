@@ -1,0 +1,23 @@
+[package]
+name = "stage_bevy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+foreign-types = "0.5"
+bevy = { version = "=0.18.1", default-features = false, features = [
+    "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_color", "bevy_image",
+    "bevy_mesh", "bevy_camera", "bevy_light", "bevy_window", "bevy_render", "bevy_pbr",
+    "bevy_core_pipeline", "bevy_shader", "bevy_log", "bevy_post_process"
+] }
+wgpu = { version = "27", default-features = false, features = ["metal"] }
+
+[profile.dev]
+debug = 0
+opt-level = 2
+[profile.dev.package."*"]
+opt-level = 1

@@ -1,6 +1,8 @@
 #import "render.h"
 #import "glyphs.h"
 #import "model.h"
+#import "bevy.h"
+#import <dlfcn.h>
 #import <CoreText/CoreText.h>
 #import <simd/simd.h>
 
@@ -139,7 +141,8 @@ static simd_float4x4 orthographic(float r, float n, float f) {
     NSMutableDictionary<NSString *, ModelFile *> *_models;
     NSMutableDictionary<NSNumber *, id<MTLTexture>> *_msaa;
     id<MTLLibrary> _library;
-    uint64_t _frame;
+    uint64_t _frame, _meshSerial;
+    BevyDraw _bevy;
 }
 
 - (id<MTLRenderPipelineState>)pipe:(id<MTLLibrary>)lib v:(NSString *)v f:(NSString *)f format:(MTLPixelFormat)fmt
@@ -176,9 +179,25 @@ static simd_float4x4 orthographic(float r, float n, float f) {
 
 - (instancetype)init {
     self = [super init];
-    _device = MTLCreateSystemDefaultDevice();
-    if (!_device) return nil;
-    _queue = [_device newCommandQueue];
+    const char *path = getenv("STAGE_BEVY_LIB");
+    if (path && *path) {
+        // Both renderers submit to one queue. Bevy finishes encoding before
+        // the host submits its 2D pass, so no CPU readback or wait is needed.
+        void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        BevyQueue queue = lib ? (BevyQueue)dlsym(lib, "stage_bevy_queue") : NULL;
+        _bevy = lib ? (BevyDraw)dlsym(lib, "stage_bevy_draw") : NULL;
+        if (!queue || !_bevy) {
+            fprintf(stderr, "stage: unable to load Bevy: %s\n", dlerror());
+            return nil;
+        }
+        _queue = (__bridge id<MTLCommandQueue>)queue();
+        _device = _queue.device;
+        _usesBevy = YES;
+    } else {
+        _device = MTLCreateSystemDefaultDevice();
+        _queue = [_device newCommandQueue];
+    }
+    if (!_queue) return nil;
     _detail = 1;
     NSError *err = nil;
     id<MTLLibrary> lib = [_device newLibraryWithSource:@(kShaders) options:nil error:&err];
@@ -947,7 +966,8 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
     if (pw < 8 || ph < 8) return nil;
     pw = MIN(pw, 8192);
     ph = MIN(ph, 8192);
-    SceneTargets *t = [self sceneTargets:pw h:ph resources:res];
+    SceneTargets *t = _bevy ? nil : [self sceneTargets:pw h:ph resources:res];
+    NSMutableData *items = _bevy ? [NSMutableData dataWithCapacity:1024 * sizeof(BevyItem)] : nil;
     const float *cam = a + 6, *sun = a + 17, *sky = a + 24, *fx = a + 34;
     simd_float3 eye = vec3(cam), at = vec3(cam + 3), up = vec3(cam + 6);
     float n = MAX(fx[4], 1e-3f), f = MAX(fx[5], n * 2);
@@ -960,7 +980,7 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
     sc.inv_view_proj = simd_inverse(sc.view_proj);
     simd_float3 l = simd_normalize(vec3(sun));
     simd_float3 focus = vec3(fx + 6);
-    float reach = MAX(fx[9], 0.1f), texel = 2 * reach / t->shadow.width;
+    float reach = MAX(fx[9], 0.1f), texel = 2 * reach / (_bevy ? kShadow : t->shadow.width);
     simd_float4x4 sunView = look(focus + l * reach * 3, focus, fabsf(l.y) > 0.98f ? simd_make_float3(0, 0, 1) : simd_make_float3(0, 1, 0));
     // Lock the shadow grid to whole texels so shadows do not shimmer while the focus moves.
     sunView.columns[3].x = roundf(sunView.columns[3].x / texel) * texel;
@@ -996,6 +1016,21 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
     const simd_float4(*sides_p)[5] = sides; // blocks cannot capture arrays
     void (^add)(Mesh *, Inst3) = ^(Mesh *m, Inst3 inst) {
         inst.more.w = missing(sides_p, m, &inst);
+        if (items) {
+            // Keep off-camera casters inside the shadow volumes. Hold the
+            // mesh until Rust finishes borrowing its vertex/index buffers.
+            if ((int)inst.more.w == 7 || (((int)inst.more.w & 1) && ((int)inst.mat.w & 1))) return;
+            if (!m->bevyID) m->bevyID = ++self->_meshSerial;
+            BevyItem item = {
+                .id = m->bevyID, .vertices = m->verts.contents, .skin = m->skin.contents,
+                .indices = m->index.contents, .vertexCount = m->verts.length / 24, .indexCount = m->count
+            };
+            static_assert(sizeof(BevyItem) - offsetof(BevyItem, rows) == sizeof(Inst3));
+            memcpy((uint8_t *)&item + offsetof(BevyItem, rows), &inst, sizeof inst);
+            [items appendBytes:&item length:sizeof item];
+            [keep addObject:m];
+            return;
+        }
         if (inst.col.w < 0.999f) {
             Drawn d = {.thing = m, .inst = inst};
             d.depth = simd_length(simd_make_float3(inst.r0.w, inst.r1.w, inst.r2.w) - eye);
@@ -1058,6 +1093,11 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
             d.depth = simd_length(simd_make_float3(d.inst.r0.w, d.inst.r1.w, d.inst.r2.w) - eye);
             [late appendBytes:&d length:sizeof d];
         }
+    }
+    if (_bevy) {
+        uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
+        return (__bridge id<MTLTexture>)_bevy(slot, (uint32_t)pw, (uint32_t)ph, a,
+            items.bytes, items.length / sizeof(BevyItem), lights, nl);
     }
     sc.ground.w = nl;
 

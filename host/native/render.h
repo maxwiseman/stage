@@ -10,6 +10,7 @@
 @property(nonatomic) NSMutableArray *targets;
 @property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *layers;
 @property(nonatomic) NSUInteger nextTarget;
+@property(nonatomic) uint32_t viewID;
 @end
 
 typedef struct {
@@ -28,6 +29,7 @@ typedef struct {
 @end
 
 @interface Renderer : NSObject
+@property(nonatomic, readonly) BOOL usesBevy;
 @property(nonatomic, readonly) id<MTLDevice> device;
 @property(nonatomic, readonly) id<MTLCommandQueue> queue;
 // Textures that OP_VIEW can show: other decks' most recent frames.

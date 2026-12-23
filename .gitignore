@@ -5,3 +5,4 @@ proposal.json
 preview*.png
 .stage/
 !/stage
+/bevy/target/

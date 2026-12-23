@@ -25,6 +25,22 @@ The arrow keys always change slides. Games use other keys: the driving game stee
 
 3D scenes get a little coarser when the graphics chip cannot keep up with the screen, so a talk stays smooth. Words and controls stay sharp.
 
+## Try Inertia with Bevy
+
+With Rust and Cargo installed on the same Mac, run the experimental 3D renderer with the existing deck.
+
+```sh
+./stage-bevy present decks/inertia
+./stage-bevy shot decks/inertia /tmp/bevy.png "go stop, wait 2, use brake, wait 1"
+./tools/check-bevy.sh
+```
+
+The first build compiles Bevy. The check saves frames from all eight slides in a fresh folder under `.stage/`. Set `STAGE_BEVY_STATS=1` when presenting to log the audience frame rate and the resolution scale of the 3D scene. Run `./stage` for the original renderer.
+
+Blood drives the timing, camera and simulation. Bevy renders each 3D view into a texture that Stage composites on the same Metal queue. AppKit still provides the windows, presenter view and native Liquid Glass. This bridge is macOS-only.
+
+The experiment targets Inertia. Lighting and materials differ, and the lawn uses a texture in place of individual blades. Use the original renderer for decks with embedded GLB textures or slide panels inside a 3D scene.
+
 ## Slides from a live agent
 
 An agent can connect while you present. It has two ways to add a slide:

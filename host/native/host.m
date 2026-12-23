@@ -285,14 +285,19 @@ static uint32_t keyBit(unsigned short code, NSString *chars, uint32_t *letter) {
 }
 @end
 
-static void control(StageInput *in, uint32_t id, float value) {
+static StageCtl *controlEvent(StageInput *in, uint32_t id) {
     for (uint32_t i = 0; i < in->n_ctl; i++)
-        if (in->ctl[i].id == id) {
-            in->ctl[i].value = value;
-            in->ctl[i].event = 1;
-            return;
-        }
-    if (in->n_ctl < MAX_CTL) in->ctl[in->n_ctl++] = (StageCtl){id, value, 1};
+        if (in->ctl[i].id == id) return &in->ctl[i];
+    return NULL;
+}
+
+static void control(StageInput *in, uint32_t id, float value) {
+    StageCtl *event = controlEvent(in, id);
+    if (!event) {
+        if (in->n_ctl >= MAX_CTL) return;
+        event = &in->ctl[in->n_ctl++];
+    }
+    *event = (StageCtl){id, value, 1};
 }
 
 // 3D gets coarser when the GPU cannot keep up with the screen, and finer again when there is plenty of room.
@@ -306,6 +311,9 @@ static void adjustDetail(double took, double interval) {
     double now = CACurrentMediaTime();
     if (now - since < 1) return;
     double mean = sum / n;
+    if (since && getenv("STAGE_BEVY_STATS")) {
+        fprintf(stderr, "stage: %.1f audience fps, scene scale %.2f\n", n / (now - since), kDetail[detailLevel]);
+    }
     if (mean > interval * 0.92 && detailLevel < 2) detailLevel++;
     else if (mean < interval * 0.45 && detailLevel > 0) detailLevel--;
     sum = n = 0;
@@ -397,12 +405,16 @@ static void adjustDetail(double took, double interval) {
     if (!o) scrap = [renderer target:scrap width:8 height:8];
     BOOL stage = self == stagePane;
     if (stage) renderer.detail = kDetail[detailLevel];
+    // Bevy submits the 3D work before our composite. Include that time in
+    // auto-scaling, or the final text pass alone always looks cheap.
+    CFTimeInterval start = stage && renderer.usesBevy ? CACurrentMediaTime() : 0;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
     renderer.detail = 1;
     if (stage) {
         double interval = 1.0 / MAX(self.window.screen.maximumFramesPerSecond, 30);
         [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
             double took = b.GPUEndTime - b.GPUStartTime;
+            if (start > 0) took = MAX(took, b.GPUEndTime - start);
             dispatch_async(dispatch_get_main_queue(), ^{ adjustDetail(took, interval); });
         }];
     }
@@ -534,10 +546,15 @@ static void adjustDetail(double took, double interval) {
     }
     if (kind == 2) {
         NSSlider *s = (NSSlider *)v;
-        s.minValue = a[7];
-        s.maxValue = a[8];
+        if (s.minValue != a[7]) s.minValue = a[7];
+        if (s.maxValue != a[8]) s.maxValue = a[8];
         s.accessibilityLabel = label;
-        if (!nested && fabsf(s.floatValue - a[6]) > 1e-5f) s.floatValue = a[6];
+        // AppKit returns from sendEvent between drag events and can keep the
+        // thumb highlighted after release. Let it track until the button is up.
+        // The frame consuming an edit still declares the pre-edit value.
+        BOOL dragging = s.isHighlighted && (NSEvent.pressedMouseButtons & 1);
+        if (!dragging && !controlEvent(&views[self.view].in, (uint32_t)s.tag) &&
+            fabsf(s.floatValue - a[6]) > 1e-5f) s.floatValue = a[6];
         if (a[16] > 0) s.trackFillColor = [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]];
     } else if (kind == 3) {
         NSSegmentedControl *s = (NSSegmentedControl *)v;
@@ -749,6 +766,7 @@ void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
         v->deck = deck;
         resources[which] = [ViewResources new];
         resources[which].directory = d->dir;
+        resources[which].viewID = which;
     }
 }
 
@@ -807,6 +825,7 @@ void sg_view_render(uint32_t which, uint32_t height) {
         ViewResources *res = resources[which];
         if (which == VIEW_LIVE) { // the live deck is also drawn at full size, so keep separate targets
             if (!mirror) mirror = [ViewResources new];
+            mirror.viewID = VIEW_COUNT;
             mirror.meshes = res.meshes;
             mirror.directory = res.directory;
             res = mirror;

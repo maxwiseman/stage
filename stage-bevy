@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run the same player and deck, with Bevy in charge of 3D.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
+export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
+exec "$here/stage" "$@"

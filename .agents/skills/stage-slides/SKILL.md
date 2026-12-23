@@ -41,6 +41,10 @@ For a normal edit, add one `<key>_slide()` entry to the order function and a fil
 
 Run `blood check`, `blood test` and `./stage check decks/<name>`. Render with `./stage shot`, read the logs for `slide trapped`, missing assets and shader errors, and inspect the saved pictures. A zero exit code alone is insufficient.
 
+For the optional Bevy renderer on macOS, run `./tools/check-bevy.sh` and inspect the saved Inertia frames. Repeat the interruption probe with `./stage-bevy` and check the Brake button and mass slider in `./stage-bevy present decks/inertia`. The log line `stage-bevy: rendered` confirms that Bevy rendered the scene. Compare camera framing and motion with `./stage` allowing for differences in lighting and turf.
+
+Check stepped sliders in the live player. On Inertia's Push slide, drag the gold duck slider less than half a step, pause with the button down, then reverse. The thumb should follow the pointer and settle once on release. The host used to write the last rounded value during tracking because AppKit returns between drag events. Keep the native slider in control through the last input event. Compare rounded values before resetting a simulation, so a small movement within a step leaves the push running. Scripted `use` alone cannot test native dragging.
+
 Use this interruption probe on Inertia. Adapt the deck, starting slide and timings for other talks:
 
 ```sh

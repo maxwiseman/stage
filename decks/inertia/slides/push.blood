@@ -105,8 +105,8 @@ fn push_ui(mut st: State, mut g: stage.Gfx) {
         g.text(g.w * 0.5 - 535.0, y + 44.0, "Gold duck", size: 34.0, weight: 700.0, font: .Rounded, color: INK, anchor: .Middle)
         g.text(g.w * 0.5 + 285.0, y + 44.0, "×$times", size: 44.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle, align: .Right)
     }
-    let heavy = g.slider("heavy", stage.rect(g.w * 0.5 - 340.0, y + 14.0, 520.0, 60.0), p.heavy, 2.0, 20.0, "How heavy the gold duck is", BLUE)
-    if heavy != p.heavy { st.push = Push { heavy: std.f32.round(heavy), look: p.look } }
+    let heavy = std.f32.round(g.slider("heavy", stage.rect(g.w * 0.5 - 340.0, y + 14.0, 520.0, 60.0), p.heavy, 2.0, 20.0, "How heavy the gold duck is", BLUE))
+    if heavy != p.heavy { st.push = Push { heavy, look: p.look } }
     if p.clock < 0.0 {
         if g.main_button("push", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Push", symbol: "hand.point.right.fill", tint: RED) { st.push.clock = 0.0 }
     } else if g.button("reset", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Again", symbol: "arrow.counterclockwise") { st.push = Push { heavy: p.heavy, look: p.look } }
@@ -117,4 +117,17 @@ fn tag(mut g: stage.Gfx, at: math.Vec3, words: str) {
     let w = g.measure(words, size: 34.0, weight: 700.0, font: .Rounded).x + 48.0
     g.rect(stage.rect(at.x - w * 0.5, at.y - 60.0, w, 58.0), fill: INK, radius: 29.0)
     g.text(at.x, at.y - 31.0, words, size: 34.0, weight: 700.0, font: .Rounded, align: .Center, anchor: .Middle)
+}
+
+test "dragging within a mass step preserves the push until the selected mass changes" {
+    let s = State { push: Push { heavy: 4.0, clock: 0.7, a: 2.0, look: 0.5 } }
+    let input = stage.Input { n_ctl: 1 }
+    input.ctl[0] = stage.wire.Ctl { id: stage.wire.id("heavy"), value: 4.35, event: 1 }
+    let g = stage.Gfx.new(input)
+    push_ui(mut s, mut g)
+    assert s.push.heavy == 4.0 && s.push.clock == 0.7 && s.push.a == 2.0
+    input.ctl[0].value = 4.71
+    let next = stage.Gfx.new(input)
+    push_ui(mut s, mut next)
+    assert s.push.heavy == 5.0 && s.push.clock < 0.0 && s.push.a == 0.0 && s.push.look == 0.5
 }

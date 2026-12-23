@@ -7,6 +7,7 @@
   @public
     id<MTLBuffer> verts, index;
     NSUInteger count;
+    uint64_t bevyID; // unique across asset reloads, even if an address gets reused
     simd_float4 bounds; // middle and radius of a ball around it
     // Only shapes from model files have what follows.
     id<MTLBuffer> skin; // texture coordinates and colour of each corner
