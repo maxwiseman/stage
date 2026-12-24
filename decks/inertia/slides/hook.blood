@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn hook_slide() -> stage.Slide<State> {
-    stage.Slide { key: "hook", title: "Why do you slide?", draw: hook_words, scene: .Some(stage.Scene { tick: hook_tick, shot: hook_shot, set: hook_set }), notes: """
+    stage.Slide { key: "hook", title: "Why do you slide?", draw: hook_words, scene: .Some(stage.Scene { tick: hook_tick, shot: hook_shot, set: hook_set, physics: .Some(hook_physics) }), notes: """
         Ask: who has slid across the back seat when the car went around a corner? Which way did you go?
 
         Let a few people answer. Do not explain yet. Watch Duck in the back of the truck at each corner.
@@ -19,31 +19,72 @@ const SWAY: f32 = 5.0
 fn winding(z: f32) -> f32 { sin(z / WAVE * stage.TAU) * SWAY }
 fn heading(z: f32) -> f32 { std.f32.atan2(cos(z / WAVE * stage.TAU) * SWAY * stage.TAU / WAVE, 1.0) }
 
+/// The truck pose submitted alongside the Avian result we will read next frame.
+@derive(Copy) @repr(C)
+pub struct HookStep {
+    pub truck: Pose = Pose {}
+    pub dt: f32 = 0.0
+    pub shift: f32 = 0.0
+    pub yaw_rate: f32 = 0.0
+}
+
 fn hook_tick(mut st: State, in: stage.Input, begin: bool) {
     let h = st.hook
-    let (n, dt) = slices(in.dt)
-    let speed: f32 = 8.5
+    let step = st.hook_step
     if !h.ready {
         h.ready = true
-        h.truck = Pose { x: winding(h.z), z: h.z, yaw: heading(h.z), speed }
+        h.truck = Pose { x: winding(h.z), z: h.z, yaw: heading(h.z), speed: 8.5 }
         h.duck = place_on(h.truck, 0.0, BED_Y, -1.1)
+    } else if in.motion("hook") is .Some(m) {
+        // Draw the truck and Duck at the same instant, even after a long frame.
+        if step.truck.speed > 0.0 {
+            h.truck = step.truck
+            h.z = h.truck.z
+            h.gone += h.truck.speed * step.dt
+        }
+        let facing = stage.Spring { x: h.duck.yaw, v: step.yaw_rate }
+        read_rider(mut h.duck, m, BED_Y)
+        // A rail can redirect the velocity instantly. Ease only the toy's
+        // visual heading, leaving the collision response intact.
+        facing.to(h.duck.yaw, 0.34, 0.0, step.dt)
+        h.duck.yaw = facing.x
+        st.hook_step.yaw_rate = facing.v
     }
-    for _ in 0..n {
-        let step = cos(h.truck.yaw) * speed * dt
-        h.z += step
-        let yaw = heading(h.z)
-        h.truck = Pose { x: winding(h.z), z: h.z, yaw, speed, spin: (yaw - h.truck.yaw) / dt }
-        h.gone += speed * dt
-        ride(mut h.duck, h.truck, bed(0.18, true), dt)
-    }
-    // Never during a flight, which would see the jump.
+    // Wrap once the flight ends. Shift the live world by the same amount
+    // before driving again so the tailgate never collides with a stale pose.
+    st.hook_step.shift = 0.0
     if h.z > WAVE && st.nav.from == 0 {
         h.z -= WAVE
         h.truck.z -= WAVE
         h.duck.z -= WAVE
         st.drift += WAVE
+        st.hook_step.shift = 0.0 - WAVE
     }
     st.hook = h
+}
+
+fn hook_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let h = s.hook
+    let truck = h.truck
+    let rails = bed(0.18, true)
+    // Establish the starting pose before requesting movement on entry.
+    let seed = reset || g.in.motion("hook") is .None
+    if seed {
+        g.simulation("hook", 0.0, reset: true, record: "hook")
+        vehicle(mut g, "hook", truck, h.duck, rails)
+    }
+    let elapsed = std.f32.min(g.dt, 0.1)
+    let (n, dt) = slices(elapsed)
+    for _ in 0..n {
+        let z = truck.z + cos(truck.yaw) * truck.speed * dt
+        let yaw = heading(z)
+        truck = Pose { x: winding(z), z, yaw, speed: truck.speed, spin: (yaw - truck.yaw) / dt }
+    }
+    let shift = stage.v3(0.0, 0.0, if seed { 0.0 } else { s.hook_step.shift })
+    g.simulation("hook", elapsed, shift: shift)
+    vehicle(mut g, "hook", truck, h.duck, rails)
+    s.hook_step.truck = truck
+    s.hook_step.dt = elapsed
 }
 fn hook_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let h = st.hook

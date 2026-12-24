@@ -1,5 +1,5 @@
 {
-  "helpers": "See experiments.blood for reusable scenes and slides/stop.blood and slides/push.blood for their callbacks. For new scenes use course.blood (truck_at, duck_at, headline) and physics.blood (place_on, ride).",
+  "helpers": "See experiments.blood for reusable scenes and slides/stop.blood and slides/push.blood for their callbacks. For new scenes use course.blood (truck_at, duck_at, headline) and physics.blood (place_on, read_rider, vehicle). Use scene.physics for Avian body declarations outside camera passes.",
   "recipes": [
     {
       "name": "braking",

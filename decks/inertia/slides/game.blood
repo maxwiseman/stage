@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn game_slide() -> stage.Slide<State> {
-    stage.Slide { key: "game", title: "Get Duck home", draw: game_words, ui: .Some(game_ui), scene: .Some(stage.Scene { tick: game_tick, shot: game_shot, set: game_set }), notes: """
+    stage.Slide { key: "game", title: "Get Duck home", draw: game_words, ui: .Some(game_ui), scene: .Some(stage.Scene { tick: game_tick, shot: game_shot, set: game_set, physics: .Some(game_physics) }), notes: """
         Invite someone up. A and D steer, S slows down. There are no sides on the truck now.
 
         Ask the class to coach: what should the driver do before a corner?
@@ -54,6 +54,9 @@ fn game_tick(mut st: State, in: stage.Input, begin: bool) {
         begin_at(mut p, if in.preview() { 30.0 } else { 2.0 })
         if in.preview() { p.steer = 0.4 }
     }
+    if !begin && p.started {
+        if in.motion("game") is .Some(m) { read_rider(mut p.duck, m, BED_Y) }
+    }
     let (n, dt) = slices(in.dt)
     let turn = if p.phase == 0 { 0.0 - in.steer() } else { 0.0 }
     let slow = in.held(.Letter('s'))
@@ -68,7 +71,6 @@ fn game_tick(mut st: State, in: stage.Input, begin: bool) {
         p.truck.x += sin(p.truck.yaw) * p.truck.speed * dt
         p.truck.z += cos(p.truck.yaw) * p.truck.speed * dt
         p.gone += p.truck.speed * dt
-        ride(mut p.duck, p.truck, bed(GAME_GRIP, false), dt)
     }
     stage.chase(mut p.strain, std.f32.abs(p.truck.speed * p.truck.spin) / (GAME_GRIP * GRAVITY), 0.12, in.dt)
     let (far, _) = progress(p)
@@ -92,6 +94,12 @@ fn game_tick(mut st: State, in: stage.Input, begin: bool) {
     let d = p.truck.yaw - p.view
     stage.chase(mut p.view, p.view + d, 0.35, in.dt)
     st.game = p
+}
+fn game_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.game
+    if !p.started { return }
+    g.simulation("game", g.dt, reset: reset)
+    vehicle(mut g, "game", p.truck, p.duck, bed(GAME_GRIP, false))
 }
 fn game_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let p = st.game
@@ -171,26 +179,22 @@ fn keycap(mut g: stage.Gfx, x: f32, y: f32, letter: str) {
     g.text(x + 22.0, y, letter, size: 27.0, weight: 800.0, font: .Rounded, align: .Center, anchor: .Middle)
 }
 
-/// Drives `game_tick` through its real keys, slowing for bends or not. Returns how it ended.
-priv fn test_drive(careful: bool) -> Game {
-    let st = State {}
-    let in = stage.Input { dt: 1.0 / 60.0 }
-    game_tick(mut st, in, true)
-    let legs = game_road()
-    for _ in 0..3600u32 {
-        let p = st.game
-        if p.phase > 0 { return p }
-        let q = along(GAME_START, legs, p.far + 4.5, 0.0)
-        let side = (q.x - p.truck.x) * cos(p.truck.yaw) - (q.z - p.truck.z) * sin(p.truck.yaw)
-        in.letters = 0
-        if side > 0.25 { in.letters |= stage.letter_bit(.Letter('a')) }
-        if side < -0.25 { in.letters |= stage.letter_bit(.Letter('d')) }
-        let bent = along(GAME_START, legs, p.far + 8.0, 1.0).spin != 0.0 || along(GAME_START, legs, p.far, 1.0).spin != 0.0
-        if careful && bent { in.letters |= stage.letter_bit(.Letter('s')) }
-        if in.letters == 0 { in.letters = stage.letter_bit(.Letter('w')) }
-        game_tick(mut st, in, false)
-    }
-    st.game
+// tools/check-web.mjs drives the full road with Avian and both driving styles.
+test "a fall resets the game at the last checkpoint" {
+    let s = State {}
+    begin_at(mut s.game, 2.0)
+    s.game.started = true
+    let input = stage.Input { dt: 1.0 / 60.0, n_body: 1 }
+    input.bodies[0] = stage.Motion { id: stage.wire.id("game").to_f32(), at: stage.v3(40.0, FOOT, 121.0) }
+    game_tick(mut s, input, false)
+    assert s.game.phase == 1 && s.game.duck.off
+    for _ in 0..210 { game_tick(mut s, input, false) }
+    assert s.game.phase == 0 && !s.game.started && !s.game.duck.off
+    assert s.game.duck.y == BED_Y && s.game.far == 2.0
 }
-test "a careful driver gets Duck home" { assert test_drive(true).phase == 2 }
-test "a careless driver loses Duck" { assert test_drive(false).phase == 1 }
+test "arriving with Duck ends the drive" {
+    let s = State {}
+    begin_at(mut s.game, length(game_road()) - 4.0)
+    game_tick(mut s, stage.Input { dt: 1.0 / 60.0 }, false)
+    assert s.game.phase == 2
+}

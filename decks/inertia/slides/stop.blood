@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn stop_slide() -> stage.Slide<State> {
-    stage.Slide { key: "stop", title: "The truck stops. Duck doesn't.", draw: stop_words, ui: .Some(stop_ui), scene: .Some(stage.Scene { site: stage.wire.id("roof"), tick: stop_tick, shot: stop_shot, set: stop_set }), notes: """
+    stage.Slide { key: "stop", title: "The truck stops. Duck doesn't.", draw: stop_words, ui: .Some(stop_ui), scene: .Some(stage.Scene { site: stage.wire.id("roof"), tick: stop_tick, shot: stop_shot, set: stop_set, physics: .Some(stop_physics) }), notes: """
         Duck is sitting on the roof. Nothing is holding Duck down.
 
         Ask: what happens to Duck if the truck stops fast? Then press Brake. Press it again to replay.
@@ -23,6 +23,7 @@ priv fn drive_in(mut p: Stop, speed: f32) {
     p = Stop { truck: Pose { x: STOP_X, speed }, look: 1.0 }
     p.duck = place_on(p.truck, 0.0, ROOF_Y, 0.55)
 }
+fn braking_rate(p: Stop) -> f32 { if p.phase == 1 { 0.42 } else { 1.0 } }
 fn stop_tick(mut st: State, in: stage.Input, begin: bool) {
     run_braking(mut st, in, begin, 9.0, ROOF.grip)
 }
@@ -42,14 +43,28 @@ pub fn run_braking(mut st: State, in: stage.Input, begin: bool, speed: f32, grip
             p.gone = gone
         }
     }
-    // While Duck is in the air, time runs slowly enough to see it.
-    let air = p.phase == 1 && p.duck.y > 0.05
-    let (n, dt) = slices(if begin && in.preview() { 0.1 } else { in.dt * (if air { 0.42 } else { 1.0 }) })
+    // One clock from brake press to rest, including every bounce.
+    let elapsed = in.dt * braking_rate(p)
+    if !begin && p.phase == 1 {
+        if in.motion("roof") is .Some(m) { read_rider(mut p.duck, m, ROOF_Y) }
+    }
+    let (n, dt) = slices(if begin && in.preview() { 0.1 } else { elapsed })
     for _ in 0..(if begin && in.preview() { n * 9 } else { n }) {
         if p.phase == 1 { p.truck.speed = std.f32.max(p.truck.speed - 9.5 * dt, 0.0) }
         p.truck.z += p.truck.speed * dt
         p.gone += p.truck.speed * dt
-        ride(mut p.duck, p.truck, Deck { grip: st.roof_grip, ..ROOF }, dt)
+    }
+    if begin && in.preview() {
+        // Thumbnail only. No live world is advanced by the presenter.
+        p.duck = place_on(p.truck, 0.0, ROOF_Y, 0.55)
+        if grip < 0.95 {
+            p.duck.off = true
+            p.duck.z += 2.8
+            p.duck.vz = speed
+            p.duck.y = ROOF_Y * 0.55
+        }
+    } else if p.phase == 0 {
+        p.duck = place_on(p.truck, 0.0, ROOF_Y, 0.55)
     }
     // Never during a flight, which would see the jump.
     if p.phase == 0 && p.truck.z > LOOP && st.nav.from == 0 {
@@ -58,15 +73,24 @@ pub fn run_braking(mut st: State, in: stage.Input, begin: bool, speed: f32, grip
         p.look -= LOOP
         st.drift += LOOP
     }
-    if p.phase == 1 && p.truck.speed == 0.0 && (!p.duck.off || p.duck.y < 0.01) && std.f32.hypot(p.duck.vx, p.duck.vz) < 0.05 { p.phase = 2 }
+    if p.phase == 1 && p.truck.speed == 0.0 && (!p.duck.off || (p.duck.y < 0.01 && std.f32.abs(p.duck.vy) < 0.1)) && std.f32.hypot(p.duck.vx, p.duck.vz) < 0.05 { p.phase = 2 }
     p.clock += in.dt
     let target = if p.phase == 0 { p.truck.z + 1.0 } else { (p.truck.z + p.duck.z) * 0.5 - 0.5 }
     if begin { p.look = target } else {
-        p.look += p.truck.speed * in.dt * (if air { 0.42 } else { 1.0 })
+        p.look += p.truck.speed * elapsed
         stage.chase(mut p.look, target, 0.35, in.dt)
     }
     stage.chase(mut p.wide, if p.phase == 0 { 0.0 } else { 1.0 }, 0.6, in.dt)
     st.stop = p
+}
+fn stop_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.stop
+    if p.phase != 1 { return }
+    // The button fires after the driving tick. Seed both bodies without
+    // advancing the new experiment a second time on the frame of the click.
+    let first = p.clock == 0.0
+    g.simulation("roof", if first { 0.0 } else { g.dt * braking_rate(p) }, reset: reset || first)
+    vehicle(mut g, "roof", p.truck, p.duck, Deck { grip: s.roof_grip, ..ROOF })
 }
 fn stop_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let p = st.stop

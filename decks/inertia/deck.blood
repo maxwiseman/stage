@@ -21,6 +21,11 @@ pub struct State {
     pub brake_speed: f32 = 9.0
     pub roof_grip: f32 = 0.14
     pub original_mass: f32 = 10.0
+    pub recording: Recording = Recording {}
+    pub drift_pos: math.Vec3 = math.Vec3.ZERO
+    pub turn_dt: f32 = 0.0
+    pub hook_step: HookStep = HookStep {}
+    pub turn_step: TurnStep = TurnStep {}
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

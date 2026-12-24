@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn belt_slide() -> stage.Slide<State> {
-    stage.Slide { key: "belt", title: "Inertia", draw: belt_words, scene: .Some(stage.Scene { tick: belt_tick, shot: belt_shot, set: belt_set }), notes: """
+    stage.Slide { key: "belt", title: "Inertia", draw: belt_words, scene: .Some(stage.Scene { tick: belt_tick, shot: belt_shot, set: belt_set, physics: .Some(belt_physics) }), notes: """
         Read the sentence together.
 
         Ask: when the car stops fast, what stops you? The seat belt is the push that stops you gently, so the windshield does not have to.
@@ -20,22 +20,35 @@ const LAP: f32 = 8.0
 fn belt_tick(mut st: State, in: stage.Input, begin: bool) {
     let p = st.belt
     if begin { p = Belt { clock: if in.preview() { 4.2 } else { 0.0 }, z: if in.preview() { 0.0 } else { -27.0 }, speed: if in.preview() { 0.0 } else { 10.0 } } }
+    if !begin {
+        if in.motion("belt") is .Some(m) {
+            p.lean = (m.at.z - p.z) * 2.0
+            p.lean_v = (m.velocity.z - p.speed) * 2.0
+        }
+    }
     let (n, dt) = slices(in.dt)
     for _ in 0..n {
         p.clock += dt
         if p.clock > LAP { p = Belt { z: -27.0, speed: 10.0 } }
-        let was = p.speed
         // Drive in, brake hard, wait, drive off.
         if p.clock < 5.6 && p.z > -5.6 { p.speed = std.f32.max(p.speed - 9.0 * dt, 0.0) }
         if p.clock > 5.6 { p.speed = std.f32.min(p.speed + 7.0 * dt, 14.0) }
         p.z += p.speed * dt
         p.gone += p.speed * dt
-        // Duck tips forward against the stretchy belt, which pulls it back.
-        let slowing = (was - p.speed) / dt
-        p.lean_v += (slowing * 5.0 - p.lean * 130.0 - p.lean_v * 11.0) * dt
-        p.lean += p.lean_v * dt
     }
     st.belt = p
+}
+/// A spring and damper tether the rider's centre to the moving seat.
+/// Avian advances the rider under that force. Lean is the extension at a
+/// half-metre lever arm. Both extensions and relative velocities use the same sample time.
+fn belt_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.belt
+    let fresh = reset || p.clock <= g.dt
+    let extension = if fresh { 0.0 } else { p.lean * 0.5 }
+    let force = 0.0 - 55.0 * extension - 6.5 * p.lean_v
+    g.simulation("belt", g.dt, reset: fresh)
+    let _ = g.body("belt", stage.v3(0.0, 0.0, p.z - p.speed * g.dt), gravity: 0.0,
+        velocity: stage.v3(0.0, 0.0, p.speed), force: stage.v3(0.0, 0.0, force))
 }
 fn belt_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let cam = stage.Camera { eye: stage.v3(BELT_X - 13.5, 3.4, BELT_Z + 3.4), at: stage.v3(BELT_X, 2.9, BELT_Z - 0.4), fov: 34.0 }

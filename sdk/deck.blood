@@ -18,6 +18,9 @@ pub struct Scene<S> {
     pub shot: fn(S, Gfx) -> Shot
     /// Puts in the world what only this slide needs.
     pub set: fn(S, mut Space) -> ()
+    /// Optional body declarations, once after controls, outside all camera passes.
+    /// The last argument requests a new simulation on entry or restart.
+    pub physics: Option<fn(mut S, mut Gfx, bool) -> ()> = .None
 }
 
 /// One slide. `key` never changes once an audience may have seen it: it is how the place is kept when

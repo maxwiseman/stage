@@ -31,6 +31,7 @@ typedef struct {
     bool failed;
 } View;
 
+static uint32_t (*simulate)(float, const float *, size_t, float *);
 static Deck decks[256];
 static NSMutableArray *deckDirs;
 static int deckCount;
@@ -88,6 +89,7 @@ static bool viewRun(int which) {
     View *v = &views[which];
     if (v->deck < 0) return false;
     Deck *d = &decks[v->deck];
+    v->in.physics = which == VIEW_LIVE && simulate != NULL;
     knownMeshes(which);
     memcpy(v->saved, v->state, d->bytes);
     for (int pass = 0; pass < 4; pass++) {
@@ -106,6 +108,10 @@ static bool viewRun(int which) {
             return false;
         }
         if (!answerMeasures(&v->in, v->words, v->out.words, v->text, v->out.text)) break;
+    }
+    // Layout can run the deck several times. Submit only the committed result.
+    if (v->in.physics && v->out.words) {
+        v->in.n_body = simulate(v->in.dt, v->words, v->out.words, v->in.bodies[0]);
     }
     v->failed = false;
     return true;
@@ -650,6 +656,12 @@ int32_t sg_init(void) {
     @autoreleasepool {
         renderer = [Renderer new];
         if (!renderer) return 0;
+        const char *physics = getenv(renderer.usesBevy ? "STAGE_BEVY_LIB" : "STAGE_PHYSICS_LIB");
+        if (physics && *physics) {
+            void *lib = dlopen(physics, RTLD_NOW | RTLD_LOCAL);
+            simulate = lib ? dlsym(lib, "stage_simulate") : NULL;
+            if (!simulate) { fprintf(stderr, "stage: missing Bevy physics bridge\n"); return 0; }
+        }
         deckDirs = [NSMutableArray new];
         for (int i = 0; i < VIEW_COUNT; i++) {
             views[i].deck = -1;
@@ -750,6 +762,9 @@ int32_t sg_deck_load(const uint8_t *path, size_t n, const uint8_t *dir, size_t d
 void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
     @autoreleasepool {
         View *v = &views[which];
+        if (which == VIEW_LIVE && simulate && (!keep || deck < 0)) {
+            v->in.n_body = simulate(0, NULL, 0, v->in.bodies[0]);
+        }
         if (deck < 0) {
             v->deck = -1;
             [renderer.views removeObjectForKey:@(which)];

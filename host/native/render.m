@@ -975,8 +975,15 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
     if (pw < 8 || ph < 8) return nil;
     pw = MIN(pw, 8192);
     ph = MIN(ph, 8192);
-    SceneTargets *t = _bevy ? nil : [self sceneTargets:pw h:ph resources:res];
-    NSMutableData *items = _bevy ? [NSMutableData dataWithCapacity:1024 * sizeof(BevyItem)] : nil;
+    // A panel samples a layer still being encoded on this command buffer.
+    // Composite that scene on Metal, where the layer is immediately available.
+    BOOL useBevy = _bevy != NULL;
+    for (size_t j = i; useBevy && j + 1 < end; j += 2 + (size_t)c->words[j + 1]) {
+        if ((int)c->words[j] == OP_PANEL) useBevy = NO;
+    }
+    BevyStream stream = {c->words + i, end - i, c->text, c->textCount, res.directory.fileSystemRepresentation};
+    SceneTargets *t = useBevy ? nil : [self sceneTargets:pw h:ph resources:res];
+    NSMutableData *items = useBevy ? [NSMutableData dataWithCapacity:1024 * sizeof(BevyItem)] : nil;
     const float *cam = a + 6, *sun = a + 17, *sky = a + 24, *fx = a + 34;
     simd_float3 eye = vec3(cam), at = vec3(cam + 3), up = vec3(cam + 6);
     float n = MAX(fx[4], 1e-3f), f = MAX(fx[5], n * 2);
@@ -989,7 +996,7 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
     sc.inv_view_proj = simd_inverse(sc.view_proj);
     simd_float3 l = simd_normalize(vec3(sun));
     simd_float3 focus = vec3(fx + 6);
-    float reach = MAX(fx[9], 0.1f), texel = 2 * reach / (_bevy ? kShadow : t->shadow.width);
+    float reach = MAX(fx[9], 0.1f), texel = 2 * reach / (useBevy ? kShadow : t->shadow.width);
     simd_float4x4 sunView = look(focus + l * reach * 3, focus, fabsf(l.y) > 0.98f ? simd_make_float3(0, 0, 1) : simd_make_float3(0, 1, 0));
     // Lock the shadow grid to whole texels so shadows do not shimmer while the focus moves.
     sunView.columns[3].x = roundf(sunView.columns[3].x / texel) * texel;
@@ -1031,7 +1038,7 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
             if ((int)inst.more.w == 7 || (((int)inst.more.w & 1) && ((int)inst.mat.w & 1))) return;
             if (!m->bevyID) m->bevyID = ++self->_meshSerial;
             BevyItem item = {
-                .id = m->bevyID, .vertices = m->verts.contents, .skin = m->skin.contents,
+                .id = m->bevyID, .vertices = m->verts.contents,
                 .indices = m->index.contents, .vertexCount = m->verts.length / 24, .indexCount = m->count
             };
             static_assert(sizeof(BevyItem) - offsetof(BevyItem, rows) == sizeof(Inst3));
@@ -1072,7 +1079,7 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
             Inst3 inst = instance(b + 1, b + 13, b[16], b[17], b[18], b[19], b[20]);
             inst.more = simd_make_float4(b[21], b[22], b[23], 0);
             if (m) add(m, inst);
-        } else if (op == OP_MODEL) {
+        } else if (op == OP_MODEL && !useBevy) {
             NSString *part = StageString(c, b[21], b[22]);
             for (Mesh *m in [self model:StageString(c, b[19], b[20]) part:part resources:res]) {
                 float at[12];
@@ -1103,10 +1110,10 @@ typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL pan
             [late appendBytes:&d length:sizeof d];
         }
     }
-    if (_bevy) {
+    if (useBevy) {
         uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
         return (__bridge id<MTLTexture>)_bevy(slot, (uint32_t)pw, (uint32_t)ph, a,
-            items.bytes, items.length / sizeof(BevyItem), lights, nl);
+            items.bytes, items.length / sizeof(BevyItem), &stream);
     }
     sc.ground.w = nl;
 

@@ -2,9 +2,9 @@
 
 Presentations that are programs. A deck is a small [Blood](https://github.com/anomalyco/blood) package that draws every frame itself, so a slide can be a picture, a simulation, or a whole game. There is no editor: AI writes the slides, and edits appear while you present.
 
-## Run it
+## Run it on macOS
 
-You need an Apple silicon Mac with macOS 26 or later, Xcode's command line tools, and Blood 0.0.19.
+You need an Apple silicon Mac with macOS 26 or later, Xcode's command line tools, and Blood 0.0.19. Inertia also needs Rust and Cargo to build its shared Avian physics engine on the first launch.
 
 ```sh
 ./stage present decks/inertia
@@ -37,9 +37,39 @@ With Rust and Cargo installed on the same Mac, run the experimental 3D renderer 
 
 The first build compiles Bevy. The check saves frames from all eight slides in a fresh folder under `.stage/`. Set `STAGE_BEVY_STATS=1` when presenting to log the audience frame rate and the resolution scale of the 3D scene. Run `./stage` for the original renderer.
 
-Blood drives the timing, camera and simulation. Bevy renders each 3D view into a texture that Stage composites on the same Metal queue. AppKit still provides the windows, presenter view and native Liquid Glass. This bridge is macOS-only.
+On macOS Bevy renders each 3D view into a texture on the same Metal queue as Stage. AppKit handles the windows, presenter view and native controls. A scene containing a slide panel uses Metal to read the layer as it is drawn.
 
-The experiment targets Inertia. Lighting and materials differ, and the lawn uses a texture in place of individual blades. Use the original renderer for decks with embedded GLB textures or slide panels inside a 3D scene.
+## Run a deck in a browser
+
+The browser runs the deck and engine locally. Build on a machine with Blood 0.0.19, its pinned packages, wasm-ld, Python 3.9+, Rust and Cargo. The first build compiles Bevy and can take several minutes. The CLI version must match the pinned wasm-bindgen crate.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130 --bin wasm-bindgen
+./stage web decks/inertia
+```
+
+Open [the local player](http://127.0.0.1:8764/) in a WebGL 2 browser. Use the arrow keys, Space or the on-screen arrows. Press Ctrl-C in the terminal to stop the server. Use `--port 8766` for another talk.
+
+**Add a slide while presenting.** Save its function in `slides/` and add its call in `order.blood`. Keep the existing slide keys and append any new fields to the end of the state struct. The server watches the deck, SDK and assets, compiles in a clean directory and publishes each successful build. The browser tries the new module with the latest state and switches without reloading the page. The new slide becomes available in the running order. You decide when to advance. Check the terminal for build errors and the browser console for rejected updates. Incompatible state layouts start fresh. Changes to the engine or player itself require restarting the server and refreshing the page.
+
+**Export a snapshot.** The result is a static directory. Serve it over HTTP or HTTPS with the `.wasm` MIME type `application/wasm`. Use compression for the engine. The browser skips the engine binary for ordinary 2D decks. Use `--out path` for a different directory. A snapshot includes the compiled deck (including notes) and supported assets under its directory, even unused ones. Review them before sharing. TIFF conversion needs macOS sips or ImageMagick.
+
+```sh
+./stage export decks/inertia --web
+node tools/check-web.mjs
+python3 -m http.server 8080 --bind 127.0.0.1 --directory .stage/web-inertia
+```
+
+The optional Node check drives all eight Inertia slides through both WebAssembly modules. It checks playback speed at impact, heading and arrow alignment, a reversible two-camera replay, a module swap mid-push, and two drives with different outcomes. See [the command comparison](tools/portability/README.md) for the native parity test.
+
+### What the players share
+
+- Blood owns the running order, transitions, state and drawing commands. The browser uses Canvas 2D and HTML controls over a Bevy canvas. The web player is the audience view. The two-window presenter, suggestion review and native Liquid Glass remain on macOS.
+- Bevy on both platforms shares cameras, scene entities, lighting, materials, procedural scenery and the GLB loader. The loader supports triangle geometry, named root parts, vertex colors and material factors. Use the original Metal renderer for embedded texture maps. The browser uses flat world-space text, simplified symbols and glass, and omits depth of field and bloom. Font metrics can vary.
+- All eight Inertia slides use the same [Avian physics plugin](bevy/src/physics.rs) on the web and in both Mac players. The deck supplies routes, controls and cameras. Avian handles moving surfaces, friction, collisions, gravity, applied forces and impulses at 120 Hz. The two-camera slider replays positions recorded by the solver. Presenter thumbnails use still poses.
+- For a deck that needs Avian in the original Mac player, add a line containing `// stage: avian` to its `package.blood`. Use [`g.simulation` and `g.body`](sdk/physics.blood) to give each experiment a clock and stable keys. Read the previous pose via `g.in.motion`. Inertia's [director](decks/inertia/direct.blood) calls each active scene's optional `physics` function after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
+- Use the SDK's `shade` signature and common scalar/vector math for portable effects. The [web adapter](web/shader.js) translates this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Arbitrary Metal code and platform-specific functions require a port. Test effects in both players.
 
 ## Animated LaTeX
 
@@ -92,5 +122,7 @@ Suggested slides are compiled code. The preview runs that code on this Mac befor
 - `decks/inertia/models/`: the truck, Duck, trees and houses, and the Blender script that makes them
 - `host/`: the app, the presenter view, and the agent connection
 - `host/native/`: the Metal renderer and AppKit windows
+- `bevy/src/`: shared Rust scenes, geometry, simulation and the native and browser adapters
+- `web/` and `tools/web.py`: the browser player, static export and live rebuild server
 - [AGENTS.md](AGENTS.md): how to write a deck
 - [docs/agent-protocol.md](docs/agent-protocol.md): how a live agent talks to the app

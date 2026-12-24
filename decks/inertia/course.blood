@@ -3,13 +3,52 @@ namespace inertia
 
 /// A piece of road. `radius` 0 is straight, above 0 bends left, below 0 bends right.
 @derive(Copy)
-pub struct Leg { pub len: f32, pub radius: f32 = 0.0 }
+pub struct Leg { pub len: f32, pub radius: f32 = 0.0, pub ramp: f32 = 0.0 }
 
 fn straight(len: f32) -> Leg { Leg { len } }
 /// A bend through `degrees`, to the left when positive.
 fn bend(radius: f32, degrees: f32) -> Leg {
     let a = degrees / 360.0 * stage.TAU
     Leg { len: std.f32.abs(a) * radius, radius: if a > 0.0 { radius } else { 0.0 - radius } }
+}
+
+/// Gradually wind the steering in and out over `ramp` metres at each end.
+/// The two transitions together turn as far as one ramp at full curvature.
+fn eased_bend(radius: f32, degrees: f32, ramp: f32) -> Leg {
+    let arc = bend(radius, degrees)
+    let ease = std.f32.clamp(ramp, 0.0, arc.len)
+    Leg { len: arc.len + ease, radius: arc.radius, ramp: ease }
+}
+
+/// Integral of smoothstep curvature. The middle of the bend is circular.
+priv fn turn_angle(l: Leg, d: f32) -> f32 {
+    let near = std.f32.min(d, l.len - d)
+    if near >= l.ramp { return (d - 0.5 * l.ramp) / l.radius }
+    let u = near / l.ramp
+    let arc = near * u * u * (1.0 - 0.5 * u)
+    (if d < l.ramp { arc } else { l.len - l.ramp - arc }) / l.radius
+}
+
+/// Integrate the tangent by distance, so the truck, lane and paint follow
+/// the same path at the requested speed regardless of display frame rate.
+priv fn follow_bend(mut p: Pose, l: Leg, run: f32) {
+    let arc = std.f32.min(run, l.len)
+    let ds = arc / 32.0
+    let x: f32 = 0.0
+    let z: f32 = 0.0
+    for i in 0..32u32 {
+        let a = p.yaw + turn_angle(l, (i.to_f32() + 0.5) * ds)
+        x += sin(a)
+        z += cos(a)
+    }
+    p.x += x * ds
+    p.z += z * ds
+    p.yaw += turn_angle(l, arc)
+    // Continue straight if the last leg ends in a bend.
+    p.x += sin(p.yaw) * (run - arc)
+    p.z += cos(p.yaw) * (run - arc)
+    let u = stage.span(std.f32.min(arc, l.len - arc), 0.0, l.ramp)
+    p.spin = p.speed / l.radius * u * u * (3.0 - 2.0 * u)
 }
 
 /// The truck after `d` metres of `legs` from `start`, going at `speed`.
@@ -23,6 +62,8 @@ fn along(start: Pose, legs: Vec<Leg>, d: f32, speed: f32) -> Pose {
             p.x += sin(p.yaw) * run
             p.z += cos(p.yaw) * run
             p.spin = 0.0
+        } else if l.ramp > 0.0 {
+            follow_bend(mut p, l, run)
         } else {
             let cx = p.x + cos(p.yaw) * l.radius
             let cz = p.z - sin(p.yaw) * l.radius
@@ -68,7 +109,30 @@ fn duck_at(mut s: stage.Space, r: Rider, gold: bool) { s.group(x: r.x, y: r.y, z
 fn bed(grip: f32, sides: bool) -> Deck {
     if sides { Deck { y: BED_Y, half: 0.6, back: -1.8, front: -0.5, grip, sides } } else { Deck { y: BED_Y, half: 1.18, back: -2.4, front: -0.45, grip, sides } }
 }
-/// A yellow arrow over Duck showing which way it is really moving, longer when faster.
+fn duck_centre(r: Rider) -> math.Vec3 { stage.v3(r.x, r.y + 0.65, r.z) }
+/// Measure travel at the centre of the rendered toy. Keep a fixed-length
+/// direction marker so perspective and height changes cannot shorten it.
+fn travel_arrow(mut g: stage.Gfx, cam: stage.Camera, previous: math.Vec3, r: Rider) {
+    let p = duck_centre(r)
+    let a = cam.project(p, g.full())
+    let b = cam.project(previous, g.full())
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    // A zero-time reload can repeat the same pose.
+    if std.f32.hypot(dx, dy) < 0.05 {
+        let next = cam.project(p.add(stage.v3(r.vx, r.vy, r.vz)), g.full())
+        dx = next.x - a.x
+        dy = next.y - a.y
+    }
+    let n = std.f32.hypot(dx, dy)
+    if a.z <= 0.0 || n < 0.001 { return }
+    let x = a.x + dx * 44.0 / n
+    let y = a.y + dy * 44.0 / n
+    let k = 132.0 / n
+    g.arrow(x, y + 3.0, x + dx * k, y + dy * k + 3.0, 12.0, INK.fade(0.36))
+    g.arrow(x, y, x + dx * k, y + dy * k, 10.0, stage.WHITE)
+}
+/// A horizontal velocity arrow above Duck, longer when faster.
 fn going(mut s: stage.Space, r: Rider, y: f32) {
     let v = std.f32.hypot(r.vx, r.vz)
     if v < 0.6 { return }
@@ -77,3 +141,19 @@ fn going(mut s: stage.Space, r: Rider, y: f32) {
 }
 /// Big words at the top left of a scene.
 fn headline(mut g: stage.Gfx, words: str, size: f32) { g.text(96.0, 78.0, words, size: size, weight: 900.0, font: .Rounded, color: INK, leading: 1.0, tracking: -0.02) }
+
+test "eased turns build steering gradually and preserve distance and exit heading" {
+    for angle in [90.0f32, -90.0] {
+        let road: Vec<Leg> = [straight(15.0), eased_bend(8.5, angle, 4.0)]
+        let previous = Pose {}
+        for i in 1..351u32 {
+            let current = along(Pose {}, road, i.to_f32() * 0.1, 9.0)
+            let step = std.f32.hypot(current.x - previous.x, current.z - previous.z)
+            assert std.f32.abs(step - 0.1) < 0.001
+            assert std.f32.abs(current.spin - previous.spin) < 0.041
+            previous = current
+        }
+        assert previous.spin == 0.0
+        assert std.f32.abs(previous.yaw - angle / 360.0 * stage.TAU) < 0.0001
+    }
+}

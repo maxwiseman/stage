@@ -28,6 +28,9 @@ pub struct Input {
     pub mesh: [u32; 256] = [0u32; 256]
     pub measure: [stage.wire.Measure; 128] = [stage.wire.Measure {}; 128]
     pub draft: Draft = Draft {}
+    pub physics: u32 = 0
+    pub n_body: u32 = 0
+    pub bodies: [Motion; 32] = [Motion {}; 32]
 }
 
 /// How much of the output buffers a frame used.

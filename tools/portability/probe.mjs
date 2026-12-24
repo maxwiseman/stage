@@ -1,8 +1,16 @@
+import { INPUT } from "../../web/deck.js";
 // Execute Inertia or Lensing's Stage wire protocol without any native UI library or renderer.
 // Usage: node probe.mjs inertia.wasm [--trace]  OR  node probe.mjs lensing.wasm --lensing
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const inertia = !process.argv.includes("--lensing");
+const motion = new Float32Array(32 * 11);
+let engine, count = 0;
+if (inertia) {
+  const dir = new URL("../../.stage/distribution/", import.meta.url);
+  engine = await import(new URL("engine.js", dir));
+  await engine.default({ module_or_path: fs.readFileSync(new URL("engine_bg.wasm", dir)) });
+}
 const keys = (inertia ? "hook stop guess above push space game belt" :
                         "behind gas ray paths ring euclid disk shadow compare").split(" ");
 const wasm = fs.readFileSync(process.argv[2]);
@@ -18,7 +26,7 @@ function alloc(n) {
 }
 // Mirrors StageInput in host/native/stage.h and the output capacities of host.m.
 const nw = 6 << 20, nt = 1 << 20;
-const state = alloc(size), input = alloc(3976), words = alloc(nw*4), text = alloc(nt), out = alloc(8);
+const state = alloc(size), input = alloc(INPUT), words = alloc(nw*4), text = alloc(nt), out = alloc(8);
 e.deck_init(state);
 const trace = process.argv[3] === "--trace";
 function send(data) {
@@ -34,11 +42,14 @@ function frame({hit=0,ctl=null,value=1,letters=0,preview=false}={}) {
   const saved = new Uint8Array(e.memory.buffer, state, size).slice();
   for(let pass=0;pass<4;pass++) {
     new Uint8Array(e.memory.buffer, state, size).set(saved);
-    const u = new Uint32Array(e.memory.buffer, input, 3976/4);
-    const f = new Float32Array(e.memory.buffer, input, 3976/4);
+    const u = new Uint32Array(e.memory.buffer, input, INPUT/4);
+    const f = new Float32Array(e.memory.buffer, input, INPUT/4);
     u.fill(0);
     f.set([total/60,1/60,1920,1080,0,0,0,1]);
     u[12]=hit; u[13]=letters; u[16]=preview;
+    if (inertia && !preview) {
+      u[994] = 1; u[995] = count; f.set(motion, 996);
+    }
     if (ctl) {
       const c=previous.controls.find(c=>c.name===ctl);
       assert(c, "Control missing: "+ctl);
@@ -74,12 +85,13 @@ function frame({hit=0,ctl=null,value=1,letters=0,preview=false}={}) {
       i=a+len;
     }
     if (trace) {
-      send(new Uint8Array(e.memory.buffer,input,3976));
+      send(new Uint8Array(e.memory.buffer,input,INPUT));
       send(new Uint32Array([measure?1:0,n,t]));
       send(w);
       send(new Uint8Array(e.memory.buffer,text,t));
     }
     if(measure) continue;
+    if (inertia && !preview) count = engine.simulate(1/60, w, motion);
     for(const id of newMeshes) meshes.add(id);
     total++;
     previous=cur;
@@ -94,8 +106,9 @@ for (const [ix,key] of keys.entries()){
   assert.equal(previous.key,key); assert.equal(previous.index,ix);
   if (inertia) assert(previous.scenes>=1 && previous.models>0);
   console.error(key,previous.scenes,"scene(s),",previous.models,"model calls",previous.controls.map(x=>x.name));
+  if(key==="hook") wait(210); // Cross the first road loop and compare the world shift.
   if(key==="stop"){frame({ctl:"Brake"}); wait(600); assert(previous.controls.some(c=>c.name==="Again"));}
-  if(key==="guess"){frame({ctl:"Left"});wait(60);}
+  if(key==="guess"){frame({ctl:"Left"});wait(400);}
   if(key==="above"){frame({ctl:"Time",value:1.8});wait(2);assert.equal(previous.scenes,2);}
   if(key==="push"){
     frame({ctl:"How heavy the gold duck is",value:6});frame();

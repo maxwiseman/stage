@@ -1,0 +1,94 @@
+/// Persistent rigid bodies for hosts running Avian. Distances are metres and masses are kg.
+namespace stage
+
+@derive(Copy) @repr(C)
+pub struct Motion {
+    pub id: f32 = 0.0
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    pub rotation: math.Quat = math.Quat.IDENTITY
+}
+
+@derive(Copy)
+pub enum Kind { Dynamic, Fixed, Kinematic, Driven }
+
+pub struct Body {
+    pub kind: Kind = .Dynamic
+    /// A positive radius selects a sphere. Otherwise use a box with these full dimensions.
+    pub radius: f32 = 0.0
+    pub size: math.Vec3 = math.Vec3.ONE
+    /// Initial velocity. Kinematic bodies read it every frame.
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    /// Initial orientation around +Y. Driven bodies read position and yaw as
+    /// targets every step, so friction sees the moving surface's true velocity.
+    pub yaw: f32 = 0.0
+    pub mass: f32 = 1.0
+    pub friction: f32 = 0.5
+    pub bounce: f32 = 0.0
+    pub gravity: f32 = 1.0
+    pub lock_rotation: bool = false
+    pub reset: bool = false
+    /// Apply for one frame only for a single kick, in newton seconds.
+    pub impulse: math.Vec3 = math.Vec3.ZERO
+    /// A continuous force in newtons, applied at the centre of mass.
+    pub force: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Pose from the previous submission, including fractional display time.
+/// Available in tick and shot as well as draw.
+pub fn Input.motion(in: Input, key: str) -> Option<Motion> {
+    let id = stage.wire.id(key).to_f32()
+    for i in 0..in.n_body.to_u64() {
+        if in.bodies[i].id == id { return .Some(in.bodies[i]) }
+    }
+    .None
+}
+
+pub struct Simulation {
+    pub reset: bool = false
+    /// Translate all existing bodies and driven targets before the step.
+    /// Use for wrapping scenery. Supply this step's poses in the new coordinates.
+    pub shift: math.Vec3 = math.Vec3.ZERO
+    /// When recording, return just this body under a distinct sample name.
+    /// An empty sample name advances the recording without taking a sample.
+    pub record: str = ""
+    pub sample: str = ""
+}
+
+/// Begin an isolated Avian world step. A deck can overlap two scenes with
+/// independent clocks, or submit consecutive steps to record a scrubber.
+/// Times are in seconds, capped at 0.1 per step. Omitted worlds retire.
+/// Body keys and sample names in the returned poses must be unique across worlds.
+pub fn Gfx.simulation(mut g: Gfx, key: str, dt: f32, p: Simulation = Simulation {}) {
+    if g.in.physics == 0 || g.in.preview() { return }
+    let record = if p.record == "" { 0.0 } else { stage.wire.id(p.record).to_f32() }
+    let sample = if p.sample == "" { 0.0 } else { stage.wire.id(p.sample).to_f32() }
+    let id = stage.wire.id(key).to_f32()
+    let reset: f32 = if p.reset { 1.0 } else { 0.0 }
+    let d = p.shift
+    if d == math.Vec3.ZERO {
+        emit(mut g, stage.wire.SIMULATION, [id, dt, reset, record, sample])
+    } else {
+        emit(mut g, stage.wire.SIMULATION, [id, dt, reset, record, sample, d.x, d.y, d.z])
+    }
+}
+
+/// Declare once per simulation step, outside camera passes. A missing key retires that
+/// body. Up to 32 distinct keys. The returned pose is from the previous step.
+/// Previews and hosts without physics return the initial pose. The original
+/// Mac launcher loads Avian for decks with a `// stage: avian` package line.
+pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Motion {
+    let id = stage.wire.id(key).to_f32()
+    let first = Motion { id, at: start, velocity: p.velocity, rotation: math.Quat.from_rotation_y(p.yaw) }
+    if g.in.physics == 0 || g.in.preview() { return first }
+    let v = p.velocity
+    let k = p.impulse
+    let f = p.force
+    let kind: f32 = match p.kind { .Dynamic => 0.0, .Fixed => 1.0, .Kinematic => 2.0, .Driven => 3.0 }
+    let shape: f32 = (if p.radius > 0.0 { 1.0f32 } else { 0.0f32 }) + (if p.lock_rotation { 2.0f32 } else { 0.0f32 })
+    emit(mut g, stage.wire.BODY, [id, kind, shape,
+        if p.radius > 0.0 { p.radius } else { p.size.x }, p.size.y, p.size.z,
+        start.x, start.y, start.z, v.x, v.y, v.z, p.mass, p.friction, p.bounce, p.gravity,
+        if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw])
+    if p.reset { first } else { g.in.motion(key) ?? first }
+}

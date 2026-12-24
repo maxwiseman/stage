@@ -14,7 +14,8 @@ enum {
     OP_SCENE = 30, OP_MESH = 31, OP_LIGHT = 32, OP_MESHDATA = 33, OP_TEXT3 = 34, OP_PANEL = 35, OP_SCENE_END = 36,
     OP_MODEL = 37, OP_GRASS = 38,
     OP_LAYER_BEGIN = 40, OP_LAYER_END = 41,
-    OP_CONTROL = 50, OP_GLASS = 51, OP_GLASS_END = 52,
+    OP_CONTROL = 50, OP_GLASS = 51, OP_GLASS_END = 52, OP_BODY = 60,
+    OP_SIMULATION = 61, // world, dt, reset, record, sample, optional xyz shift
 };
 
 #define MAX_CTL 24
@@ -43,6 +44,9 @@ typedef struct {
     uint32_t mesh[MAX_MESH];
     StageMeasure measure[MAX_MEASURE];
     StageDraft draft;
+    uint32_t physics, n_body;
+    float bodies[32][11]; // ID, position, velocity, xyzw
+
 } StageInput;
 
 typedef struct { uint32_t words, text; } StageOut;

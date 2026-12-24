@@ -1,3 +1,4 @@
+// stage: avian
 Package {
     name: "inertia"
     deps: [

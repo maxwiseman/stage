@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn push_slide() -> stage.Slide<State> {
-    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { site: stage.wire.id("ice"), tick: push_tick, shot: push_shot, set: push_set }), notes: """
+    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { site: stage.wire.id("ice"), tick: push_tick, shot: push_shot, set: push_set, physics: .Some(push_physics) }), notes: """
         Two ducks on ice. One is rubber, one is solid gold. Both get exactly the same push.
 
         Ask who will win, then press Push. Then change how heavy the gold duck is and push again.
@@ -23,24 +23,24 @@ const SHOVE_TIME: f32 = 0.3
 const ICE_GRIP: f32 = 0.09
 const LANE: f32 = 2.1
 
-priv fn slide(mut x: f32, mut v: f32, mass: f32, pushing: bool, dt: f32) {
-    if pushing { v += SHOVE / mass * dt }
-    v = std.f32.max(v - ICE_GRIP * GRAVITY * dt * (if pushing { 0.0 } else { 1.0 }), 0.0)
-    x += v * dt
-}
 fn push_tick(mut st: State, in: stage.Input, begin: bool) {
     run_masses(mut st, in, begin, st.original_mass)
 }
 pub fn run_masses(mut st: State, in: stage.Input, begin: bool, kg: f32) {
     let p = st.push
     if begin { p = Push { heavy: kg, clock: if in.preview() { 0.0 } else { -1.0 } } }
-    let (n, dt) = slices(if begin && in.preview() { 0.1 } else { in.dt })
-    if p.clock >= 0.0 {
-        for _ in 0..(if begin && in.preview() { n * 20 } else { n }) {
-            let pushing = p.clock < SHOVE_TIME
-            slide(mut p.a, mut p.va, 1.0, pushing, dt)
-            slide(mut p.b, mut p.vb, p.heavy, pushing, dt)
-            p.clock += dt
+    if begin && in.preview() {
+        p.clock = 0.8
+        p.a = 2.8
+        p.b = 2.8 / kg
+    } else if p.clock >= 0.0 {
+        if in.motion("rubber") is .Some(a) {
+            p.a = a.at.z
+            p.va = if a.velocity.z < 0.01 { 0.0 } else { a.velocity.z }
+        }
+        if in.motion("gold") is .Some(b) {
+            p.b = b.at.z
+            p.vb = b.velocity.z
         }
     }
     stage.chase(mut p.look, p.a * 0.42, 0.35, in.dt)
@@ -136,4 +136,20 @@ test "dragging within a mass step preserves the push until the selected mass cha
     let next = stage.Gfx.new(input)
     push_ui(mut s, mut next)
     assert s.push.heavy == 5.0 && s.push.clock < 0.0 && s.push.a == 0.0 && s.push.look == 0.5
+}
+
+/// Submit one pair for the whole frame, even during a two-camera flight.
+/// Both punchers deliver the same impulse over SHOVE_TIME. The remainder
+/// on the last frame prevents a longer frame from delivering a larger kick.
+fn push_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.push
+    if p.clock < 0.0 { return }
+    g.simulation("ice", g.dt, reset: reset || p.clock == 0.0)
+    let dt = std.f32.clamp(SHOVE_TIME - p.clock, 0.0, g.dt)
+    s.push.clock += g.dt
+    let kick = stage.v3(0.0, 0.0, SHOVE * dt)
+    let grip: f32 = if dt > 0.0 { 0.0 } else { ICE_GRIP }
+    let _ = g.body("ice", stage.v3(0.0, -0.5, 10.0), kind: .Fixed, size: stage.v3(9.0, 1.0, 36.0), friction: grip)
+    let _ = g.body("rubber", stage.v3(LANE, 0.5, 0.0), friction: grip, impulse: kick, lock_rotation: true)
+    let _ = g.body("gold", stage.v3(0.0 - LANE, 0.5, 0.0), mass: p.heavy, friction: grip, impulse: kick, lock_rotation: true)
 }

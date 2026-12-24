@@ -5,6 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/stage-portability.XXXXXXXX")
 echo "Scratch workspace $work"
+# Feed the same Avian motion snapshots to both compiled decks.
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]+"/tools"); import web; web.engine()' "$root"
 cd "$work"
 cp -R "$root/sdk" "$root/decks/inertia" "$root/decks/lensing" "$root/package.lock" .
 printf 'Workspace { members: ["sdk", "inertia", "lensing"] }\n' > workspace.blood

@@ -8,7 +8,7 @@ pub fn braking(key: str, tick: fn(mut State, stage.Input, bool) -> (), speed: u3
     slide.key = key.clone()
     slide.title = "Braking at $speed m/s · friction $grip/100"
     slide.notes = "Start at $speed m/s with roof friction $grip/100. Ask whether Duck will slide off. Press Brake, then Again to repeat."
-    slide.scene = .Some(stage.Scene { site: stage.wire.id("roof"), tick, shot: stop_shot, set: stop_set })
+    slide.scene = .Some(stage.Scene { site: stage.wire.id("roof"), tick, shot: stop_shot, set: stop_set, physics: .Some(stop_physics) })
     slide
 }
 
@@ -18,16 +18,20 @@ pub fn masses(key: str, tick: fn(mut State, stage.Input, bool) -> (), kg: u32) -
     slide.key = key.clone()
     slide.title = "Same push, 1 kg and $kg kg"
     slide.notes = "Ask which duck will move farther. Press Push. Try the slider and repeat with a different mass."
-    slide.scene = .Some(stage.Scene { site: stage.wire.id("ice"), tick, shot: push_shot, set: push_set })
+    slide.scene = .Some(stage.Scene { site: stage.wire.id("ice"), tick, shot: push_shot, set: push_set, physics: .Some(push_physics) })
     slide
 }
 
-test "grip can keep Duck on the roof and both outcomes reach replay" {
+// The solver checks both friction extremes in bevy/src/physics.rs.
+test "both grounded and roof rest poses reach replay" {
     let s = State {}
     let input = stage.Input { dt: 1.0 / 60.0 }
     for grip in [0.0f32, 1.0] {
         run_braking(mut s, input, true, 8.0, grip)
         s.stop.phase = 1
+        input.n_body = 1
+        let height = if grip == 0.0 { 0.0 } else { ROOF_Y }
+        input.bodies[0] = stage.Motion { id: stage.wire.id("roof").to_f32(), at: stage.v3(STOP_X, height + FOOT, 4.0) }
         for _ in 0..360 { run_braking(mut s, input, false, 8.0, grip) }
         assert s.stop.phase == 2 && s.stop.duck.off == (grip == 0.0)
     }

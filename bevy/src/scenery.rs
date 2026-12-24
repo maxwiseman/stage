@@ -15,7 +15,7 @@ pub struct Sky {
 }
 
 impl Sky {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, layer: bevy::camera::visibility::RenderLayers) -> Self {
         let mesh = world
             .resource_mut::<Assets<Mesh>>()
             .add(Sphere::new(1.).mesh().uv(64, 48));
@@ -30,6 +30,7 @@ impl Sky {
         let entity = world
             .spawn((
                 Mesh3d(mesh.clone()),
+                layer,
                 MeshMaterial3d(material),
                 NotShadowCaster,
             ))

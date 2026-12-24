@@ -83,7 +83,7 @@ const SKY: str = """
         float2 dir=v/b;
         float si=sin(tilt), co=cos(tilt);
         float node=atan2(si,-dir.y*co);
-        float3 light=0.;
+        float3 light=float3(0.);
         float pass=1.;
         float2 stars=sky;
         float step=.088;

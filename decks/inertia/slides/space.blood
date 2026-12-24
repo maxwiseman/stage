@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn space_slide() -> stage.Slide<State> {
-    stage.Slide { key: "space", title: "What if nothing pushes back?", draw: space_words, scene: .Some(stage.Scene { tick: space_tick, shot: space_shot, set: space_set }), notes: """
+    stage.Slide { key: "space", title: "What if nothing pushes back?", draw: space_words, scene: .Some(stage.Scene { tick: space_tick, shot: space_shot, set: space_set, physics: .Some(space_physics) }), notes: """
         On Earth something always slows things down: the road, the air, a wall.
 
         Far out in space there is almost nothing to push back, so Duck keeps drifting at the same speed.
@@ -12,16 +12,27 @@ fn space_slide() -> stage.Slide<State> {
 
 const SPACE: math.Vec3 = math.Vec3 { x: 60.0, y: 320.0, z: -138.0 }
 
-fn space_tick(mut s: State, in: stage.Input, begin: bool) {}
+const DRIFT: math.Vec3 = math.Vec3 { x: 0.08, y: 0.0, z: 0.38 }
+fn space_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.drift_pos = math.Vec3.ZERO }
+    else if in.motion("space") is .Some(m) { s.drift_pos = m.at }
+}
+fn space_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    g.simulation("space", g.dt, reset: reset)
+    let _ = g.body("space", s.drift_pos, gravity: 0.0, velocity: DRIFT)
+}
+/// Follow the drifting toy while the planet recedes behind it.
+fn space_at(s: State) -> math.Vec3 { SPACE.add(s.drift_pos) }
 fn space_shot(s: State, g: stage.Gfx) -> stage.Shot {
-    let cam = stage.Camera { eye: SPACE.add(stage.v3(-4.4, 1.6 + sin(g.t * 0.2) * 0.3, 4.8)), at: SPACE.add(stage.v3(0.0, 0.6, 0.4)), fov: 38.0, shift: 0.2 }
-    stage.Shot { cam, focus: SPACE, reach: 6.0 }
+    let at = space_at(s)
+    let cam = stage.Camera { eye: at.add(stage.v3(-4.4, 1.6 + sin(g.t * 0.2) * 0.3, 4.8)), at: at.add(stage.v3(0.0, 0.6, 0.4)), fov: 38.0, shift: 0.2 }
+    stage.Shot { cam, focus: at, reach: 6.0 }
 }
 fn space_set(s: State, mut sp: stage.Space) {
     if sp.cam.eye.y < 90.0 { return }
-    let t = sp.t
+    let at = space_at(s)
     // A cool fill keeps Duck's face visible against the backlit planet.
-    sp.lamp(SPACE.add(stage.v3(-1.0, 1.4, 2.6)), 4.5, stage.rgb(0xd7eaff), 13.0)
+    sp.lamp(at.add(stage.v3(-1.0, 1.4, 2.6)), 4.5, stage.rgb(0xd7eaff), 13.0)
     sp.group(x: SPACE.x + 34.0, y: SPACE.y - 5.0, z: SPACE.z - 30.0, pitch: 0.35, roll: 0.25) { mut sp =>
         sp.ball(math.Vec3.ZERO, 8.0, stage.Mat { color: stage.rgb(0xe8895a), rough: 0.9, fogged: false })
         for i in 0..4u32 {
@@ -29,7 +40,7 @@ fn space_set(s: State, mut sp: stage.Space) {
             sp.group(sy: 0.02) { mut sp => sp.ring(math.Vec3.ZERO, 11.4 + k * 1.15, 0.5, stage.Mat { color: stage.rgb(0xf3d3a2).mix(stage.rgb(0xc98d5e), dice(i + 30)), rough: 0.9, fogged: false }) }
         }
     }
-    sp.group(x: SPACE.x, y: SPACE.y + 0.5, z: SPACE.z, yaw: sin(t * 0.3) * 0.15, roll: sin(t * 0.4) * 0.12) { mut sp => sp.group(y: -0.5) { mut sp => duck(mut sp, false) } }
+    sp.group(x: at.x, y: at.y, z: at.z) { mut sp => duck(mut sp, false) }
 }
 fn space_words(mut s: State, mut g: stage.Gfx) {
     g.text(96.0, 78.0, "What if nothing\npushes back?", size: 110.0, weight: 900.0, font: .Rounded, leading: 1.0, tracking: -0.02)

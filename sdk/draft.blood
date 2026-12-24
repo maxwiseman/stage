@@ -144,7 +144,7 @@ const FORGE: str = """
 
         // Dust, from fine to soft and near.
         for (int i = 0; i < 4; i++) {
-            float size = 30.0 + 21.0 * i, k = float(i);
+            float size = 30.0 + 21.0 * float(i), k = float(i);
             float2 g = q / size + float2(k * 7.3 + 0.35 * sin(t * 0.3 + k + q.y * 0.006), t * (0.62 - 0.09 * k));
             float2 cell = floor(g);
             float r1 = hash(cell + k), r2 = hash(cell + 17.0 + k), r3 = hash(cell + 41.0 + k);
