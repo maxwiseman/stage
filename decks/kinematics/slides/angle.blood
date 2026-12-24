@@ -1,0 +1,91 @@
+/// The same speed at different angles. Every path stays in the sky to compare.
+namespace kinematics
+
+fn angle_slide() -> stage.Slide<State> {
+    stage.Slide { key: "angle", title: "Which angle goes farthest?", draw: angle_words, ui: .Some(angle_ui), scene: .Some(stage.Scene { tick: angle_tick, shot: angle_shot, set: angle_set }), notes: """
+        Every ball leaves at 20 m/s. Ask for a prediction, then try 30° and 60°. They land in the same place. Then try 45°.
+
+        A low throw is fast sideways but lands soon. A high throw stays up longer but hardly moves sideways. 45° is the best trade.
+
+        This is only true with no air and with the landing at launch height. A real ball goes farthest at a lower angle.
+        """ }
+}
+
+/// Up to six earlier launches are kept in `past`, as angles.
+@derive(Copy) @repr(C)
+pub struct Angle { pub aim: f32 = 30.0, pub flying: f32 = 0.0, pub clip: Clip = Clip {}, pub past: [f32; 6] = [0.0f32; 6], pub count: u32 = 0 }
+const ANGLE_SPEED: f32 = 20.0
+const ANGLE_LEFT: f32 = 6.0
+fn shot_at(angle: f32) -> Throw { Throw { speed: ANGLE_SPEED, angle } }
+
+priv fn keep(mut p: Angle, angle: f32) {
+    for i in 0..p.count.to_u64() { if p.past[i] == angle { return } }
+    if p.count == 6 {
+        for i in 1..6 { p.past[i - 1] = p.past[i] }
+        p.count = 5
+    }
+    p.past[p.count.to_u64()] = angle
+    p.count += 1
+}
+fn angle_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.angle = Angle {}
+        if in.preview() {
+            for i in 1..=5 { keep(mut st.angle, i.to_f32() * 15.0) }
+            st.angle.aim = 45.0
+        }
+    }
+    if st.angle.clip.on {
+        st.angle.clip.play(in.dt, shot_at(st.angle.flying).time())
+        if !st.angle.clip.on { keep(mut st.angle, st.angle.flying) }
+    }
+}
+fn angle_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(11.0) + 20.0, 70.0, 0.56) }
+fn angle_color(angle: f32) -> stage.Color { if angle == 45.0 { POS } else { stage.WHITE } }
+fn angle_set(st: State, mut s: stage.Space) {
+    let z0 = spot(11.0) - ANGLE_LEFT + 6.0
+    let p = st.angle
+    ticks(mut s, 0.0, z0, z0 + 50.0, 10.0)
+    launcher(mut s, z0, if p.clip.on { p.flying } else { p.aim })
+    for i in 0..p.count.to_u64() {
+        let q = shot_at(p.past[i])
+        trail(mut s, q, z0, q.time(), 0.08, angle_color(p.past[i]))
+        ball(mut s, 0.0, 0.0, z0 + q.range())
+    }
+    let q = shot_at(p.flying)
+    if p.clip.on {
+        let at = q.at(p.clip.t)
+        trail(mut s, q, z0, p.clip.t, 0.08, angle_color(p.flying))
+        ball(mut s, 0.0, at.y, z0 + at.x)
+    }
+}
+fn angle_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.angle
+    let best = false
+    for i in 0..p.count.to_u64() { if p.past[i] == 45.0 { best = true } }
+    headline(mut g, if best { "45° goes farthest." } else { "Same speed.\nWhich angle goes farthest?" })
+    if best { copy(mut g, LEFT, 186.0, "With no air, on level ground.") }
+    let z0 = spot(11.0)
+    for i in 0..p.count.to_u64() {
+        let q = shot_at(p.past[i])
+        let t = q.time() * 0.5
+        let top = q.at(t)
+        label(mut g, pin(st, g, stage.v3(0.0, top.y + BALL, z0 + top.x)), -28.0, "${num(p.past[i])}°", 36.0, angle_color(p.past[i]))
+    }
+    marks(st, mut g, z0, 50, 10)
+    let last = if p.count > 0 { p.past[p.count.to_u64() - 1] } else { 0.0 }
+    if last > 0.0 && !p.clip.on { readout(mut g, wide(g) - LEFT, 70.0, "${num(last)}° lands at", "${num1(shot_at(last).range())} m", angle_color(last)) }
+}
+fn angle_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.angle
+    let r = console(mut g, 1140.0) { mut g, r =>
+        tag(mut g, r.x + 48.0, r, "Angle")
+        value(mut g, r.x + 726.0, r, "${num(p.aim)}°")
+    }
+    let aim = std.f32.round(g.slider("angle", stage.rect(r.x + 160.0, r.y + 24.0, 540.0, 60.0), p.aim, 15.0, 75.0, "Launch angle", RED) / 5.0) * 5.0
+    if !p.clip.on { st.angle.aim = aim }
+    if g.main_button("launch", stage.rect(r.x + r.w - 266.0, r.y + 14.0, 250.0, 80.0), "Launch", symbol: "paperplane.fill", tint: RED, disabled: p.clip.on) && !p.clip.on {
+        st.angle.flying = p.aim
+        st.angle.clip = Clip { on: true }
+    }
+}

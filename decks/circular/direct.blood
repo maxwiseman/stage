@@ -1,0 +1,187 @@
+/// How this deck moves between slides: every slide is a stop on one white tabletop, and the camera flies there.
+namespace circular
+
+const FLIGHT: f32 = 1.7
+
+/// A frame in flight, including the scene and words still visible at that point.
+@derive(Copy) @repr(C)
+pub struct View {
+    pub shot: stage.Shot = stage.Shot { cam: stage.Camera {}, focus: math.Vec3.ZERO }
+    pub key: u32 = 0
+    pub alpha: f32 = 0.0
+}
+
+@derive(Copy) @repr(C)
+pub struct Flight {
+    pub shown: View = View {}
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    /// Only a redirected flight has a fixed departure. Normal departures track the slide being left.
+    pub start: View = View {}
+    pub carry: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Nav counts every keypress from the requested slide. The picture departs from what was actually drawn.
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    let i = s.nav.index(all)
+    if s.nav.fresh() && s.nav.from != 0 {
+        s.flight.start = s.flight.shown
+        s.flight.carry = s.flight.velocity
+    }
+    let departure = s.nav
+    if departure.from != 0 && s.flight.start.key != 0 { departure.from = s.flight.start.key }
+    let old = departure.from_index(all)
+    let ready = true
+    if old is .Some(o) {
+        // Turning back to the visible scene must not restart or double-step it.
+        advance(mut s, all[i], g.in, s.nav.fresh() && i != o)
+        if i != o { advance(mut s, all[o], g.in, false) }
+        let len = fly(mut s, all[o], all[i], mut g)
+        ready = s.nav.clock > len - 0.3
+        if s.nav.clock >= len {
+            s.nav.arrive()
+            s.flight = Flight {}
+        }
+    } else {
+        s.flight = Flight {}
+        advance(mut s, all[i], g.in, s.nav.fresh())
+        let shot = view_of(s, all[i], g)
+        s.lens = shot.cam
+        if all[i].scene is .Some(_) { picture(s, all[i], all[i], shot, mut g) }
+        say(mut s, all[i], 1.0, mut g)
+    }
+    let k = fit(g)
+    let on = ready && !s.nav.waiting
+    g.group(y: lift(g), scale: k) { mut g => stage.show_ui(mut s, all[i], on, mut g) }
+}
+fn advance(mut s: State, slide: stage.Slide<State>, in: stage.Input, begin: bool) {
+    let .Some(h) = slide.scene else { return }
+    let tick = h.tick
+    tick(mut s, in, begin)
+}
+fn say(mut s: State, slide: stage.Slide<State>, alpha: f32, mut g: stage.Gfx) {
+    let draw = slide.draw
+    // A slide without a scene is a whole picture, which fills the canvas by itself.
+    if slide.scene is .None {
+        g.fade(alpha) { mut g => draw(mut s, mut g) }
+        return
+    }
+    g.group(y: lift(g), scale: fit(g), alpha: alpha) { mut g => draw(mut s, mut g) }
+}
+/// Where the camera stands for a slide. A narrower screen sees as much of the scene as a wide one.
+fn view_of(s: State, slide: stage.Slide<State>, g: stage.Gfx) -> stage.Shot {
+    if slide.scene is .Some(h) {
+        let look = h.shot
+        let shot = look(s, g)
+        let k = std.f32.tan(rad(shot.cam.fov) * 0.5) / fit(g)
+        shot.cam.fov = std.f32.atan2(k, 1.0) * 2.0 * 360.0 / stage.TAU
+        return shot
+    }
+    let at = board_at(slide.key)
+    let cam = stage.Camera { eye: at.add(stage.v3(0.0, 0.0, BOARD_AWAY)), at, fov: BOARD_FOV }
+    stage.Shot { cam, focus: at }
+}
+
+/// A slide with no place in the world is a picture. For a flight it hangs in the sky as a board, and the
+/// camera goes right up to it until it fills the canvas.
+const BOARD_AWAY: f32 = 10.0
+const BOARD_FOV: f32 = 35.0
+fn board_at(key: str) -> math.Vec3 {
+    let n = stage.wire.id(key) % 10000
+    stage.v3(dice(n) * stop(12.0), 46.0, -60.0)
+}
+fn paint_board(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    if slide.scene is .Some(_) { return }
+    let w = g.w
+    let h = g.h
+    g.layer(slide.key, w, h) { mut g => say(mut s, slide, 1.0, mut g) }
+}
+
+/// Keep the arc in the saved shot, not as an offset applied only while drawing.
+fn flight_shot(p: stage.Shot, q: stage.Shot, u: f32, drift: math.Vec3) -> stage.Shot {
+    if u >= 1.0 { return q }
+    let cam = stage.Camera.mix(p.cam, q.cam, u)
+    let far = std.f32.hypot(p.cam.eye.x - q.cam.eye.x, p.cam.eye.z - q.cam.eye.z)
+    let hop = sin(u * stage.TAU * 0.5) * std.f32.min(far * 0.07, 14.0)
+    cam.eye = cam.eye.add(drift)
+    cam.at = cam.at.add(drift)
+    cam.eye.y += hop
+    cam.at.y += hop * 0.6
+    let near = if u < 0.5 { p } else { q }
+    stage.Shot { cam, focus: near.focus, reach: near.reach + hop }
+}
+
+fn fly(mut s: State, from: stage.Slide<State>, to: stage.Slide<State>, mut g: stage.Gfx) -> f32 {
+    let returning = from.key == to.key
+    if !returning { paint_board(mut s, from, mut g) }
+    paint_board(mut s, to, mut g)
+    let start = s.flight.start
+    let redirect = start.key != 0
+    let p = if redirect { start.shot } else { view_of(s, from, g) }
+    let q = view_of(s, to, g)
+    let len = if returning { 0.8 } else { FLIGHT }
+    let t = s.nav.clock
+    let x = stage.span(t, 0.0, len)
+    let u = if redirect { x * x * (3.0 - 2.0 * x) } else { stage.ease_in_out(x) }
+    // Coast briefly along the old path. Move eye and aim together to keep the view direction stable.
+    let drift = s.flight.carry.scale(t / (1.0 + 10.0 * t) * (1.0 - u))
+    let shot = flight_shot(p, q, u, drift)
+    if s.flight.shown.key != 0 && t > 0.0 && g.dt > 0.0 {
+        s.flight.velocity = shot.cam.eye.sub(s.flight.shown.shot.cam.eye).scale(1.0 / g.dt)
+    }
+    s.lens = shot.cam
+    picture(s, from, to, shot, mut g)
+    let alpha = if redirect { start.alpha } else { 1.0 }
+    let out = alpha * (1.0 - stage.span(t, 0.0, 0.22))
+    let in = stage.ease_out(stage.span(t, len - 0.5, 0.45))
+    // The fades never overlap. Carry just the visible caption, including any unfinished entrance.
+    let shown = if u < 0.5 { View { shot, key: stage.wire.id(from.key), alpha: out } } else { View { shot, key: s.nav.at, alpha: in } }
+    if returning { shown.alpha = stage.mix(alpha, 1.0, in) }
+    s.flight.shown = shown
+    if shown.key == s.nav.at { say(mut s, to, shown.alpha, mut g) } else { say(mut s, from, shown.alpha, mut g) }
+    len
+}
+
+/// The world with what slides `a` and `b` put in it. They may be the same one.
+fn picture(s: State, a: stage.Slide<State>, b: stage.Slide<State>, shot: stage.Shot, mut g: stage.Gfx) {
+    world(mut g, g.full(), 0.0, shot, PAPER) { mut sp =>
+        town(mut sp)
+        furnish(s, a, mut sp)
+        if a.key != b.key { furnish(s, b, mut sp) }
+    }
+}
+fn furnish(s: State, slide: stage.Slide<State>, mut sp: stage.Space) {
+    if slide.scene is .Some(h) {
+        let set = h.set
+        set(s, mut sp)
+        return
+    }
+    let tall = 2.0 * BOARD_AWAY * std.f32.tan(rad(BOARD_FOV) * 0.5)
+    let at = board_at(slide.key)
+    sp.panel(slide.key, at, tall * 1920.0 / 1080.0, tall)
+}
+
+/// Runs the real navigation and scene callbacks without a window.
+priv fn travel(mut s: State, dt: f32, hits: u32) {
+    let g = stage.Gfx.new(stage.Input { dt, hits })
+    let route: Vec<stage.Slide<State>> = [start_slide(), period_slide(), who_slide()]
+    s.nav.step(route, mut g)
+    direct(mut s, route, mut g)
+}
+test "another press redirects the actual flight, and turning back lands on the right slide" {
+    let s = State {}
+    travel(mut s, 0.016, 0)
+    travel(mut s, 0.016, stage.key_bit(.Right))
+    travel(mut s, 0.15, 0)
+    let before = s.flight.shown
+    assert before.alpha > 0.0 && before.alpha < 1.0
+    travel(mut s, 0.016, stage.key_bit(.Right))
+    let after = s.flight.shown
+    assert s.nav.at == stage.wire.id("who") && after.key == stage.wire.id("start")
+    assert after.alpha == before.alpha && after.shot.cam.eye == before.shot.cam.eye && after.shot.cam.at == before.shot.cam.at
+    travel(mut s, 0.12, 0)
+    let moving = s.flight.shown
+    travel(mut s, 0.016, stage.key_bit(.Left))
+    assert s.flight.shown.shot.cam.eye == moving.shot.cam.eye
+    travel(mut s, FLIGHT, 0)
+    assert s.nav.at == stage.wire.id("period") && s.nav.from == 0 && s.flight.shown.key == 0
+}

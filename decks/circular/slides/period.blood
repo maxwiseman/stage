@@ -1,0 +1,49 @@
+/// One lap of a big wheel: period, frequency and speed.
+namespace circular
+
+fn period_slide() -> stage.Slide<State> {
+    stage.Slide { key: "period", title: "One lap takes one period", draw: period_words, ui: .Some(period_ui), scene: .Some(stage.Scene { tick: period_tick, shot: period_shot, set: period_set }), notes: """
+        Watch the coral cabin. The period T is the time for one full lap. Have the class time one with their phones.
+
+        One lap is one circumference, 2πr, so speed is 2πr ÷ T. Drag the slider and ask what happens to the speed before letting go. Half the period means twice the speed.
+
+        Frequency is laps per second, f = 1 ÷ T. The wheel's radius is 5 m.
+        """ }
+}
+const WHEEL_R: f32 = 5.0
+fn period_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.period = Lap { angle: if in.preview() { 1.9 } else { 0.0 } } }
+    if in.preview() { return }
+    st.period.angle = std.f32.rem_euclid(st.period.angle + in.dt * stage.TAU / st.period.period, stage.TAU)
+}
+fn period_shot(st: State, g: stage.Gfx) -> stage.Shot { view(1.0, 0.0, 4.9, 0.0, 46.0, 0.42, 0.13, 0.42) }
+fn period_set(st: State, mut s: stage.Space) {
+    let paint = ["cabin-coral", "cabin-yellow", "cabin-teal", "cabin-blue", "cabin-yellow", "cabin-teal", "cabin-blue", "cabin-yellow", "cabin-teal", "cabin-blue"]
+    s.group(x: stop(1.0), y: 6.95) { mut s =>
+        s.group(y: 0.0) { mut s => s.model(RIDES, "wheel-stand") }
+        s.group(roll: st.period.angle) { mut s => s.model(RIDES, "wheel") }
+        for i in 0..10 {
+            let a = st.period.angle + i.to_f32() * stage.TAU / 10.0
+            s.group(x: sin(a) * WHEEL_R, y: 0.0 - cos(a) * WHEEL_R) { mut s => s.model(RIDES, paint[i].clone()) }
+        }
+    }
+}
+fn lap_speed(r: f32, period: f32) -> f32 { stage.TAU * r / period }
+fn period_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.period
+    let part = p.angle / stage.TAU
+    headline(mut g, "One lap takes\none period.")
+    g.arc(LEFT + 92.0, 420.0, 80.0, 20.0, 0.0, stage.TAU, SOFT)
+    g.arc(LEFT + 92.0, 420.0, 80.0, 20.0, 0.0, p.angle, CORAL)
+    fact(mut g, LEFT + 226.0, 366.0, "This lap", "${num1(part * p.period)} s")
+    math_line(mut g, LEFT, 650.0, eq_speed(), 92.0)
+    let r = bar(mut g, 1360.0)
+    cell(mut g, r, 52.0, "Period, T", "${num(p.period)} s")
+    cell(mut g, r, 750.0, "Frequency, f", "${num2(1.0 / p.period)} laps/s")
+    cell(mut g, r, 1080.0, "Speed, v", "${num1(lap_speed(WHEEL_R, p.period))} m/s", TEAL)
+}
+fn period_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1360.0)
+    st.period.period = std.f32.round(g.slider("period", slot(r, 230.0, 440.0), st.period.period, 4.0, 20.0, "Seconds per lap", CORAL))
+}
+test "a shorter period is a faster lap" { assert std.f32.abs(lap_speed(5.0, 10.0) - 3.1416) < 0.001 && std.f32.abs(lap_speed(5.0, 5.0) - 6.2832) < 0.001 }

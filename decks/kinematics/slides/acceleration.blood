@@ -1,0 +1,76 @@
+/// Acceleration: the gaps between the flags grow, and the velocity changes by the same amount every second.
+namespace kinematics
+
+fn acceleration_slide() -> stage.Slide<State> {
+    stage.Slide { key: "acceleration", title: "Acceleration", draw: acceleration_words, ui: .Some(acceleration_ui), scene: .Some(stage.Scene { tick: acceleration_tick, shot: acceleration_shot, set: acceleration_set }), notes: """
+        Same rule: one flag a second. Press Go and ask what the gaps are doing.
+
+        The number over each flag is the velocity there. It grows by 4 m/s every second, so the acceleration is 4 m/s per second, or 4 m/s².
+
+        Then choose Slow down. The acceleration is now −4 m/s², because the car moves forwards while its velocity shrinks. A minus sign does not always mean slowing down: it means the acceleration points in the negative direction.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Gain { pub pick: u32 = 0, pub clip: Clip = Clip {} }
+const GAIN_END: f32 = 5.0
+fn gain_line(pick: u32) -> Line { if pick == 0 { Line { a: 4.0 } } else { Line { v0: 20.0, a: -4.0 } } }
+
+fn acceleration_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.gain = Gain { clip: Clip { t: if in.preview() { GAIN_END } else { 0.0 } } } }
+    st.gain.clip.play(in.dt, GAIN_END)
+}
+fn acceleration_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(3.0) + 25.0, 66.0, 0.48) }
+fn acceleration_set(st: State, mut s: stage.Space) {
+    let z0 = spot(3.0)
+    let l = gain_line(st.gain.pick)
+    let t = st.gain.clip.t
+    let z = z0 + l.x(t)
+    ticks(mut s, 0.0, z0, z0 + 50.0, 10.0)
+    for i in 0..=5 { if i.to_f32() <= t + 0.001 { flag(mut s, z0 + l.x(i.to_f32())) } }
+    if l.v(t) > 6.0 && st.gain.clip.on { dust(mut s, 0.0, z, l.v(t), z0) }
+    car(mut s, 0.0, 0.0, z, 0.0, l.x(t), "red")
+}
+fn acceleration_words(mut st: State, mut g: stage.Gfx) {
+    let l = gain_line(st.gain.pick)
+    let t = st.gain.clip.t
+    headline(mut g, "Acceleration is how fast\nvelocity changes.")
+    let x = LEFT
+    piece(mut g, mut x, 362.0, "a", 76.0, ACC)
+    piece(mut g, mut x, 362.0, "=", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "Δv", 76.0, VEL)
+    piece(mut g, mut x, 362.0, "/", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "Δt", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "=", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "${num(l.a)} m/s²", 76.0, ACC)
+    let right = wide(g) - LEFT
+    readout(mut g, right - 380.0, 70.0, "Time", "${num1(t)} s", stage.WHITE)
+    readout(mut g, right, 70.0, "Velocity", "${num1(l.v(t))} m/s", VEL)
+    let z0 = spot(3.0)
+    let last: math.Vec3 = math.Vec3.ZERO
+    for i in 0..=5 {
+        let k = i.to_f32()
+        if k <= t + 0.001 {
+            let at = pin(st, g, stage.v3(FLAG_X, 2.4, z0 + l.x(k)))
+            label(mut g, at, -66.0, num(l.v(k)), 42.0, VEL)
+            if i > 0 {
+                // The change over that second, on a bracket between its two flags.
+                let y = at.y - 112.0
+                let a = std.f32.min(last.x, at.x) + 5.0
+                let b = std.f32.max(last.x, at.x) - 5.0
+                g.line(a, y, b, y, 4.0, ACC)
+                g.line(a, y, a, y + 12.0, 4.0, ACC)
+                g.line(b, y, b, y + 12.0, 4.0, ACC)
+                label(mut g, stage.v3((a + b) * 0.5, y, 1.0), -28.0, signed(l.a), 34.0, ACC)
+            }
+            last = at
+        }
+    }
+    marks(st, mut g, z0, 50, 10)
+}
+fn acceleration_ui(mut st: State, mut g: stage.Gfx) {
+    let r = console(mut g, 1000.0) { mut g, r => tag(mut g, r.x + 48.0, r, "Make it") }
+    let pick = g.segments("gain", stage.rect(r.x + 190.0, r.y + 22.0, 500.0, 64.0), "Speed up\nSlow down", st.gain.pick)
+    if pick != st.gain.pick { st.gain = Gain { pick } }
+    play_button(mut g, stage.rect(r.x + r.w - 250.0, r.y + 14.0, 230.0, 80.0), mut st.gain.clip, GAIN_END, "Go")
+}

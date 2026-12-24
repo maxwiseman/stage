@@ -1,0 +1,75 @@
+/// Where the half in one half a t squared comes from: the area under a velocity graph.
+namespace kinematics
+
+fn area_slide() -> stage.Slide<State> {
+    stage.Slide { key: "area", title: "Distance is an area", draw: area_words, ui: .Some(area_ui), scene: .Some(stage.Scene { tick: area_tick, shot: area_shot, set: area_set }), notes: """
+        At a steady velocity, displacement is velocity times time. On the graph that is a rectangle, height times width.
+
+        Now add acceleration. The extra is a triangle: base t, height at, and half of base times height. That is where the ½ comes from.
+
+        Set the acceleration to zero, and only the rectangle is left. Set the start velocity to zero, and only the triangle is left. The car stands at the total.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Area { pub v0: f32 = 6.0, pub a: f32 = 2.0, pub t: f32 = 4.0 }
+
+fn area_tick(mut st: State, in: stage.Input, begin: bool) { if begin { st.area = Area {} } }
+fn area_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(5.0) + 34.0, 86.0, 0.62) }
+fn area_set(st: State, mut s: stage.Space) {
+    let z0 = spot(5.0)
+    let p = st.area
+    let x = Line { v0: p.v0, a: p.a }.x(p.t)
+    ticks(mut s, 0.0, z0, z0 + 70.0, 10.0)
+    car(mut s, 0.0, 0.0, z0 + x, 0.0, x, "red")
+}
+fn area_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.area
+    let q = Plot { x: wide(g) - 880.0, y: 100.0, w: 720.0, h: 480.0, end: 5.0, lo: 0.0, hi: 25.0 }
+    headline(mut g, "Displacement is\nthe area under\nthe velocity.")
+    axes(mut g, q, 1.0, 5.0, true)
+    g.text(q.x, 40.0, "Velocity (m/s)", size: 32.0, weight: 600.0, color: VEL)
+    g.text(q.x + q.w, q.y + q.h + 54.0, "Time (s)", size: 28.0, weight: 600.0, color: PALE, align: .Right)
+    let o = q.at(0.0, 0.0)
+    let a = q.at(0.0, p.v0)
+    let b = q.at(p.t, p.v0)
+    let c = q.at(p.t, p.v0 + p.a * p.t)
+    g.rect(stage.rect(o.x, a.y, b.x - o.x, o.y - a.y), fill: POS.fade(0.86))
+    g.polygon([a, b, c], ACC.fade(0.86))
+    g.line(a.x, a.y, c.x, c.y, 7.0, VEL)
+    if o.y - a.y > 56.0 && b.x - o.x > 120.0 { g.text((o.x + b.x) * 0.5, (o.y + a.y) * 0.5, "v₀t", size: 48.0, weight: 700.0, color: INK, align: .Center, anchor: .Middle) }
+    if b.y - c.y > 100.0 && b.x - o.x > 200.0 { g.text(o.x + (b.x - o.x) * 0.68, b.y - (b.y - c.y) * 0.26, "½at²", size: 48.0, weight: 700.0, color: INK, align: .Center, anchor: .Middle) }
+    let x = LEFT
+    let y: f32 = 446.0
+    piece(mut g, mut x, y, "Δx", 72.0, stage.WHITE)
+    piece(mut g, mut x, y, "=", 72.0, stage.WHITE)
+    piece(mut g, mut x, y, "v₀t", 72.0, POS)
+    piece(mut g, mut x, y, "+", 72.0, stage.WHITE)
+    piece(mut g, mut x, y, "½at²", 72.0, ACC)
+    x = LEFT
+    y = 540.0
+    let flat = p.v0 * p.t
+    let extra = 0.5 * p.a * p.t * p.t
+    piece(mut g, mut x, y, "${num(flat + extra)} m", 56.0, stage.WHITE)
+    piece(mut g, mut x, y, "=", 56.0, stage.WHITE)
+    piece(mut g, mut x, y, "${num(flat)}", 56.0, POS)
+    piece(mut g, mut x, y, "+", 56.0, stage.WHITE)
+    piece(mut g, mut x, y, "${num(extra)}", 56.0, ACC)
+    marks(st, mut g, spot(5.0), 70, 10)
+}
+priv fn round_to(x: f32, step: f32) -> f32 { std.f32.round(x / step) * step }
+fn area_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.area
+    let w: f32 = 500.0
+    let r = console(mut g, 1560.0) { mut g, r =>
+        tag(mut g, r.x + 44.0, r, "v₀")
+        tag(mut g, r.x + 368.0, r, "${num(p.v0)} m/s")
+        tag(mut g, r.x + 44.0 + w, r, "a")
+        tag(mut g, r.x + 350.0 + w, r, "${num(p.a)} m/s²")
+        tag(mut g, r.x + 54.0 + w * 2.0, r, "t")
+        tag(mut g, r.x + 380.0 + w * 2.0, r, "${num1(p.t)} s")
+    }
+    st.area.v0 = round_to(g.slider("v0", stage.rect(r.x + 92.0, r.y + 24.0, 260.0, 60.0), p.v0, 0.0, 10.0, "Starting velocity", RED), 1.0)
+    st.area.a = round_to(g.slider("a", stage.rect(r.x + 74.0 + w, r.y + 24.0, 260.0, 60.0), p.a, 0.0, 3.0, "Acceleration", RED), 0.5)
+    st.area.t = round_to(g.slider("t", stage.rect(r.x + 82.0 + w * 2.0, r.y + 24.0, 280.0, 60.0), p.t, 0.0, 4.0, "Time", RED), 0.1)
+}

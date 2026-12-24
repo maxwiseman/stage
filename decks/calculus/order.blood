@@ -1,0 +1,17 @@
+namespace calculus
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        coast_slide()
+        drive_slide()
+        average_slide()
+        limit_slide()
+        rule_slide()
+        slope_slide()
+        strips_slide()
+        area_slide()
+        theorem_slide()
+        challenge_slide()
+        return_trip_slide()
+    ]
+}

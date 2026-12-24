@@ -12,6 +12,7 @@ pub const SYMBOL: f32 = 15.0
 pub const IMAGE: f32 = 16.0
 pub const LAYER: f32 = 17.0
 pub const SHADER: f32 = 18.0
+pub const MASK: f32 = 19.0
 pub const CLIP: f32 = 20.0
 pub const UNCLIP: f32 = 21.0
 pub const VIEW: f32 = 22.0

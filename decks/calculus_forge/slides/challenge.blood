@@ -1,0 +1,35 @@
+namespace calculus_forge
+
+fn challenge_slide() -> stage.Slide<State> {
+    stage.Slide { key: "challenge", title: "How far between seconds 1 and 4?", draw: challenge, ui: .Some(challenge_ui), notes: """
+        Give everyone a few seconds to choose before selecting an answer. If somebody chooses 8, ask what the units of 2t are. If they pick 16, ask when we started counting.
+
+        From second 1 to second 4 the car goes from 1 meter to 16 meters. Subtract to get 15 meters. Check it on the speed graph. A trapezoid with end speeds 2 and 8 has average height 5. Multiply by 3 seconds to get the same answer.
+        """ }
+}
+
+priv fn challenge(mut s: State, mut g: stage.Gfx) {
+    let done = s.answer == 2
+    let p = Plot { x: 163.0, w: 874.0, rate: true }
+    let lines = ["The distance is s(t) = t². What\ndoes the shaded area equal?", "8 m/s is the speed at 4 s. Try\nsubtracting the two distances.", "The car travels 16 m in all.\nSubtract the first meter.", "16 m includes the first second.\nTake that distance away."]
+    heading(mut g,1180.0,if done { "THE ANSWER" } else { "YOUR TURN" },"How far from\n1 to 4 seconds?",lines[s.answer.to_u64()])
+    axes(mut g,p,"Speed (m/s)","v(t) = 2t")
+    shade(mut g,p,1.0,4.0,s.ink)
+    curve(mut g,p)
+    mark(mut g,p.point(1.0),WHITE)
+    mark(mut g,p.point(4.0),WHITE)
+    center(mut g,p.x_at(2.75),p.y_at(2.1),if done { "15 m" } else { "?" },46.0)
+    if done {
+        center(mut g,p.x_at(1.0)+5.0,p.y_at(2.0)-53.0,"2 m/s",30.0)
+        center(mut g,p.x_at(4.0)-20.0,p.y_at(8.0)-53.0,"8 m/s",30.0)
+    }
+    integral(mut g,1180.0,"1","4","2t dt")
+    if done { amount(mut g,1180.0,"15 m") }
+    if s.print || g.in.preview() { detail(mut g,1180.0,if done { "4² − 1² = 15" } else { "8 m,  15 m  or  16 m?" }) }
+}
+priv fn challenge_ui(mut s: State, mut g: stage.Gfx) {
+    if g.button("eight",stage.rect(1180.0,853.0,168.0,70.0),"8 m") || g.in.hit(.Digit(1)) { s.answer = 1 }
+    if g.button("fifteen",stage.rect(1366.0,853.0,168.0,70.0),"15 m") || g.in.hit(.Digit(2)) { s.answer = 2 }
+    if g.button("sixteen",stage.rect(1552.0,853.0,168.0,70.0),"16 m") || g.in.hit(.Digit(3)) { s.answer = 3 }
+    if s.answer != 0 && (g.button("retry",stage.rect(1738.0,853.0,70.0,70.0),"",symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r'))) { s.answer = 0 }
+}

@@ -1,0 +1,75 @@
+/// The physics: motion with constant acceleration, worked out exactly from the time, so every slide can be
+/// scrubbed both ways. Air resistance is left out everywhere.
+namespace kinematics
+
+pub const GRAVITY: f32 = 9.8
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+fn rad(degrees: f32) -> f32 { degrees / 360.0 * stage.TAU }
+
+/// Motion along a line: where it starts, how fast, and its acceleration.
+@derive(Copy) @repr(C)
+pub struct Line { pub x0: f32 = 0.0, pub v0: f32 = 0.0, pub a: f32 = 0.0 }
+pub fn Line.x(l: Line, t: f32) -> f32 { l.x0 + l.v0 * t + 0.5 * l.a * t * t }
+pub fn Line.v(l: Line, t: f32) -> f32 { l.v0 + l.a * t }
+
+/// A ball launched from the ground at `speed`, `angle` degrees above level.
+@derive(Copy) @repr(C)
+pub struct Throw { pub speed: f32 = 0.0, pub angle: f32 = 0.0 }
+pub fn Throw.along(p: Throw) -> Line { Line { v0: p.speed * cos(rad(p.angle)) } }
+pub fn Throw.up(p: Throw) -> Line { Line { v0: p.speed * sin(rad(p.angle)), a: 0.0 - GRAVITY } }
+/// Where it is after `t` seconds: `x` along the ground and `y` up.
+pub fn Throw.at(p: Throw, t: f32) -> math.Vec2 { math.Vec2.new(p.along().x(t), p.up().x(t)) }
+/// When it comes back down through height `h`, if it ever gets that high.
+pub fn Throw.lands(p: Throw, h: f32) -> Option<f32> {
+    let v = p.up().v0
+    let left = v * v - 2.0 * GRAVITY * h
+    if left < 0.0 { return .None }
+    .Some((v + std.f32.sqrt(left)) / GRAVITY)
+}
+pub fn Throw.time(p: Throw) -> f32 { p.lands(0.0) ?? 0.0 }
+pub fn Throw.range(p: Throw) -> f32 { p.along().x(p.time()) }
+
+/// A stretch of time that plays, pauses and can be scrubbed.
+@derive(Copy) @repr(C)
+pub struct Clip { pub t: f32 = 0.0, pub on: bool = false }
+/// Moves on by `dt` and stops at `end`.
+pub fn Clip.play(mut c: Clip, dt: f32, end: f32) {
+    if !c.on { return }
+    c.t += dt
+    if c.t >= end {
+        c.t = end
+        c.on = false
+    }
+}
+/// What pressing its button does: play, pause, or start again from the end.
+pub fn Clip.press(mut c: Clip, end: f32) {
+    if c.t >= end { c.t = 0.0 }
+    c.on = !c.on
+}
+
+priv fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }
+test "all four equations agree" {
+    let l = Line { v0: 6.0, a: 2.0 }
+    let t: f32 = 4.0
+    let v = l.v(t)
+    let dx = l.x(t)
+    assert near(v, 14.0, 0.001) && near(dx, 40.0, 0.001)
+    assert near(dx, 0.5 * (l.v0 + v) * t, 0.001)
+    assert near(v * v, l.v0 * l.v0 + 2.0 * l.a * dx, 0.001)
+}
+test "on level ground 45 degrees goes farthest, and 30 ties with 60" {
+    let r = Throw { speed: 20.0, angle: 45.0 }.range()
+    assert near(r, 400.0 / GRAVITY, 0.01)
+    assert Throw { speed: 20.0, angle: 44.0 }.range() < r && Throw { speed: 20.0, angle: 46.0 }.range() < r
+    assert near(Throw { speed: 20.0, angle: 30.0 }.range(), Throw { speed: 20.0, angle: 60.0 }.range(), 0.01)
+}
+test "a clip stops at its end and starts over" {
+    let c = Clip {}
+    c.press(3.0)
+    c.play(5.0, 3.0)
+    assert c.t == 3.0 && !c.on
+    c.press(3.0)
+    assert c.t == 0.0 && c.on
+}

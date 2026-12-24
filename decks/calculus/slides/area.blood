@@ -1,0 +1,39 @@
+namespace calculus
+
+fn area_slide() -> stage.Slide<State> {
+    stage.Slide { key: "area", title: "The definite integral", draw: area, ui: .Some(area_ui), notes: """
+        Let the widths of the rectangles approach zero. For this continuous speed graph, the sum approaches the area under the line. The definite integral names that limit.
+
+        At six seconds the base is 6 seconds and the height is 12 meters per second. Half their product gives 36 meters. The seconds cancel. The integral sign means add up, and dt tells us we are adding over time.
+
+        Drag back to 3 seconds. The triangle gives half of 3 seconds times 6 meters per second, or 9 meters. Does that agree with our first graph?
+        """ }
+}
+fn integral(mut g: stage.Gfx, x: f32, y: f32, lo: str, hi: str, body: str) {
+    mathline(mut g,x,y,"∫",91.0,SEA)
+    g.text(x+51.0,y-53.0,hi,size: 29.0,weight: 550.0,color: SEA,anchor: .Middle)
+    g.text(x+38.0,y+51.0,lo,size: 29.0,weight: 550.0,color: SEA,anchor: .Middle)
+    mathline(mut g,x+127.0,y,body,56.0,PAPER)
+}
+priv fn area(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.end)
+    let p = Plot { rate: true }
+    section(mut g,"THE DEFINITE INTEGRAL",SEA)
+    title(mut g,"Area gives\nus distance.")
+    copy(mut g,423.0,"As the slices get thinner, their\nsum approaches the exact area\nunder the speed graph.")
+    integral(mut g,LEFT,665.0,"0",number(t),"2t dt = ${number(distance(t))} m")
+    mathline(mut g,LEFT,823.0,"½ × ${number(t)} s × ${number(speed(t))} m/s",45.0,MIST)
+    axes(mut g,p)
+    shade(mut g,p,0.0,t)
+    curve(mut g,p)
+    let a = p.point(t)
+    mark(mut g,a,SEA)
+    if t > 2.4 {
+        center(mut g,p.x_at(t*0.685),p.y_at(speed(t)*0.30),"${number(distance(t))} m",if t > 4.0 { 52.0 } else { 37.0 })
+    }
+}
+priv fn area_ui(mut s: State, mut g: stage.Gfx) {
+    s.end = scrub(mut g,"end","End time",SEA,s.end,0.0,6.0)
+    if pick(g,Plot {}) is .Some(t) { s.end = t }
+    if reset(mut g,"six",562.0,892.0) { s.end = 6.0 }
+}

@@ -1,0 +1,64 @@
+/// Two velocities a moment apart. Their difference points to the middle, and shrinks towards v²/r.
+namespace circular
+
+fn inward_slide() -> stage.Slide<State> {
+    stage.Slide { key: "inward", title: "The change points inward", draw: inward_words, ui: .Some(inward_ui), scene: .Some(stage.Scene { tick: inward_tick, shot: inward_shot, set: inward_set }), notes: """
+        The same car, seen twice. Put its two velocity arrows tail to tail, as in the card. The coral arrow is what must be added to the first to get the second.
+
+        That change points at the middle of the circle. Drag the time towards zero. The change gets smaller, but the change per second settles on 9 m/s². That is v² ÷ r: 6 × 6 ÷ 4.
+
+        "Centripetal" means centre-seeking. This is the only new idea of the lesson, so take your time here.
+        """ }
+}
+/// Seconds between the two pictures of the car.
+@derive(Copy) @repr(C)
+pub struct Gap { pub dt: f32 = 1.0 }
+/// Halfway between the two, on the circle.
+const MIDWAY: f32 = 0.0
+fn inward_tick(mut st: State, in: stage.Input, begin: bool) { if begin { st.inward = Gap {} } }
+/// The size of the change in velocity after `dt` seconds.
+fn change(v: f32, r: f32, dt: f32) -> f32 { 2.0 * v * std.f32.abs(sin(v / r * dt * 0.5)) }
+fn inward_shot(st: State, g: stage.Gfx) -> stage.Shot { view(4.0, 0.0, 0.0, 0.9, 37.0, 0.0, 1.12, 0.36) }
+fn inward_set(st: State, mut s: stage.Space) {
+    let half = CAR_V / ROAD_R * st.inward.dt * 0.5
+    s.group(x: stop(4.0)) { mut s =>
+        road(mut s, ROAD_R, 1.9)
+        s.can(stage.v3(0.0, 0.06, 0.0), 0.2, 0.12, stage.Mat { color: INK, rough: 0.6 })
+        if half > 0.19 { car(mut s, MIDWAY - half, ROAD_R) }
+        car(mut s, MIDWAY + half, ROAD_R)
+        for a in [MIDWAY - half, MIDWAY + half] { arrow(mut s, around(a, ROAD_R, 1.6), along(a).scale(CAR_V * 0.42), GO, 0.11) }
+        let pull = change(CAR_V, ROAD_R, st.inward.dt) / st.inward.dt
+        arrow(mut s, around(MIDWAY, ROAD_R, 1.75), around(MIDWAY, pull * -0.34, 0.0), CORAL, 0.13)
+    }
+}
+fn inward_words(mut st: State, mut g: stage.Gfx) {
+    let dt = st.inward.dt
+    headline(mut g, "The change\npoints inward.")
+    let r = stage.rect(LEFT, 306.0, 700.0, 390.0)
+    card(mut g, r)
+    words(mut g, r.x + 40.0, r.y + 32.0, "Tail to tail", 30.0, 600.0, SUB)
+    let half = CAR_V / ROAD_R * dt * 0.5
+    let a = along(MIDWAY - half)
+    let b = along(MIDWAY + half)
+    let x = r.x + 60.0
+    let y = r.y + 215.0
+    let k: f32 = 178.0 / std.f32.max(sin(0.9), 0.5)
+    vector(mut g, x, y, a.x * k, a.z * k, TEAL)
+    vector(mut g, x, y, b.x * k, b.z * k, TEAL)
+    let reach = (a.z - b.z) * k
+    if reach > 24.0 { vector(mut g, x + a.x * k + 12.0, y + a.z * k, 0.0, 0.0 - reach, CORAL, 11.0) }
+    g.circle(x, y, 9.0, fill: TEAL)
+    words(mut g, r.x + r.w - 40.0, r.y + 130.0, "Change", 30.0, 600.0, SUB, .Right)
+    words(mut g, r.x + r.w - 40.0, r.y + 168.0, "${num1(change(CAR_V, ROAD_R, dt))} m/s", 54.0, 700.0, DEEP, .Right)
+    fact(mut g, LEFT, 736.0, "Change per second", "${num1(change(CAR_V, ROAD_R, dt) / dt)} m/s²", DEEP)
+    if dt < 0.21 { math_line(mut g, LEFT + 420.0, 812.0, eq_accel(), 70.0) }
+    let q = bar(mut g, 1120.0)
+    cell(mut g, q, 52.0, "Time between", "${num2(dt)} s")
+}
+fn inward_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1120.0)
+    st.inward.dt = std.f32.round(g.slider("gap", slot(r, 300.0, 760.0), st.inward.dt, 0.05, 1.2, "Seconds between the two pictures", CORAL) * 20.0) / 20.0
+}
+test "a shorter wait brings the change per second to v squared over r" {
+    assert std.f32.abs(change(6.0, 4.0, 0.05) / 0.05 - 9.0) < 0.01 && change(6.0, 4.0, 1.0) < 9.0
+}

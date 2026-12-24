@@ -19,6 +19,8 @@ pub struct Proposal {
     pub after: Vec<str> = []
     /// The agent sent a running order of its own, so the app leaves it alone.
     pub ordered: bool = false
+    /// A shortcut creates a fresh slide and must never overwrite an intervening edit.
+    pub recipe: bool = false
     /// The app adds its line to the running order, after `spot`.
     pub adds: bool = false
     pub spot: str = ""
@@ -43,8 +45,10 @@ pub fn verdict_log(to: i32, kind: str, id: str, log: str) needs { Native } {
     tell(to, "{\"type\":\"$kind\",\"id\":${quote(id)},\"log\":${quote(log)}}")
 }
 /// Where the talk is, sent when an agent joins and every time the slide changes.
-pub fn tell_slide(to: i32, p: Place, m: Meta, keys: Vec<str>) needs { Native } {
-    tell(to, "{\"type\":\"slide\",\"deck\":${quote(p.deck)},\"index\":${m.index},\"count\":${m.count},\"title\":${quote(m.title)},\"notes\":${quote(m.notes)},\"next\":${quote(m.next)},\"key\":${quote(m.name)},\"slides\":${std.json.encode(keys)}}")
+pub fn tell_slide(to: i32, p: Place, m: Meta, keys: Vec<str>) needs { Native, std.sys.Fs } {
+    let book = catalog(p.deck)
+    let extra = if book.recipes.len() > 0 || book.helpers.len() > 0 { ",\"sdk\":${std.json.encode(book)}" } else { "" }
+    tell(to, "{\"type\":\"slide\",\"deck\":${quote(p.deck)},\"index\":${m.index},\"count\":${m.count},\"title\":${quote(m.title)},\"notes\":${quote(m.notes)},\"next\":${quote(m.next)},\"key\":${quote(m.name)},\"slides\":${std.json.encode(keys)}$extra}")
 }
 
 /// Only plain paths inside the deck are allowed, and never `package.blood`: that file can pull in C code and

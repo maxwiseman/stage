@@ -1,0 +1,106 @@
+namespace calculus_forge
+
+fn distance(t: f32) -> f32 { t * t }
+fn speed(t: f32) -> f32 { 2.0 * t }
+fn change(a: f32, b: f32) -> f32 { distance(b) - distance(a) }
+/// Cancel h before evaluating. At zero this returns the limiting slope.
+fn slope_at(t: f32, h: f32) -> f32 { speed(t) + h }
+
+@derive(Copy)
+struct Plot {
+    x: f32 = 874.0
+    y: f32 = 260.0
+    w: f32 = 914.0
+    h: f32 = 543.0
+    rate: bool = false
+}
+fn Plot.x_at(p: Plot, t: f32) -> f32 { p.x + p.w * t / 6.0 }
+fn Plot.y_at(p: Plot, v: f32) -> f32 { p.y + p.h * (1.0 - v / (if p.rate { 12.0 } else { 36.0 })) }
+fn Plot.point(p: Plot, t: f32) -> math.Vec2 {
+    pt(p.x_at(t), p.y_at(if p.rate { speed(t) } else { distance(t) }))
+}
+
+fn axes(mut g: stage.Gfx, p: Plot, label: str, value: str) {
+    let bottom = p.y + p.h
+    let right = p.x + p.w
+    g.text(p.x-2.0,p.y-78.0,label,size: 30.0,weight: 520.0,color: GREY,anchor: .Middle)
+    g.text(right,p.y-78.0,value,size: 36.0,weight: 610.0,color: WHITE,anchor: .Middle,align: .Right)
+    let step: u32 = if p.rate { 4 } else { 12 }
+    for i in 0..=3 {
+        let v = i.to_u32() * step
+        let y = p.y_at(v.to_f32())
+        g.line(p.x,y,right,y,1.4,WHITE.fade(0.11))
+        g.text(p.x - 22.0,y,"$v",size: 27.0,weight: 480.0,color: GREY,align: .Right,anchor: .Middle)
+    }
+    for j in 0..=6 {
+        let x = p.x_at(j.to_f32())
+        g.line(x,p.y,x,bottom,1.5,WHITE.fade(0.072))
+        center(mut g,x,bottom+43.0,"$j s",27.0,GREY)
+    }
+    g.line(p.x,p.y,p.x,bottom,2.0,GREY.fade(0.57))
+    g.line(p.x,bottom,right,bottom,2.0,GREY.fade(0.68))
+}
+
+fn trace(mut g: stage.Gfx, a: math.Vec2, b: math.Vec2, c: stage.Color) {
+    g.line(a.x,a.y,b.x,b.y,17.0,c.fade(0.06))
+    g.line(a.x,a.y,b.x,b.y,9.0,c.fade(0.16))
+    g.line(a.x,a.y,b.x,b.y,5.0,c)
+}
+fn curve(mut g: stage.Gfx, p: Plot) {
+    if p.rate {
+        trace(mut g,p.point(0.0),p.point(6.0),LIT)
+    } else {
+        for i in 0..72 { trace(mut g,p.point(i.to_f32()/12.0),p.point((i+1).to_f32()/12.0),WHITE) }
+    }
+}
+fn mark(mut g: stage.Gfx, a: math.Vec2, c: stage.Color) {
+    g.circle(a.x,a.y,48.0,fill: EMBER.fade(0.16),blur: 26.0)
+    g.circle(a.x,a.y,26.0,fill: c.fade(0.22),blur: 15.0)
+    g.circle(a.x,a.y,13.0,fill: NIGHT,border: 3.5,border_color: c)
+    g.circle(a.x,a.y,5.7,fill: WHITE)
+}
+fn guide(mut g: stage.Gfx, p: Plot, t: f32, c: stage.Color) {
+    let a = p.point(t)
+    g.dashes(a.x,a.y,a.x,p.y + p.h,2.5,10.0,9.0,0.0,c.fade(0.83))
+    g.dashes(p.x,a.y,a.x,a.y,2.5,10.0,9.0,0.0,c.fade(0.83))
+}
+fn tangent(mut g: stage.Gfx, p: Plot, t: f32, m: f32) {
+    let left = std.f32.max(0.0,t-2.1)
+    let right = std.f32.min(6.0,t+2.1)
+    let low = std.f32.max(left,t - distance(t) / std.f32.max(m,0.01))
+    let high = std.f32.min(right,t + (36.0-distance(t)) / std.f32.max(m,0.01))
+    g.line(p.x_at(low),p.y_at(distance(t)+(low-t)*m),p.x_at(high),p.y_at(distance(t)+(high-t)*m),5.0,EMBER)
+}
+fn shade(mut g: stage.Gfx, p: Plot, a: f32, b: f32, ink: f32) {
+    if b <= a { return }
+    let l = p.point(a)
+    let r = p.point(b)
+    let ground = p.y + p.h
+    g.shader(stage.rect(p.x,p.y,p.w,p.h),ACCUMULATION,[a/6.0,b/6.0,ink])
+    for i in 0..2 {
+        let v = if i == 0 { l } else { r }
+        if ground > v.y { g.line(v.x,v.y,v.x,ground,4.0,LIT) }
+    }
+}
+
+// Drag or click anywhere in a plot, in window coordinates even on a narrower screen.
+fn pick(g: stage.Gfx, p: Plot, lo: f32 = 0.0) -> Option<f32> {
+    if g.in.down == 0 && g.in.pressed == 0 { return .None }
+    let k = fit(g.w)
+    let x = (g.in.px - g.w*0.5) / k + 960.0
+    let y = (g.in.py - 540.0) / k + 540.0
+    if x < p.x - 28.0 || x > p.x + p.w + 28.0 { return .None }
+    if y < p.y - 30.0 || y > p.y + p.h + 50.0 { return .None }
+    .Some(std.f32.clamp((x - p.x) / p.w * 6.0, lo, 6.0))
+}
+
+test "position, secant, tangent and integral give consistent answers" {
+    assert change(3.0,5.0) / 2.0 == slope_at(3.0,2.0)
+    assert slope_at(3.0,0.0) == 6.0
+    assert change(2.0,5.0) == 21.0
+    assert change(1.0,4.0) == 15.0
+    for j in 1..=6 {
+        let t = j.to_f32()
+        assert 0.5 * speed(t) * t == distance(t)
+    }
+}

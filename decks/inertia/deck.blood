@@ -18,6 +18,9 @@ pub struct State {
     /// The canvas's width over its height.
     pub wide: f32 = 1.7777778
     pub flight: Flight = Flight {}
+    pub brake_speed: f32 = 9.0
+    pub roof_grip: f32 = 0.14
+    pub original_mass: f32 = 10.0
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

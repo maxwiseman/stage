@@ -1,0 +1,21 @@
+/// The running order, one slide a line. The app adds a line here when you accept a suggested slide, so keep it
+/// to one `name_slide()` per line, where `name` is the slide's key with `_` for `-`.
+namespace circular
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        start_slide()
+        period_slide()
+        who_slide()
+        turn_slide()
+        inward_slide()
+        compare_slide()
+        snap_slide()
+        pulls_slide()
+        cost_slide()
+        grip_slide()
+        loop_slide()
+        orbit_slide()
+        recap_slide()
+    ]
+}

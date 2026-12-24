@@ -1,0 +1,65 @@
+/// Three rides to choose from, like places to stay. Which has the most acceleration?
+namespace circular
+
+fn compare_slide() -> stage.Slide<State> {
+    stage.Slide { key: "compare", title: "Which ride pulls hardest?", draw: compare_words, ui: .Some(compare_ui), scene: .Some(stage.Scene { tick: compare_tick, shot: compare_shot, set: compare_set }), notes: """
+        Three bends to choose from. Which one presses you hardest into the side? Work it out with a = v² ÷ r, then choose.
+
+        First: 4 × 4 ÷ 4 = 4 m/s². Second: 8 × 8 ÷ 4 = 16 m/s². Third: 4 × 4 ÷ 2 = 8 m/s².
+
+        Halving the radius doubles the acceleration. Doubling the speed makes it four times as big, because speed is squared. That is why the sign before a tight bend asks you to slow down.
+        """ }
+}
+/// The rides, as speed and radius.
+fn ride_at(i: u64) -> (f32, f32) { match i { 0 => (4.0, 4.0), 1 => (8.0, 4.0), _ => (4.0, 2.0) } }
+fn pull_of(v: f32, r: f32) -> f32 { v * v / r }
+fn compare_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.compare = Vote { pick: if in.preview() { 2 } else { 0 } } }
+    // Here `angle` is a clock. It starts over when all three are back where they began.
+    st.compare.angle = std.f32.rem_euclid(st.compare.angle + in.dt, stage.TAU)
+}
+fn compare_shot(st: State, g: stage.Gfx) -> stage.Shot { view(5.0, 0.0, 1.0, 0.0, 30.0, 0.0, 0.5, 0.0) }
+fn compare_set(st: State, mut s: stage.Space) {}
+fn listing(g: stage.Gfx, i: u64) -> stage.Rect { stage.rect((wide(g) - 1712.0) * 0.5 + i.to_f32() * 584.0, 226.0, 544.0, 430.0) }
+fn compare_words(mut st: State, mut g: stage.Gfx) {
+    let pick = st.compare.pick
+    headline(mut g, if pick == 0 { "Which ride pulls hardest?" } else { "Twice the speed, four times the pull." }, 80.0)
+    let names = ["The gentle loop", "The quick loop", "The tight loop"]
+    let papers = [0xffe9ecu32, 0xe2f5f2, 0xfff2d6]
+    for i in 0..3 {
+        let r = listing(g, i)
+        let (v, far) = ride_at(i)
+        let shot = view(0.0, 0.0, 0.3, 0.1, 29.0, 0.0, 0.88, 0.0)
+        shot.reach = 9.0
+        world(mut g, r, 36.0, shot, stage.rgb(papers[i])) { mut s =>
+            let a = st.compare.angle * v / far + 0.7
+            road(mut s, far, 1.7)
+            if far > 3.0 { island(mut s, 1.1) } else { s.group(scale: 0.8) { mut s => s.model(ICONS, "pine") } }
+            car(mut s, a, far)
+            if pick > 0 { arrow(mut s, around(a, far, 1.8), around(a, 0.0 - std.f32.sqrt(pull_of(v, far)) * 0.85, 0.0), CORAL, 0.15) }
+        }
+        let mine = pick == i.to_u32() + 1
+        g.symbol(r.x + r.w - 50.0, r.y + 50.0, "heart.fill", 44.0, if mine { CORAL } else { stage.BLACK.fade(0.35) })
+        g.symbol(r.x + r.w - 50.0, r.y + 50.0, "heart", 46.0, stage.WHITE)
+        if pick > 0 && i == 1 {
+            g.rect(stage.rect(r.x + 24.0, r.y + 22.0, 244.0, 56.0), fill: stage.WHITE, radius: 28.0)
+            words(mut g, r.x + 146.0, r.y + 50.0, "Strongest pull", 30.0, 700.0, INK, .Center, .Middle)
+        }
+        words(mut g, r.x + 4.0, r.y + r.h + 24.0, names[i].clone(), 40.0, 700.0, INK)
+        words(mut g, r.x + 4.0, r.y + r.h + 78.0, "${num(v)} m/s  ·  ${num(far)} m radius", 34.0, 500.0, SUB)
+        if pick > 0 { words(mut g, r.x + 4.0, r.y + r.h + 132.0, "${num(pull_of(v, far))} m/s²", 60.0, 700.0, DEEP) }
+    }
+    if pick > 0 { math_line(mut g, wide(g) * 0.5 - 130.0, 962.0, eq_accel(), 76.0) }
+}
+fn compare_ui(mut st: State, mut g: stage.Gfx) {
+    if st.compare.pick > 0 {
+        if g.button("compare-again", stage.rect(wide(g) - LEFT - 230.0, 932.0, 230.0, 88.0), "Ask again", symbol: "arrow.counterclockwise") { st.compare.pick = 0 }
+        return
+    }
+    let names = ["choose-1", "choose-2", "choose-3"]
+    for i in 0..3 {
+        let r = listing(g, i)
+        if g.main_button(names[i], stage.rect(r.x, 818.0, 220.0, 84.0), "Choose", symbol: "heart.fill", tint: DEEP) { st.compare.pick = i.to_u32() + 1 }
+    }
+}
+test "the notes' answers are right" { assert pull_of(4.0, 4.0) == 4.0 && pull_of(8.0, 4.0) == 16.0 && pull_of(4.0, 2.0) == 8.0 }

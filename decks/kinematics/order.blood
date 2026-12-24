@@ -1,0 +1,22 @@
+/// The running order, one slide a line. The app adds a line here when you accept a suggested slide, so keep it
+/// to one `name_slide()` per line, where `name` is the slide's key with `_` for `-`.
+namespace kinematics
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        start_slide()
+        where_slide()
+        velocity_slide()
+        acceleration_slide()
+        graphs_slide()
+        area_slide()
+        equations_slide()
+        brake_slide()
+        fall_slide()
+        drop_slide()
+        split_slide()
+        angle_slide()
+        target_slide()
+        finish_slide()
+    ]
+}

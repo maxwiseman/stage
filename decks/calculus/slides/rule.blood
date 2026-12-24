@@ -1,0 +1,67 @@
+namespace calculus
+
+fn rule_slide() -> stage.Slide<State> {
+    stage.Slide { key: "rule", title: "A rule for any instant", draw: rule, ui: .Some(rule_ui), notes: """
+        The derivative is the limit of the average rate of change as the time gap approaches zero. We write s′(t) and say “s prime of t.”
+
+        Press Simplify or drag the slider. Pause between the two cancellations. Start with the difference of two positions divided by the elapsed time. Expand the square. The t² terms cancel. Factor h from 2th + h² and divide by h while h is still nonzero.
+
+        Positive and negative gaps give the same limit. Only now let h approach zero. That leaves 2t. At 3 seconds the speed is 6 meters per second.
+        """ }
+}
+
+priv const RUST: stage.Color = stage.Color { r: 0.72, g: 0.20, b: 0.12 }
+
+priv fn strike(name: str, u: f32) -> stage.Term {
+    let ink = NIGHT.mix(RUST,stage.span(u,0.0,0.28)).mix(NIGHT,stage.span(u,0.62,0.38))
+    stage.Term { name: name.clone(), color: .Some(ink.fade(1.0 - 0.54 * stage.span(u,0.62,0.38))),
+        cancel: stage.span(u,0.28,0.4), stroke: RUST }
+}
+
+priv fn rule(mut s: State, mut g: stage.Gfx) {
+    if s.simplifying {
+        s.algebra = std.f32.min(1.0,s.algebra + g.dt / 7.0)
+        if s.algebra >= 1.0 { s.simplifying = false }
+    }
+    let t = if g.in.preview() || s.print { 1.0 } else { s.algebra }
+    let faded = stage.rgb(0x475269)
+    let x: f32 = 1334.0
+    g.rect(stage.rect(0.0,0.0,1920.0,1080.0),fill: PAPER)
+    section(mut g,"THE DERIVATIVE",RUST)
+    g.text(102.0,184.0,"A rule for\nany instant",size: 98.0,font: .Serif,weight: 550.0,tracking: -0.033,color: NIGHT,leading: 1.02)
+    g.text(LEFT,454.0,"The derivative is the limit of the\naverage rate of change as the\ntime gap approaches zero.",size: 38.0,color: faded,leading: 1.28)
+    g.latex(LEFT,665.0,eq_position(),size: 59.0,color: NIGHT,align: .Left)
+    let answer = stage.ease_out(stage.span(t,0.90,0.10))
+    g.latex(LEFT,791.0,eq_question(),size: 79.0,color: RUST.fade(1.0 - answer),align: .Left,
+        terms: [stage.Term { name: "unknown", y: 0.0 - 20.0 * answer }])
+    g.latex(LEFT,791.0,eq_velocity(),size: 79.0,color: RUST.fade(answer),align: .Left)
+    g.line(796.0,91.0,796.0,989.0,2.0,faded.fade(0.24))
+
+    small(mut g,922.0,96.0,"01    FIND THE AVERAGE RATE",faded)
+    g.latex(x,221.0,eq_average(),size: 63.0,color: NIGHT)
+    small(mut g,922.0,337.0,"02    EXPAND THE SQUARE",faded)
+    g.latex(x,466.0,eq_expanded(),size: 66.0,color: NIGHT,
+        terms: [strike("square",stage.span(t,0.04,0.25))])
+    small(mut g,922.0,582.0,"03    FACTOR AND DIVIDE  (h ≠ 0)",faded)
+    let factor = stage.ease_out(stage.span(t,0.29,0.14))
+    g.latex(x,709.0,eq_factored(),size: 66.0,color: NIGHT.fade(stage.mix(0.24,1.0,factor)),
+        terms: [strike("factor",stage.span(t,0.45,0.24))])
+    small(mut g,922.0,827.0,"04    LET THE GAP APPROACH ZERO",faded)
+    let limit = stage.ease_out(stage.span(t,0.70,0.14))
+    let result = stage.ease_out(stage.span(t,0.78,0.12))
+    g.latex(x,939.0,eq_limit(),size: 72.0,color: NIGHT.fade(stage.mix(0.24,1.0,limit)),
+        terms: [stage.Term { name: "result", color: .Some(RUST), x: 22.0 * (1.0 - result), alpha: result }])
+}
+
+priv fn rule_ui(mut s: State, mut g: stage.Gfx) {
+    let label = if s.simplifying { "Pause" } else if s.algebra >= 1.0 { "Replay" } else if s.algebra > 0.0 { "Resume" } else { "Simplify" }
+    if g.main_button("simplify",stage.rect(LEFT,899.0,199.0,74.0),label,tint: RUST) {
+        if s.algebra >= 1.0 { s.algebra = 0.0 }
+        s.simplifying = !s.simplifying
+    }
+    let t = g.slider("algebra",stage.rect(340.0,906.0,352.0,60.0),s.algebra,0.0,1.0,"Simplification",RUST)
+    if t != s.algebra || g.in.hit(.Letter('r')) {
+        s.simplifying = false
+        s.algebra = if g.in.hit(.Letter('r')) { 0.0 } else { t }
+    }
+}

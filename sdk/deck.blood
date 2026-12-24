@@ -10,6 +10,9 @@ pub struct Shot { pub cam: Camera, pub focus: math.Vec3, pub reach: f32 = 16.0 }
 /// deck flies there from whatever was showing. That is why a slide made during a talk fits in anywhere.
 @derive(Copy)
 pub struct Scene<S> {
+    /// Optional, deck-local name for scenes sharing a simulation. A director can transition
+    /// between variants at the same site without advancing or drawing that simulation twice.
+    pub site: u32 = 0
     /// Moves things on. The last argument is true on the frame the slide begins.
     pub tick: fn(mut S, Input, bool) -> ()
     pub shot: fn(S, Gfx) -> Shot

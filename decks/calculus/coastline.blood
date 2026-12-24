@@ -1,0 +1,111 @@
+namespace calculus
+
+fn pt(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
+priv fn wheel(mut g: stage.Gfx, x: f32, angle: f32) {
+    let ink = stage.rgb(0x0a1020)
+    g.circle(x, 0.0, 31.0, fill: ink)
+    g.circle(x, 0.0, 24.0, fill: stage.rgb(0x222638), border: 1.5, border_color: stage.rgb(0x444356))
+    g.circle(x, 0.0, 17.0, fill: stage.rgb(0x94a8b3), border: 2.2, border_color: PAPER)
+    for i in 0..6 {
+        let a = angle + stage.TAU * i.to_f32() / 6.0
+        g.circle(x + 11.0 * std.f32.cos(a), 11.0 * std.f32.sin(a), 3.8, fill: ink)
+    }
+    g.circle(x, 0.0, 5.5, fill: PAPER)
+}
+
+/// The wheel centre is the vertical origin. Rotate the spokes by distance divided by radius.
+fn coupe(mut g: stage.Gfx, x: f32, y: f32, k: f32, travel: f32) {
+    g.group(x: x, y: y, scale: k) { mut g =>
+        let dark = stage.rgb(0x11162b)
+        let orange = stage.rgb(0xf45130)
+        let gold = stage.rgb(0xff9c47)
+        g.rect(stage.rect(-171.0, 24.0, 346.0, 9.0), fill: stage.BLACK.fade(0.58), radius: 5.0, blur: 5.0)
+        // Fastback, glass and windscreen.
+        g.polygon([pt(-143.0,-33.0),pt(-66.0,-74.0),pt(-46.0,-77.0),pt(9.0,-77.0),pt(25.0,-74.0),pt(85.0,-32.0)], gold)
+        g.polygon([pt(-122.0,-37.0),pt(-61.0,-70.0),pt(15.0,-70.0),pt(71.0,-35.0)], dark)
+        g.polygon([pt(-62.0,-66.0),pt(-49.0,-66.0),pt(-56.0,-41.0),pt(-105.0,-41.0)], stage.rgb(0x54708a))
+        g.polygon([pt(-39.0,-66.0),pt(12.0,-66.0),pt(58.0,-40.0),pt(-48.0,-40.0)], stage.rgb(0x263b57))
+        g.polygon([pt(-35.0,-66.0),pt(-7.0,-66.0),pt(-28.0,-41.0),pt(-45.0,-41.0)], stage.rgb(0x445578))
+        g.line(16.0,-70.0,67.0,-37.0,3.0,PAPER)
+        // Body, waist stripe, sill, lights and chrome.
+        g.polygon([pt(-171.0,-41.0),pt(76.0,-40.0),pt(146.0,-32.0),pt(172.0,-20.0),pt(164.0,9.0),pt(-148.0,9.0),pt(-171.0,-5.0)], orange)
+        g.polygon([pt(-170.0,-41.0),pt(72.0,-41.0),pt(152.0,-30.0),pt(171.0,-20.0),pt(-166.0,-25.0)], gold)
+        g.line(-170.0,-41.0,75.0,-40.0,2.4,GOLD)
+        g.line(-158.0,-3.0,164.0,-3.0,4.0,stage.rgb(0x9f2830))
+        g.line(-141.0,9.0,157.0,9.0,3.0,dark)
+        g.rect(stage.rect(-170.0,-30.0,15.0,16.0),fill: stage.rgb(0xbc1734),radius: 3.0)
+        g.rect(stage.rect(-174.0,-8.0,33.0,6.0),fill: PAPER,radius: 2.5)
+        g.rect(stage.rect(144.0,-6.0,31.0,6.0),fill: PAPER,radius: 2.5)
+        g.rect(stage.rect(148.0,-23.0,23.0,11.0),fill: PAPER,radius: 4.0)
+        g.circle(163.0,-18.0,13.0,fill: GOLD.fade(0.45),blur: 12.0)
+        g.line(-42.0,-33.0,-28.0,-33.0,3.0,dark)
+        g.rect(stage.rect(39.0,-47.0,16.0,10.0),fill: orange,radius: 4.0)
+        for j in 0..2 {
+            let wx: f32 = if j == 0 { -105.0 } else { 107.0 }
+            g.arc(wx,0.0,34.0,5.0,0.0 - stage.TAU * 0.25,stage.TAU * 0.5,dark)
+            wheel(mut g, wx, travel / (31.0 * k))
+        }
+    }
+}
+
+priv fn ridge(mut g: stage.Gfx, pts: [math.Vec2], base: f32, c: stage.Color) {
+    for j in 1..pts.len() {
+        let l = pts[j-1]
+        let r = pts[j]
+        g.polygon([l,r,pt(r.x,base),pt(l.x,base)],c)
+    }
+}
+
+priv fn gull(mut g: stage.Gfx, x: f32, y: f32, k: f32) {
+    let c = stage.rgb(0x3e3050)
+    g.line(x - k * 19.0,y - k * 6.0,x - k * 7.0,y - k * 5.0,2.7 * k,c)
+    g.line(x - k * 7.0,y - k * 5.0,x,y,3.0 * k,c)
+    g.line(x,y,x + k * 6.0,y - k * 8.0,3.0 * k,c)
+    g.line(x + k * 6.0,y - k * 8.0,x + k * 17.0,y - k * 13.0,2.6 * k,c)
+}
+
+fn coast_art(mut g: stage.Gfx, progress: f32) {
+    let sun: f32 = 1420.0
+    g.rect(stage.rect(0.0,0.0,1920.0,692.0),fill: stage.rgb(0x101a3a),fill_to: .Some(stage.rgb(0xc96883)))
+    g.rect(stage.rect(0.0,304.0,1920.0,386.0),fill: stage.rgb(0xff8659).fade(0.0),fill_to: .Some(stage.rgb(0xffb867)))
+    g.rect(stage.rect(0.0,0.0,1300.0,689.0),fill: NIGHT.fade(0.66),fill_to: .Some(NIGHT.fade(0.0)),angle: 0.0)
+    for j in 0..75 {
+        let a = ((j * 7411 + j * j * 21 + 33) % 1870).to_f32() + 22.0
+        let b = ((j * 5191 + 116) % 305).to_f32() + 15.0
+        if a > 910.0 || b < 95.0 { g.circle(a,b,if j % 5 == 0 { 2.5 } else { 1.45 },fill: PAPER.fade(0.65)) }
+    }
+    g.circle(sun,493.0,319.0,fill: GOLD.fade(0.30),blur: 199.0)
+    g.circle(sun,493.0,238.0,fill: stage.rgb(0xfff9be),fill_to: .Some(stage.rgb(0xff9951)))
+    for j in 0..7 {
+        let y = 512.0 + j.to_f32() * 24.0
+        let side = std.f32.sqrt(238.0 * 238.0 - (y-493.0)*(y-493.0))
+        g.line(sun-side,y,sun+side,y,2.0+j.to_f32()*1.8,stage.rgb(0xfa9061))
+    }
+    gull(mut g,1110.0,336.0,1.25)
+    gull(mut g,1054.0,308.0,0.83)
+    gull(mut g,1139.0,283.0,0.7)
+    ridge(mut g,[pt(0.0,579.0),pt(392.0,499.0),pt(584.0,531.0),pt(700.0,486.0),pt(868.0,526.0),pt(1006.0,600.0),pt(1129.0,625.0),pt(1261.0,690.0)],691.0,stage.rgb(0x775272))
+    ridge(mut g,[pt(1442.0,690.0),pt(1594.0,621.0),pt(1659.0,614.0),pt(1769.0,540.0),pt(1852.0,536.0),pt(1920.0,470.0)],691.0,stage.rgb(0x985474))
+    g.rect(stage.rect(0.0,686.0,1920.0,170.0),fill: stage.rgb(0xff9c73),fill_to: .Some(stage.rgb(0x5b4e79)))
+    for i in 0..48 {
+        let x = sun + ((i * 317) % 359).to_f32() - 180.0
+        let y = 689.0 + ((i * 103) % 145).to_f32()
+        let w = 59.0 + ((i * 37) % 145).to_f32()
+        g.line(x-w*0.5,y,x+w*0.5,y,2.0 + (i % 3).to_f32(),GOLD.fade(0.70 - (y-689.0)*0.0038))
+    }
+    ridge(mut g,[pt(0.0,569.0),pt(188.0,528.0),pt(420.0,602.0),pt(571.0,569.0),pt(730.0,594.0),pt(886.0,663.0),pt(1057.0,704.0),pt(1175.0,738.0),pt(1195.0,750.0)],751.0,stage.rgb(0x453c63))
+    ridge(mut g,[pt(0.0,641.0),pt(146.0,607.0),pt(310.0,651.0),pt(481.0,672.0),pt(612.0,742.0),pt(798.0,768.0),pt(903.0,805.0),pt(1100.0,849.0)],860.0,stage.rgb(0x222544))
+    ridge(mut g,[pt(1489.0,846.0),pt(1603.0,768.0),pt(1711.0,718.0),pt(1787.0,631.0),pt(1873.0,607.0),pt(1920.0,553.0)],860.0,stage.rgb(0x282744))
+    g.rect(stage.rect(0.0,838.0,1920.0,242.0),fill: stage.rgb(0x151932),fill_to: .Some(NIGHT))
+    for j in 0..14 {
+        let x = 40.0 + j.to_f32() * 142.0
+        g.line(x,789.0,x,850.0,9.0,NIGHT)
+    }
+    g.line(0.0,791.0,1920.0,791.0,10.0,NIGHT)
+    g.line(0.0,818.0,1920.0,818.0,6.0,NIGHT)
+    g.line(0.0,850.0,1920.0,850.0,5.0,stage.rgb(0x535067))
+    g.dashes(0.0,994.0,1920.0,994.0,6.0,126.0,99.0,0.0,GOLD.fade(0.72))
+    let x = 410.0 + 905.0 * progress
+    g.polygon([pt(x+242.0,838.0),pt(x+560.0,889.0),pt(x+246.0,853.0)],PAPER.fade(0.11))
+    coupe(mut g,x,872.0,1.58,x)
+}

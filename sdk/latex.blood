@@ -1,0 +1,62 @@
+/// Typeset once with tools/latex/build.mjs, animate in the deck on every frame.
+namespace stage
+
+/// A mask of one term, positioned in ems from the equation's top left.
+pub struct Ink { pub name: str, pub path: str, pub box: Rect }
+pub struct Equation { pub w: f32, pub h: f32, pub ink: Vec<Ink> }
+
+/// Applies to every occurrence of \term{name}{...}. Each moves about its own
+/// centre. Offsets are in canvas units. Animate cancel from 0 to 1 to strike it.
+pub struct Term {
+    pub name: str
+    pub color: Option<Color> = .None
+    pub alpha: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub cancel: f32 = 0.0
+    pub stroke: Color = stage.Color { r: 0.9, g: 0.24, b: 0.16 }
+}
+
+pub struct Latex {
+    pub size: f32 = 64.0
+    pub color: Color = stage.WHITE
+    pub align: Align = .Center
+    pub terms: Vec<Term> = []
+}
+
+/// Draw the alpha channel of a deck image in a solid colour.
+pub fn Gfx.mask(mut g: Gfx, r: Rect, path: str, color: Color) {
+    let m = origin(g, r.cx(), r.cy())
+    let (at, n) = keep_text(mut g, path)
+    emit(mut g, stage.wire.MASK, [m.a, m.b, m.c, m.d, m.tx, m.ty, r.w, r.h, color.r, color.g, color.b, color.a * m.alpha, at, n])
+}
+
+/// Draw a cancellation stroke from bottom left to top right over any box.
+pub fn Gfx.cancel(mut g: Gfx, r: Rect, progress: f32, thick: f32, color: Color) {
+    let t = std.f32.clamp(progress, 0.0, 1.0)
+    if t > 0.0 { g.line(r.x, r.y + r.h, r.x + r.w * t, r.y + r.h * (1.0 - t), thick, color) }
+}
+
+/// Draw a prepared formula centred vertically on y. Size is one em.
+/// g.latex(x, y, eq_rate(), size: 72.0, terms: [stage.Term { name: "h", cancel: t }])
+pub fn Gfx.latex(mut g: Gfx, x: f32, y: f32, eq: Equation, p: Latex = Latex {}) {
+    if p.size <= 0.0 { return }
+    let left = x - eq.w * p.size * match p.align { .Left => 0.0, .Right => 1.0, .Center => 0.5 }
+    let top = y - eq.h * p.size * 0.5
+    for part in eq.ink {
+        let style = Term { name: "" }
+        for term in p.terms {
+            if part.name == term.name { style = term.clone() }
+        }
+        if style.alpha <= 0.0 || style.scale <= 0.0 { continue }
+        let b = part.box
+        let size = p.size * style.scale
+        let cx = left + b.cx() * p.size + style.x
+        let cy = top + b.cy() * p.size + style.y
+        let r = rect(cx - b.w * size * 0.5, cy - b.h * size * 0.5, b.w * size, b.h * size)
+        let ink = if style.color is .Some(c) { c.fade(p.color.a) } else { p.color }
+        g.mask(r, part.path, ink.fade(style.alpha))
+        g.cancel(r.inset(0.0 - size * 0.065), style.cancel, size * 0.066, style.stroke.fade(style.alpha * p.color.a))
+    }
+}

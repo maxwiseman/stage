@@ -1,0 +1,38 @@
+/// Kinematics: motion along a line, then in two dimensions. A race car and a ball launcher share one salt flat,
+/// and the camera flies from slide to slide along it. One unit is one metre.
+///
+/// To add a slide, write one file in `slides/` with a `name_slide()` function, and add its line to `order.blood`.
+namespace kinematics
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub flight: Flight = Flight {}
+    /// The camera of the picture on screen, so that words can be pinned to things in it.
+    pub lens: stage.Camera = stage.Camera {}
+    pub start: Clip = Clip {}
+    pub place: Whereabouts = Whereabouts {}
+    pub speed: Speed = Speed {}
+    pub gain: Gain = Gain {}
+    pub graphs: Clip = Clip {}
+    pub area: Area = Area {}
+    pub choose: u32 = 0
+    pub brake: Vote = Vote {}
+    pub fall: Clip = Clip {}
+    pub drop: Vote = Vote {}
+    pub split: Clip = Clip {}
+    pub angle: Angle = Angle {}
+    pub target: Target = Target {}
+    pub leap: Clip = Clip {}
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let all = order()
+    s.nav.step(all, mut g)
+    if !s.nav.covered() { direct(mut s, all, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

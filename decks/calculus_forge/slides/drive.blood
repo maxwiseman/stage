@@ -1,0 +1,69 @@
+namespace calculus_forge
+
+fn drive_slide() -> stage.Slide<State> {
+    stage.Slide { key: "drive", title: "Where is the car?", draw: drive, ui: .Some(drive_ui), notes: """
+        Our car starts from rest and travels straight ahead. Its distance in meters equals the square of the time in seconds. This is a made-up drive with constant acceleration.
+
+        Press Reset and then Play. The car stays on a straight road. The curve records its distance from the start. Click 1, 2 and 3 seconds. The car travels 1, then 3, then 5 more meters in those equal intervals. What does that tell you about its speed?
+        """ }
+}
+priv fn drive(mut s: State, mut g: stage.Gfx) {
+    if s.running {
+        s.time = std.f32.min(s.time + g.dt,6.0)
+        if s.time == 6.0 { s.running = false }
+    }
+    let t = if s.running { s.time } else { tenth(s.time) }
+    let shown = tenth(t)
+    heading(mut g,115.0,"POSITION","Where is\nthe car?","Square the time in seconds to\nfind the distance in meters.")
+    let p = Plot { h: 353.0 }
+    axes(mut g,p,"Distance (m)","s(t) = t²")
+    guide(mut g,p,t,LIT)
+    curve(mut g,p)
+    mark(mut g,p.point(t),LIT)
+    track(mut g,0.0,t)
+    formula(mut g,115.0,"t = ${number(shown)} s")
+    amount(mut g,115.0,"${number(distance(shown))} m")
+    if s.print || g.in.preview() { detail(mut g,115.0,"s(${number(shown)}) = ${number(shown)}²") }
+}
+
+fn track(mut g: stage.Gfx, start: f32, t: f32) {
+    let x = 874.0 + 914.0 * distance(t) / 36.0
+    let a = 874.0 + 914.0 * distance(start) / 36.0
+    let y: f32 = 810.0
+    g.line(874.0,y,1788.0,y,3.0,GREY.fade(0.45))
+    for j in 0..=6 {
+        let u = 874.0 + j.to_f32()*914.0/6.0
+        g.line(u,y-6.0,u,y+6.0,2.0,GREY)
+        center(mut g,u,y+31.0,"${j*6} m",23.0,WHITE)
+    }
+    if x > a { trace(mut g,pt(a,y),pt(x,y),LIT) }
+    g.line(a,y-8.0,a,y+8.0,4.0,LIT)
+    // A small right-facing silhouette keeps the moving marker clear of both scales.
+    g.group(x: x, y: y-28.0) { mut g =>
+        g.polygon([pt(-33.0,-6.0),pt(-15.0,-20.0),pt(5.0,-20.0),pt(23.0,-6.0)],WHITE)
+        g.rect(stage.rect(-36.0,-7.0,72.0,16.0),fill: WHITE,radius: 5.0)
+        g.polygon([pt(-22.0,-7.0),pt(-13.0,-16.0),pt(3.0,-16.0),pt(15.0,-7.0)],NIGHT)
+        g.line(-7.0,-16.0,-7.0,-7.0,3.0,WHITE)
+        g.rect(stage.rect(-36.0,-4.0,6.0,5.0),fill: EMBER,radius: 1.5)
+        for i in 0..2 {
+            let wheel = i.to_f32()*43.0 - 21.5
+            g.circle(wheel,9.0,8.0,fill: NIGHT)
+            g.circle(wheel,9.0,5.0,fill: WHITE)
+        }
+    }
+    g.circle(x,y,6.0,fill: WHITE)
+}
+priv fn drive_ui(mut s: State, mut g: stage.Gfx) {
+    if g.main_button("play",stage.rect(115.0,853.0,212.0,70.0),if s.running { "Pause" } else { "Play" },symbol: if s.running { "pause.fill" } else { "play.fill" },tint: stage.rgb(0xd83425)) || g.in.hit(.Letter('d')) {
+        if !s.running && s.time >= 6.0 { s.time = 0.0 }
+        s.running = !s.running
+    }
+    if reset(mut g,"restart",350.0) {
+        s.running = false
+        s.time = 0.0
+    }
+    if pick(g,Plot { h: 353.0 }) is .Some(t) {
+        s.running = false
+        s.time = t
+    }
+}

@@ -1,0 +1,17 @@
+namespace calculus
+
+fn return_trip_slide() -> stage.Slide<State> {
+    stage.Slide { key: "return-trip", title: "How fast? How far?", draw: return_trip, notes: """
+        Ask for the two instruments again. Given the odometer readings, the derivative tells us speed. Given the speedometer history, the integral tells us distance travelled over an interval.
+
+        The same ideas apply anywhere something changes. If water flows into a tank at a changing rate, what would the height and the area of a flow-rate graph tell us?
+        """ }
+}
+priv fn return_trip(mut s: State, mut g: stage.Gfx) {
+    coast_art(mut g,1.0)
+    g.rect(stage.rect(0.0,0.0,1250.0,1080.0),fill: NIGHT.fade(0.76),fill_to: .Some(NIGHT.fade(0.0)),angle: 0.0)
+    g.text(102.0,100.0,"How fast?",size: 118.0,weight: 560.0,font: .Serif,color: RED,tracking: -0.035)
+    g.text(108.0,259.0,"The derivative gives the rate at one instant.",size: 40.0,weight: 490.0,color: PAPER)
+    g.text(102.0,366.0,"How far?",size: 118.0,weight: 560.0,font: .Serif,color: SEA,tracking: -0.035)
+    g.text(108.0,525.0,"The integral adds up the rate over time.",size: 40.0,weight: 490.0,color: PAPER)
+}

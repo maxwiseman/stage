@@ -1,0 +1,106 @@
+/// Words, cards and controls. They are laid out on a canvas at least 1920 wide and shrink together on a
+/// narrower screen. White surfaces, near-black words, one coral accent. Speed is always teal, and acceleration
+/// and force are always coral.
+namespace circular
+
+const INK: stage.Color = stage.Color { r: 0.133, g: 0.133, b: 0.133 }
+const SUB: stage.Color = stage.Color { r: 0.38, g: 0.38, b: 0.38 }
+const EDGE: stage.Color = stage.Color { r: 0.87, g: 0.87, b: 0.87 }
+const SOFT: stage.Color = stage.Color { r: 0.955, g: 0.955, b: 0.955 }
+const CORAL: stage.Color = stage.Color { r: 1.0, g: 0.22, b: 0.361 }
+/// Coral dark enough to read, and to carry white words.
+const DEEP: stage.Color = stage.Color { r: 0.855, g: 0.071, b: 0.286 }
+const TEAL: stage.Color = stage.Color { r: 0.0, g: 0.48, b: 0.46 }
+const LEFT: f32 = 104.0
+fn face() -> stage.Font { .Named { family: "Avenir Next" } }
+
+fn fit(g: stage.Gfx) -> f32 { std.f32.min(1.0, g.w / 1920.0) }
+/// How far down that canvas starts, which keeps it in the middle of a narrower screen, like the scene behind it.
+fn lift(g: stage.Gfx) -> f32 { g.h * (1.0 - fit(g)) * 0.5 }
+/// The width of the canvas that words are laid out on.
+fn wide(g: stage.Gfx) -> f32 { g.w / fit(g) }
+
+fn words(mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32, weight: f32, color: stage.Color, align: stage.Align = .Left, anchor: stage.Anchor = .Top) {
+    g.text(x, y, say, size: size, weight: weight, color: color, font: face(), align: align, anchor: anchor, tracking: if size > 48.0 { -0.025 } else { -0.008 }, leading: if size > 48.0 { 1.02 } else { 1.25 })
+}
+fn headline(mut g: stage.Gfx, say: str, size: f32 = 88.0) { words(mut g, LEFT, 78.0, say, size, 700.0, INK) }
+fn copy(mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32 = 38.0, color: stage.Color = SUB) { words(mut g, x, y, say, size, 500.0, color) }
+/// A small name with its value underneath.
+fn fact(mut g: stage.Gfx, x: f32, y: f32, name: str, value: str, color: stage.Color = INK) {
+    words(mut g, x, y, name, 30.0, 600.0, SUB)
+    words(mut g, x, y + 36.0, value, 60.0, 700.0, color)
+}
+/// Words pinned to a point of the scene, on a white pill like a price on a map.
+fn pin(st: State, mut g: stage.Gfx, p: math.Vec3, say: str, color: stage.Color = INK, on: bool = false) {
+    let q = st.lens.project(p, g.full())
+    if q.z < 0.0 { return }
+    let k = fit(g)
+    let w = g.measure(say, size: 32.0, weight: 700.0, font: face()).x + 44.0
+    let r = stage.rect(q.x / k - w * 0.5, (q.y - lift(g)) / k - 30.0, w, 60.0)
+    g.shadow(stage.rect(r.x, r.y + 5.0, r.w, r.h), 30.0, 20.0, stage.BLACK.fade(0.20))
+    g.rect(r, fill: if on { color } else { stage.WHITE }, radius: 30.0)
+    words(mut g, r.cx(), r.cy(), say, 32.0, 700.0, if on { stage.WHITE } else { color }, .Center, .Middle)
+}
+
+/// A white card, for what belongs together.
+fn card(mut g: stage.Gfx, r: stage.Rect, radius: f32 = 32.0) {
+    g.shadow(stage.rect(r.x + 4.0, r.y + 12.0, r.w - 8.0, r.h - 4.0), radius, 44.0, stage.BLACK.fade(0.13))
+    g.rect(r, fill: stage.WHITE, radius: radius, border: 2.0, border_color: EDGE)
+}
+/// The pill of controls along the bottom, `w` wide. A slide draws it with its words, and puts native controls
+/// on it in `ui`, so both need the same `w`. The deck must place words and `ui` in the same group.
+fn bar_at(g: stage.Gfx, w: f32) -> stage.Rect { stage.rect((wide(g) - w) * 0.5, 918.0, w, 116.0) }
+fn bar(mut g: stage.Gfx, w: f32) -> stage.Rect {
+    let r = bar_at(g, w)
+    card(mut g, r, 58.0)
+    r
+}
+/// One part of the bar: what it sets over its value, with a line before all but the first.
+fn cell(mut g: stage.Gfx, r: stage.Rect, x: f32, name: str, value: str, color: stage.Color = SUB) {
+    if x > 60.0 { g.line(r.x + x - 34.0, r.y + 28.0, r.x + x - 34.0, r.y + r.h - 28.0, 2.0, EDGE) }
+    words(mut g, r.x + x, r.y + 24.0, name, 26.0, 700.0, INK)
+    words(mut g, r.x + x, r.y + 57.0, value, 30.0, 600.0, color)
+}
+/// Where the bar's slider goes, `x` along it.
+fn slot(r: stage.Rect, x: f32, w: f32) -> stage.Rect { stage.rect(r.x + x, r.y + 28.0, w, 60.0) }
+/// Where the bar's coral button goes, at its right end.
+fn act(r: stage.Rect, w: f32) -> stage.Rect { stage.rect(r.x + r.w - w - 14.0, r.y + 14.0, w, 88.0) }
+
+/// Three answers side by side on the bar. Returns the one pressed, from 1.
+fn votes(mut g: stage.Gfx, a: str, b: str, c: str) -> u32 {
+    let r = bar_at(g, 1200.0)
+    let pick: u32 = 0
+    if g.quiet_button("vote-1", stage.rect(r.x + 14.0, r.y + 14.0, 380.0, 88.0), a) { pick = 1 }
+    if g.quiet_button("vote-2", stage.rect(r.x + 410.0, r.y + 14.0, 380.0, 88.0), b) { pick = 2 }
+    if g.quiet_button("vote-3", stage.rect(r.x + 806.0, r.y + 14.0, 380.0, 88.0), c) { pick = 3 }
+    pick
+}
+fn votes_bar(mut g: stage.Gfx) {
+    let r = bar(mut g, 1200.0)
+    for x in [402.0f32, 798.0f32] { g.line(r.x + x, r.y + 30.0, r.x + x, r.y + r.h - 30.0, 2.0, EDGE) }
+}
+/// A 2D arrow that starts at `x, y`.
+fn vector(mut g: stage.Gfx, x: f32, y: f32, dx: f32, dy: f32, color: stage.Color, thick: f32 = 9.0) { g.arrow(x, y, x + dx, y + dy, thick, color) }
+/// Colours the letters of a formula: speed teal, acceleration and force coral.
+fn math_line(mut g: stage.Gfx, x: f32, y: f32, eq: stage.Equation, size: f32) {
+    g.latex(x, y, eq, size: size, color: INK, align: .Left, terms: [stage.Term { name: "v", color: .Some(TEAL) }, stage.Term { name: "a", color: .Some(DEEP) }, stage.Term { name: "f", color: .Some(DEEP) }])
+}
+
+/// `x` to one decimal place, or none when it is whole, with a proper minus sign.
+fn num(x: f32) -> str {
+    let n = std.f32.round(std.f32.abs(x) * 10.0).to_u32()
+    let sign = if x < 0.0 && n > 0 { "−" } else { "" }
+    if n % 10 == 0 { "$sign${n / 10}" } else { "$sign${n / 10}.${n % 10}" }
+}
+/// Always one decimal place, so that a changing number keeps its width.
+fn num1(x: f32) -> str {
+    let n = std.f32.round(std.f32.abs(x) * 10.0).to_u32()
+    "${if x < 0.0 && n > 0 { "−" } else { "" }}${n / 10}.${n % 10}"
+}
+
+test "numbers read cleanly" { assert num(20.0) == "20" && num(-9.8) == "−9.8" && num(-0.01) == "0" && num1(3.0) == "3.0" }
+/// Two decimal places, for small numbers.
+fn num2(x: f32) -> str {
+    let n = std.f32.round(x * 100.0).to_u32()
+    "${n / 100}.${(n / 10) % 10}${n % 10}"
+}

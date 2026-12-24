@@ -1,0 +1,59 @@
+namespace calculus_forge
+
+const NIGHT: stage.Color = stage.Color { r: 0.043, g: 0.035, b: 0.035 }
+const WHITE: stage.Color = stage.Color { r: 0.966, g: 0.94, b: 0.93 }
+const GREY: stage.Color = stage.Color { r: 0.757, g: 0.74, b: 0.742 }
+const EMBER: stage.Color = stage.Color { r: 1.0, g: 0.249, b: 0.188 }
+const LIT: stage.Color = stage.Color { r: 1.0, g: 0.345, b: 0.258 }
+const DIM: stage.Color = stage.Color { r: 0.56, g: 0.53, b: 0.52 }
+
+fn pt(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
+fn center(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32, c: stage.Color = WHITE) {
+    g.text(x,y,words,size: size,weight: 550.0,tracking: -0.014,anchor: .Middle,align: .Center,color: c)
+}
+
+fn heading(mut g: stage.Gfx, x: f32, tag: str, title: str, text: str) {
+    g.text(x,137.0,tag,size: 26.0,weight: 620.0,color: EMBER,tracking: 0.085)
+    g.text(x-5.0,209.0,title,size: 94.0,weight: 660.0,tracking: -0.039,leading: 1.01,color: WHITE)
+    g.text(x,448.0,text,size: 38.0,weight: 435.0,tracking: -0.01,leading: 1.26,color: GREY)
+}
+fn amount(mut g: stage.Gfx, x: f32, value: str, size: f32 = 100.0) {
+    g.text(x-4.0,734.0,value,size: size,weight: 660.0,tracking: -0.036,color: EMBER,anchor: .Middle)
+}
+fn formula(mut g: stage.Gfx, x: f32, value: str) {
+    g.text(x,625.0,value,size: 47.0,weight: 510.0,tracking: -0.016,color: WHITE,anchor: .Middle)
+}
+fn detail(mut g: stage.Gfx, x: f32, label: str) {
+    g.text(x,888.0,label,size: 34.0,weight: 450.0,tracking: -0.01,color: GREY,anchor: .Middle)
+}
+fn across(mut g: stage.Gfx, tag: str, title: str) {
+    g.text(115.0,91.0,tag,size: 26.0,weight: 620.0,color: EMBER,tracking: 0.085)
+    g.text(110.0,144.0,title,size: 85.0,weight: 660.0,tracking: -0.035,color: WHITE)
+}
+
+// Keep slider positions continuous. Only the numerical examples use tenths of a second.
+fn tenth(t: f32) -> f32 { std.f32.round(t*10.0) / 10.0 }
+
+fn number(x: f32) -> str {
+    let n = std.f32.round(x * 100.0).to_u32()
+    let a = n / 100
+    let b = n % 100
+    if b == 0 { return "$a" }
+    if b % 10 == 0 { return "$a.${b / 10}" }
+    if b < 10 { return "$a.0$b" }
+    "$a.$b"
+}
+fn reset(mut g: stage.Gfx, id: str, x: f32) -> bool {
+    g.button(id,stage.rect(x,853.0,172.0,70.0),"Reset",symbol: "arrow.counterclockwise") || g.in.hit(.Letter('r'))
+}
+fn scrub(mut g: stage.Gfx, id: str, x: f32, at: f32, lo: f32) -> f32 {
+    let v = g.slider(id,stage.rect(x,858.0,287.0,60.0),at,lo,6.0,"Time",EMBER)
+    std.f32.clamp(v + g.in.steer() * g.dt * (6.0 - lo) * 0.32,lo,6.0)
+}
+
+test "hundredths display cleanly" {
+    assert number(6.0) == "6"
+    assert number(6.05) == "6.05"
+    assert number(6.5) == "6.5"
+    assert number(6.999) == "7"
+}

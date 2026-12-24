@@ -1,0 +1,38 @@
+namespace calculus_forge
+
+fn slope_slide() -> stage.Slide<State> {
+    stage.Slide { key: "slope", title: "From slope to speed", draw: slope, ui: .Some(slope_ui), notes: """
+        On the left, the height of the white curve is distance. The slope of its red tangent is speed. We can make a second graph by plotting that slope at every instant.
+
+        Drag the time slider to 1 second, then to 5. Ask for a prediction before each move. The speed grows from 2 to 10 meters per second. Choose 3 seconds to see how 9 meters of distance and 6 meters per second of speed belong to the same moment.
+        """ }
+}
+
+fn distance_chart() -> Plot { Plot { x: 179.0, y: 396.0, w: 700.0, h: 353.0 } }
+fn speed_chart() -> Plot { Plot { x: 1100.0, y: 396.0, w: 700.0, h: 353.0, rate: true } }
+priv fn slope(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.focus)
+    across(mut g,"DIFFERENTIATION","Slope becomes speed")
+    let p = distance_chart()
+    let v = speed_chart()
+    axes(mut g,p,"Distance (m)","s(t) = t²")
+    axes(mut g,v,"Speed (m/s)","v(t) = 2t")
+    guide(mut g,p,t,GREY)
+    guide(mut g,v,t,GREY)
+    curve(mut g,p)
+    tangent(mut g,p,t,speed(t))
+    curve(mut g,v)
+    mark(mut g,p.point(t),LIT)
+    mark(mut g,v.point(t),WHITE)
+    g.arrow(928.0,571.0,1009.0,571.0,4.0,LIT)
+    center(mut g,529.0,888.0,"${number(distance(t))} m",68.0)
+    center(mut g,1400.0,888.0,"${number(speed(t))} m/s",68.0,EMBER)
+    if s.print || g.in.preview() { center(mut g,960.0,888.0,"v(t) = s′(t)",42.0,GREY) }
+    g.text(1800.0,183.0,"At ${number(t)} s, the slope on the left gives\nthe height on the right.",align: .Right,anchor: .Middle,size: 36.0,color: GREY,leading: 1.22)
+}
+priv fn slope_ui(mut s: State, mut g: stage.Gfx) {
+    s.focus = scrub(mut g,"instant",713.0,s.focus,0.0)
+    if pick(g,distance_chart()) is .Some(t) { s.focus = t }
+    if pick(g,speed_chart()) is .Some(t) { s.focus = t }
+    if reset(mut g,"midpoint",1030.0) { s.focus = 3.0 }
+}

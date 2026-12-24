@@ -1,0 +1,59 @@
+namespace calculus_forge
+
+fn limit_slide() -> stage.Slide<State> {
+    stage.Slide { key: "limit", title: "Zoom in on second three", draw: zoom, ui: .Some(zoom_ui), notes: """
+        Keep the first point at 3 seconds. The second point is h seconds later. At h = 2 the average is 8. At h = 1 it is 7. Ask the room where the slope is heading.
+
+        Press Shrink h or drag toward the left. As the points come together the line becomes tangent to the curve. At zero the display switches to the limiting value. We never divide by zero. The same value comes from the left, as the next calculation shows.
+        """ }
+}
+priv fn zoom(mut s: State, mut g: stage.Gfx) {
+    if s.shrinking {
+        s.zoom_age += g.dt
+        let u = stage.span(s.zoom_age,0.0,4.5)
+        s.gap = s.zoom_start * (1.0-u) * (1.0-u)
+        if u >= 1.0 { s.shrinking = false }
+    }
+    let h = s.gap
+    let p = Plot {}
+    let a = p.point(3.0)
+    let b = p.point(3.0+h)
+    let gap = if h == 0.0 { "As h → 0" } else if h < 0.005 { "0 < h < 0.01 s" } else { "h = ${number(h)} s" }
+    let rate = if h > 0.0 && h < 0.005 { "≈ 6 m/s" } else { "${number(slope_at(3.0,h))} m/s" }
+    heading(mut g,115.0,"THE LIMIT","How fast at\nexactly 3 s?",if h == 0.0 { "The slope of the tangent gives\nthe speed at that instant." } else { "As the gap h shrinks, the average\nspeed approaches 6 m/s." })
+    axes(mut g,p,"Distance (m)","s(t) = t²")
+    curve(mut g,p)
+    tangent(mut g,p,3.0,slope_at(3.0,h))
+    g.dashes(a.x,a.y,a.x,p.y+p.h,2.5,9.0,8.0,0.0,GREY)
+    mark(mut g,a,LIT)
+    if h > 0.0 {
+        g.dashes(b.x,b.y,b.x,p.y+p.h,2.5,9.0,8.0,0.0,GREY)
+        if h > 0.42 {
+            g.line(a.x,p.y+p.h-20.0,b.x,p.y+p.h-20.0,3.5,WHITE)
+            center(mut g,(a.x+b.x)*0.5,p.y+p.h-50.0,"h",32.0,WHITE)
+        }
+        if h > 0.035 { mark(mut g,b,WHITE) }
+    }
+    center(mut g,a.x-98.0,a.y-81.0,"(3, 9)",34.0,WHITE)
+    if h == 0.0 { center(mut g,a.x+240.0,a.y-57.0,"Tangent",35.0,LIT) }
+    formula(mut g,115.0,gap)
+    amount(mut g,115.0,rate)
+    if s.print || g.in.preview() { detail(mut g,115.0,if h == 0.0 { "Instantaneous speed" } else { "Average speed over the gap" }) }
+}
+priv fn zoom_ui(mut s: State, mut g: stage.Gfx) {
+    let gap = g.slider("gap",stage.rect(115.0,859.0,315.0,58.0),s.gap,0.0,2.0,"Time gap",EMBER)
+    if gap != s.gap {
+        s.shrinking = false
+        s.gap = gap
+    }
+    if g.main_button("shrink",stage.rect(459.0,853.0,224.0,70.0),if s.shrinking { "Pause" } else { "Shrink h" },tint: stage.rgb(0xd83425)) || g.in.hit(.Letter('h')) {
+        if s.gap == 0.0 { s.gap = 2.0 }
+        s.shrinking = !s.shrinking
+        s.zoom_age = 0.0
+        s.zoom_start = s.gap
+    }
+    if g.in.hit(.Letter('r')) {
+        s.shrinking = false
+        s.gap = 2.0
+    }
+}

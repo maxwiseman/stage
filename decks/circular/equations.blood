@@ -1,0 +1,39 @@
+// Generated from equations.tex by tools/latex/build.mjs.
+namespace circular
+
+fn eq_speed() -> stage.Equation {
+    stage.Equation { w: 3.779600, h: 2.028000, ink: [
+        stage.Ink { name: "", path: "equations/bf8e07fbc6add41b66b7.png", box: stage.rect(0.812500, -0.008000, 2.856250, 2.043750) }
+        stage.Ink { name: "v", path: "equations/43904b71e824b4340b81.png", box: stage.rect(0.021875, 0.892000, 0.453125, 0.468750) }
+    ] }
+}
+
+fn eq_accel() -> stage.Equation {
+    stage.Equation { w: 3.224100, h: 2.206900, ink: [
+        stage.Ink { name: "", path: "equations/4110ec433df887508b66.png", box: stage.rect(0.856250, -0.008850, 2.256250, 2.225000) }
+        stage.Ink { name: "a", path: "equations/84c6455228a7f11fe0f8.png", box: stage.rect(0.031250, 1.059900, 0.475000, 0.468750) }
+        stage.Ink { name: "v", path: "equations/955b3c59d046c4c1cd6c.png", box: stage.rect(2.103125, 0.384900, 0.456250, 0.468750) }
+    ] }
+}
+
+fn eq_force() -> stage.Equation {
+    stage.Equation { w: 4.491100, h: 2.206900, ink: [
+        stage.Ink { name: "", path: "equations/4a22e078a743813edca8.png", box: stage.rect(1.078125, -0.008850, 3.300000, 2.225000) }
+        stage.Ink { name: "f", path: "equations/00a5b7a522c4c86805d1.png", box: stage.rect(0.031250, 0.822400, 0.725000, 0.693750) }
+        stage.Ink { name: "v", path: "equations/f44db79908031cf57412.png", box: stage.rect(3.371875, 0.384900, 0.453125, 0.468750) }
+    ] }
+}
+
+fn eq_top() -> stage.Equation {
+    stage.Equation { w: 4.704300, h: 1.080900, ink: [
+        stage.Ink { name: "", path: "equations/f8c50b4cb67d1ce9e6f2.png", box: stage.rect(0.525000, 0.053175, 4.187500, 1.034375) }
+        stage.Ink { name: "v", path: "equations/43904b71e824b4340b81.png", box: stage.rect(0.021875, 0.343800, 0.453125, 0.468750) }
+    ] }
+}
+
+fn eq_circle() -> stage.Equation {
+    stage.Equation { w: 5.108600, h: 2.461000, ink: [
+        stage.Ink { name: "", path: "equations/da6abef3ace78c928719.png", box: stage.rect(0.812500, 0.052175, 4.303125, 2.415625) }
+        stage.Ink { name: "v", path: "equations/43904b71e824b4340b81.png", box: stage.rect(0.021875, 1.267800, 0.453125, 0.468750) }
+    ] }
+}

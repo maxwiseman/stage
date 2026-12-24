@@ -1,0 +1,37 @@
+/// Calculus in motion. Position is in meters and time in seconds.
+namespace calculus
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub visible: u32 = 0
+    pub outgoing: u32 = 0
+    pub ink: f32 = 1.0
+    pub start_ink: f32 = 1.0
+    pub time: f32 = 3.0
+    pub running: bool = false
+    pub gap: f32 = 1.0
+    pub shrinking: bool = false
+    pub zoom_start: f32 = 1.0
+    pub zoom_age: f32 = 0.0
+    pub focus: f32 = 3.0
+    pub level: u32 = 0
+    pub end: f32 = 6.0
+    pub stop: f32 = 5.0
+    pub answer: u32 = 0
+    pub print: bool = false
+    pub travel: f32 = 0.0
+    pub algebra: f32 = 0.0
+    pub simplifying: bool = false
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides = order()
+    s.nav.step(slides, mut g)
+    if !s.nav.covered() { direct(mut s, slides, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

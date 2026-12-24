@@ -1,0 +1,36 @@
+namespace calculus_forge
+
+fn area_slide() -> stage.Slide<State> {
+    stage.Slide { key: "area", title: "The definite integral", draw: area, ui: .Some(area_ui), notes: """
+        Let the widths of the rectangles approach zero. For this continuous speed graph, the sum approaches the area under the line. The definite integral names that limit.
+
+        At six seconds the base is 6 seconds and the height is 12 meters per second. Half their product gives 36 meters. The seconds cancel. The integral sign means add up, and dt tells us we are adding over time.
+
+        Drag back to 3 seconds. The triangle gives half of 3 seconds times 6 meters per second, or 9 meters. Does that agree with our first graph?
+        """ }
+}
+
+fn integral(mut g: stage.Gfx, x: f32, lo: str, hi: str, body: str) {
+    center(mut g,x+17.0,619.0,"∫",72.0,WHITE)
+    g.text(x+37.0,583.0,hi,size: 24.0,weight: 550.0,color: LIT,anchor: .Middle)
+    g.text(x+21.0,656.0,lo,size: 24.0,weight: 550.0,color: LIT,anchor: .Middle)
+    g.text(x+96.0,622.0,body,size: 44.0,weight: 540.0,color: WHITE,anchor: .Middle)
+}
+priv fn area(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.end)
+    let p = Plot { x: 163.0, w: 874.0, rate: true }
+    heading(mut g,1180.0,"THE DEFINITE INTEGRAL","Area gives\nus distance","With thinner slices, the sum gets\ncloser to the exact area.")
+    axes(mut g,p,"Speed (m/s)","½ × ${number(t)} s × ${number(speed(t))} m/s")
+    shade(mut g,p,0.0,t,s.ink)
+    curve(mut g,p)
+    mark(mut g,p.point(t),WHITE)
+    if t > 2.4 { center(mut g,p.x_at(t*0.685),p.y_at(speed(t)*0.30),"${number(distance(t))} m",if t > 4.0 { 46.0 } else { 32.0 }) }
+    integral(mut g,1180.0,"0",number(t),"2t dt")
+    amount(mut g,1180.0,"${number(distance(t))} m")
+    if s.print || g.in.preview() { detail(mut g,1180.0,"Area under the speed graph") }
+}
+priv fn area_ui(mut s: State, mut g: stage.Gfx) {
+    s.end = scrub(mut g,"end",1180.0,s.end,0.0)
+    if pick(g,Plot { x: 163.0, w: 874.0 }) is .Some(t) { s.end = t }
+    if reset(mut g,"six",1497.0) { s.end = 6.0 }
+}

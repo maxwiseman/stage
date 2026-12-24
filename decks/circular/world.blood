@@ -1,0 +1,144 @@
+/// The white tabletop and the things that stand on it. The stops lie along +x, and the camera looks towards -z.
+namespace circular
+
+const PAPER: stage.Color = stage.Color { r: 1.0, g: 1.0, b: 1.0 }
+const ICONS: str = "models/icons.glb"
+const RIDES: str = "models/rides.glb"
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+fn rad(degrees: f32) -> f32 { degrees / 360.0 * stage.TAU }
+/// A repeatable random number from 0 to 1.
+fn dice(n: u32) -> f32 {
+    let k = (n.to_u64() * 2654435761 + 1013904223) % 4294967296
+    let m = ((k ^ (k >> 15)) * 2246822519) % 4294967296
+    ((m ^ (m >> 13)) % 65536).to_f32() / 65536.0
+}
+/// Where stop `k` is along the table.
+fn stop(k: f32) -> f32 { k * 96.0 }
+
+/// A place on a circle around the origin. Angles start at the front and run anticlockwise seen from above.
+fn around(angle: f32, r: f32, y: f32) -> math.Vec3 { stage.v3(sin(angle) * r, y, cos(angle) * r) }
+/// Which way something there is moving.
+fn along(angle: f32) -> math.Vec3 { stage.v3(cos(angle), 0.0, 0.0 - sin(angle)) }
+/// The yaw that points a model that way.
+fn heading(angle: f32) -> f32 { angle + stage.TAU * 0.25 }
+
+/// A long lens, `dist` from `at`, which is `x` across, `y` up and `z` forwards from stop `k`.
+fn view(k: f32, x: f32, y: f32, z: f32, dist: f32, yaw: f32, pitch: f32, shift: f32, fov: f32 = 20.0) -> stage.Shot {
+    let at = stage.v3(stop(k) + x, y, z)
+    stage.Shot { cam: stage.Camera { shift, ..stage.orbit(at, dist, yaw, pitch, fov) }, focus: stage.v3(at.x, 0.0, at.z), reach: dist * 0.36 }
+}
+
+/// A scene on a sheet of paper that has no edge. `radius` rounds the picture's corners.
+fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, paper: stage.Color, set: (mut stage.Space) -> ()) {
+    let air = stage.World {
+        sun: stage.v3(-0.42, 0.86, 0.46), sun_power: 2.7, sun_color: stage.rgb(0xfffaf4), sun_soft: 0.09
+        sky: bright(paper), horizon: bright(paper), ground: stage.rgb(0xe8e4e0), ambient: 0.62, fog: 0.0045
+        focus: shot.focus, reach: shot.reach, crease: 0.75, crease_radius: 0.45, bloom: 0.03
+    }
+    let cam = stage.Camera { near: 1.0, far: 600.0, ..shot.cam }
+    g.scene_card(r, radius, cam, air) { mut s =>
+        s.floor(stage.v3(cam.at.x, 0.0, cam.at.z), 900.0, 900.0, stage.Mat { color: paper, rough: 1.0, casts: false })
+        set(mut s)
+    }
+}
+
+/// Paper has to come out white on screen, which takes more light than the things standing on it get.
+fn bright(c: stage.Color) -> stage.Color { stage.Color { r: c.r * 1.22, g: c.g * 1.22, b: c.b * 1.22 } }
+
+/// Small places between the stops, for the camera to pass over. They keep out of every slide's picture.
+fn town(mut s: stage.Space) {
+    for k in 0..12u32 {
+        let x0 = stop(k.to_f32() + 0.5)
+        if std.f32.abs(x0 - s.cam.eye.x) > 70.0 { continue }
+        for i in 0..9u32 {
+            let n = k * 40 + i
+            let x = x0 - 5.0 + (i % 3).to_f32() * 5.0 + dice(n) * 1.6
+            let z = 1.0 - (i / 3).to_f32() * 6.0 + dice(n + 7) * 2.0
+            let turn = (dice(n + 3) - 0.5) * 1.2
+            let kind = (i + k * 2) % 5
+            s.group(x: x, z: z, yaw: turn, scale: 1.0 + dice(n + 11) * 0.3) { mut s =>
+                if kind == 0 { s.model(ICONS, "house") } else if kind == 3 { s.model(ICONS, "pine") } else { s.model(ICONS, "tree") }
+            }
+        }
+        s.group(x: x0 + 2.0, y: 7.0 + dice(k) * 3.0 + sin(s.t * 0.5 + k.to_f32()) * 0.4, z: -9.0, scale: 1.2) { mut s => s.model(ICONS, "balloon") }
+    }
+}
+
+/// The carousel at the origin, turned by `angle`, with one rider on each of six poles.
+fn carousel(mut s: stage.Space, angle: f32) {
+    let riders = ["house", "balloon", "bell", "case-teal", "globe", "case-yellow"]
+    let sizes = [0.86f32, 0.74, 0.95, 1.05, 0.62, 1.05]
+    s.group(yaw: angle) { mut s =>
+        s.model(RIDES, "carousel-deck")
+        s.model(RIDES, "carousel-top")
+        for i in 0..6 {
+            let a = i.to_f32() / 6.0 * stage.TAU
+            let p = around(a, 2.35, 0.0)
+            let ball = riders[i] == "globe"
+            s.group(x: p.x, z: p.z) { mut s => s.model(RIDES, "pole") }
+            s.group(x: p.x, y: (if ball { 1.55 } else { 0.78 }) + 0.17 * sin(angle * 3.0 + i.to_f32() * 2.1), z: p.z, yaw: a, scale: sizes[i]) { mut s => s.model(ICONS, riders[i].clone()) }
+        }
+    }
+}
+
+/// A ring of road, `r` to its middle, with a dashed line.
+fn road(mut s: stage.Space, r: f32, width: f32) {
+    s.mesh("road ${(r * 100.0).to_u32()} ${(width * 100.0).to_u32()}", stage.v3(0.0, 0.02, 0.0), math.Vec3.ONE, stage.Mat { color: stage.rgb(0x5b616e), rough: 0.95, casts: false }) { mut m => hoop(mut m, r, width, 0.0, stage.TAU) }
+    for i in 0..24u32 {
+        let a = i.to_f32() / 24.0 * stage.TAU
+        s.group(yaw: a) { mut s => s.mesh("dash ${(r * 100.0).to_u32()}", stage.v3(0.0, 0.035, 0.0), math.Vec3.ONE, stage.Mat { color: stage.WHITE, rough: 0.9, casts: false }) { mut m => hoop(mut m, r, 0.07, 0.0, stage.TAU / 48.0) } }
+    }
+}
+/// A flat piece of a ring, from one angle to another.
+fn hoop(mut m: stage.Mesh, r: f32, width: f32, from: f32, sweep: f32) {
+    let n: u32 = std.f32.ceil(sweep * 24.0).to_u32() + 2
+    let pts: Vec<math.Vec3> = []
+    for i in 0..=n { pts.push(around(from + sweep * i.to_f32() / n.to_f32(), r, 0.0)) }
+    // The ends of a whole ring meet, so its edges must be square to the circle there too.
+    let first = (m.verts.len() / 6).to_u32()
+    for p in pts {
+        let out = p.normalize_or_zero().scale(width * 0.5)
+        let _ = m.vert(p.sub(out), math.Vec3.Y)
+        let _ = m.vert(p.add(out), math.Vec3.Y)
+    }
+    for i in 0..n {
+        let a = first + i * 2
+        m.tri(a, a + 1, a + 2)
+        m.tri(a + 1, a + 3, a + 2)
+    }
+}
+/// The car on a circle of radius `r`, wheels turning.
+fn car(mut s: stage.Space, angle: f32, r: f32, scale: f32 = 1.0) {
+    let p = around(angle, r, 0.03)
+    s.group(x: p.x, y: p.y, z: p.z, yaw: heading(angle), scale: scale) { mut s =>
+        s.model(RIDES, "car")
+        for k in 0..4 {
+            s.group(x: if k % 2 == 0 { 0.52 } else { -0.52 }, y: 0.27, z: if k < 2 { 0.68 } else { -0.68 }, pitch: angle * r / 0.27 / scale) { mut s => s.model(RIDES, "tyre") }
+        }
+    }
+}
+/// The toy plane on its string, circling a post.
+fn plane(mut s: stage.Space, at: math.Vec3, yaw: f32, bank: f32, scale: f32 = 1.0) {
+    s.group(x: at.x, y: at.y, z: at.z, yaw: yaw, roll: bank, scale: scale) { mut s =>
+        s.model(ICONS, "plane")
+        s.group(z: 1.10, roll: s.t * 22.0) { mut s => s.model(ICONS, "prop") }
+    }
+}
+fn post(mut s: stage.Space) { s.model(RIDES, "post") }
+fn string(mut s: stage.Space, a: math.Vec3, b: math.Vec3) { s.rod(a, b, 0.028, stage.Mat { color: INK, rough: 0.8 }) }
+/// An arrow in a flat bright colour, for speed (teal), and acceleration or force (coral).
+fn arrow(mut s: stage.Space, from: math.Vec3, way: math.Vec3, color: stage.Color, r: f32 = 0.085) {
+    s.arrow(from, from.add(way), r, stage.Mat { color, rough: 0.5, glow: 0.25, casts: false })
+}
+const GO: stage.Color = stage.Color { r: 0.0, g: 0.62, b: 0.58 }
+
+/// Trees in the middle of a round road.
+fn island(mut s: stage.Space, k: f32) {
+    let bits = [(0.0f32, 0.0f32, 1.3f32), (-1.0, 0.5, 0.9), (0.9, 0.7, 0.8)]
+    for i in 0..3 {
+        let b = bits[i]
+        s.group(x: b.0 * k, z: b.1 * k, yaw: i.to_f32(), scale: b.2 * k) { mut s => s.model(ICONS, if i == 2 { "pine" } else { "tree" }) }
+    }
+}

@@ -1,0 +1,82 @@
+/// Two cars brake just as hard, one from twice the speed.
+namespace kinematics
+
+fn brake_slide() -> stage.Slide<State> {
+    stage.Slide { key: "brake", title: "Twice as fast, how much farther to stop?", draw: brake_words, ui: .Some(brake_ui), scene: .Some(stage.Scene { tick: brake_tick, shot: brake_shot, set: brake_set }), notes: """
+        Take a vote, then click the answer most people picked. Both cars brake at the same line and slow down by 5 m/s every second.
+
+        No time is given, so use v² = v₀² + 2aΔx with v = 0. The distance goes with the square of the speed: 10² / 10 = 10 m and 20² / 10 = 40 m.
+
+        The fast car takes twice as long to stop and has twice the average speed. Two times two is four. This ignores reaction time, which adds more distance.
+        """ }
+}
+
+/// A vote, then the clip that answers it. `pick` 0 is no vote yet.
+@derive(Copy) @repr(C)
+pub struct Vote { pub pick: u32 = 0, pub clip: Clip = Clip {} }
+
+const BRAKING: f32 = 5.0
+/// Seconds of steady driving before the line.
+const RUN_UP: f32 = 1.2
+const BRAKE_END: f32 = 5.8
+/// Where a car is that crosses the line at `v` and then brakes.
+fn braking(v: f32, t: f32) -> f32 {
+    if t < RUN_UP { return (t - RUN_UP) * v }
+    Line { v0: v, a: 0.0 - BRAKING }.x(std.f32.min(t - RUN_UP, v / BRAKING))
+}
+
+fn brake_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.brake = if in.preview() { Vote { pick: 3, clip: Clip { t: BRAKE_END } } } else { Vote {} } }
+    st.brake.clip.play(in.dt, BRAKE_END)
+}
+fn brake_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(7.0) + 11.0, 76.0, 0.42, 6.4) }
+const NEAR: f32 = 0.0
+const FAR: f32 = 6.5
+fn brake_set(st: State, mut s: stage.Space) {
+    let z0 = spot(7.0)
+    let t = st.brake.clip.t
+    lane(mut s, FAR, z0 - 60.0, z0 + 80.0)
+    for k in 0..2 {
+        let x = if k == 0 { NEAR } else { FAR }
+        let v: f32 = if k == 0 { 10.0 } else { 20.0 }
+        ticks(mut s, x, z0 - 20.0, z0 + 40.0, 10.0)
+        s.floor(stage.v3(x, 0.10, z0), 5.2, 0.7, stage.Mat { color: RED, rough: 0.7, casts: false })
+        let z = braking(v, t)
+        car(mut s, x, 0.0, z0 + z, 0.0, z, if k == 0 { "blue" } else { "red" })
+        if z > 0.0 { s.floor(stage.v3(x, 0.12, z0 + z * 0.5), 0.8, z, stage.Mat { color: if k == 0 { stage.rgb(0x1f6fe0) } else { RED }, rough: 0.7, casts: false }) }
+    }
+}
+fn brake_words(mut st: State, mut g: stage.Gfx) {
+    let t = st.brake.clip.t
+    let done = t >= BRAKE_END
+    if !done { headline(mut g, "Twice as fast.\nHow much farther to stop?") } else {
+        headline(mut g, "Four times as far.")
+        let x = LEFT
+        piece(mut g, mut x, 236.0, "0 = v₀² + 2aΔx", 60.0, stage.WHITE)
+        copy(mut g, LEFT, 296.0, "Double v₀ and v₀² is four times bigger,\nso Δx is too.")
+    }
+    let z0 = spot(7.0)
+    for k in 0..2 {
+        let x = if k == 0 { NEAR } else { FAR }
+        let v: f32 = if k == 0 { 10.0 } else { 20.0 }
+        let z = braking(v, t)
+        let at = pin(st, g, stage.v3(x, 2.1, z0 + z))
+        // Before the start both cars wait off to the left, the fast one farther back.
+        let words = if t < RUN_UP + v / BRAKING { "${num(v)} m/s" } else { "${num(z)} m" }
+        label(mut g, stage.v3(at.x, at.y, at.z), -30.0, words, if done { 48.0 } else { 36.0 }, INK)
+    }
+    label(mut g, pin(st, g, stage.v3(NEAR - 2.6, 0.0, z0)), 34.0, "Brakes on", 32.0, INK)
+}
+fn brake_ui(mut st: State, mut g: stage.Gfx) {
+    if st.brake.pick == 0 {
+        let pick = votes(mut g, "Twice as far", "3 times as far", "4 times as far")
+        if pick > 0 { st.brake = Vote { pick, clip: Clip { on: true } } }
+    } else if !st.brake.clip.on && g.button("again", stage.rect(wide(g) * 0.5 - 140.0, 948.0, 280.0, 88.0), "Again", symbol: "arrow.counterclockwise") {
+        st.brake.clip = Clip { on: true }
+    }
+}
+
+test "twice the speed takes four times the distance" {
+    assert std.f32.abs(braking(10.0, 60.0) - 10.0) < 0.001 && std.f32.abs(braking(20.0, 60.0) - 40.0) < 0.001
+    assert braking(20.0, RUN_UP) == 0.0
+}

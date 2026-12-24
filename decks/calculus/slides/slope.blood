@@ -1,0 +1,38 @@
+namespace calculus
+
+fn slope_slide() -> stage.Slide<State> {
+    stage.Slide { key: "slope", title: "From slope to speed", draw: slope, ui: .Some(slope_ui), notes: """
+        On top, the height of the gold curve is distance. The slope of its coral tangent is speed. We can make a second graph by plotting that slope at every instant.
+
+        Drag the time slider to 1 second, then to 5. Ask for a prediction before each move. The speed grows from 2 to 10 meters per second. Choose 3 seconds to see how 9 meters of distance and 6 meters per second of speed belong to the same moment.
+        """ }
+}
+priv fn slope(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.focus)
+    section(mut g,"DIFFERENTIATION",RED)
+    title(mut g,"Slope tells\nus speed.")
+    copy(mut g,422.0,"The slope of the distance curve\nbecomes the height of the\nspeed graph.")
+    mathline(mut g,LEFT,639.0,"s(t) = t²",53.0,GOLD)
+    mathline(mut g,LEFT,732.0,"v(t) = s′(t) = 2t",56.0,RED)
+    result(mut g,832.0,"At ${number(t)} s",PAPER,44.0)
+    let top = Plot { y: 159.0, h: 272.0 }
+    let base = Plot { y: 601.0, h: 272.0, rate: true }
+    axes(mut g,top,false)
+    axes(mut g,base)
+    let a = top.point(t)
+    let b = base.point(t)
+    g.dashes(a.x,a.y,a.x,top.y+top.h,2.3,9.0,9.0,0.0,MIST.fade(0.68))
+    g.dashes(b.x,base.y,b.x,base.y+base.h,2.3,9.0,9.0,0.0,MIST.fade(0.68))
+    curve(mut g,top)
+    tangent(mut g,top,t,speed(t))
+    curve(mut g,base)
+    mark(mut g,a,GOLD)
+    mark(mut g,b,RED)
+    g.text(top.x+top.w,top.y-65.0,"${number(distance(t))} m",size: 46.0,anchor: .Middle,align: .Right,color: GOLD,weight: 640.0)
+    g.text(base.x+base.w,base.y-65.0,"${number(speed(t))} m/s",size: 46.0,anchor: .Middle,align: .Right,color: RED,weight: 640.0)
+}
+priv fn slope_ui(mut s: State, mut g: stage.Gfx) {
+    s.focus = scrub(mut g,"instant","Time",RED,s.focus,0.0,6.0)
+    if pick(g,Plot { y: 159.0, h: 714.0 }) is .Some(t) { s.focus = t }
+    if reset(mut g,"midpoint",562.0,892.0) { s.focus = 3.0 }
+}

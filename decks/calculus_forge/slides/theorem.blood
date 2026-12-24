@@ -1,0 +1,32 @@
+namespace calculus_forge
+
+fn theorem_slide() -> stage.Slide<State> {
+    stage.Slide { key: "theorem", title: "The fundamental theorem of calculus", draw: theorem, ui: .Some(theorem_ui), notes: """
+        This is the fundamental theorem of calculus in action. If a continuous rate v is the derivative of s, integrating v from a to b gives s(b) minus s(a). Differentiation and accumulation undo each other up to the starting value.
+
+        Begin at 2 seconds. By that time the car has already travelled 4 meters. At 5 seconds the reading is 25 meters. Only the shaded area belongs to the interval, so the car travels 21 meters.
+
+        Move the endpoint. Both methods agree at every stop. Our car always moves forward. When velocity can be negative, integrating velocity measures displacement and integrating speed measures distance.
+        """ }
+}
+
+priv fn theorem(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.stop)
+    let p = Plot { rate: true, h: 353.0 }
+    heading(mut g,115.0,"THE FUNDAMENTAL THEOREM","How far since\n2 seconds?","Integrating speed from 2 s to ${number(t)} s\ngives the change in distance.")
+    axes(mut g,p,"Speed (m/s)","s(${number(t)}) − s(2) = ${number(distance(t))} m − 4 m")
+    shade(mut g,p,2.0,t,s.ink)
+    curve(mut g,p)
+    mark(mut g,p.point(2.0),WHITE)
+    mark(mut g,p.point(t),WHITE)
+    if t >= 3.9 { center(mut g,p.x_at((t+2.0)*0.5),p.y_at(2.0),"${number(change(2.0,t))} m",34.0) }
+    track(mut g,2.0,t)
+    integral(mut g,115.0,"2",number(t),"v(t) dt")
+    amount(mut g,115.0,"${number(change(2.0,t))} m")
+    if s.print || g.in.preview() { detail(mut g,115.0,"s(${number(t)}) − s(2)") }
+}
+priv fn theorem_ui(mut s: State, mut g: stage.Gfx) {
+    s.stop = scrub(mut g,"until",115.0,s.stop,2.0)
+    if pick(g,Plot { h: 353.0 },2.0) is .Some(t) { s.stop = t }
+    if reset(mut g,"five",432.0) { s.stop = 5.0 }
+}

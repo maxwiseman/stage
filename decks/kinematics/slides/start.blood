@@ -1,0 +1,47 @@
+/// The title, standing on the salt while the car goes by.
+namespace kinematics
+
+fn start_slide() -> stage.Slide<State> {
+    stage.Slide { key: "start", title: "Kinematics", draw: start_words, scene: .Some(stage.Scene { tick: start_tick, shot: start_shot, set: start_set }), notes: """
+        Kinematics describes motion. It does not ask what causes it. That is dynamics, which comes later.
+
+        Ask: a car goes by. What would you have to tell a friend so they could picture exactly how it moved? Collect answers. Most of them turn out to be position, velocity or acceleration.
+        """ }
+}
+
+const PASS: f32 = 6.0
+const START_LINE: Line = Line { x0: -70.0, v0: 30.0 }
+
+fn start_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.start = Clip { t: if in.preview() { 2.6 } else { 0.6 }, on: true } }
+    if in.preview() { return }
+    // It starts over only while the car is out of sight.
+    st.start.t = std.f32.rem_euclid(st.start.t + in.dt, PASS)
+}
+fn start_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(0.0), 46.0, 0.52, 3.4) }
+fn start_set(st: State, mut s: stage.Space) {
+    let z0 = spot(0.0)
+    let z = z0 + START_LINE.x(st.start.t)
+    s.group(x: 12.0, z: z0, yaw: 0.0 - stage.TAU * 0.25) { mut s =>
+        s.text(stage.v3(0.0, 0.0, 0.0), "KINEMATICS", stage.Mat { color: stage.WHITE, rough: 0.45, coat: 0.4 }, size: 9.0, depth: 0.16, weight: 800.0, font: face())
+    }
+    ticks(mut s, 0.0, z0 - 100.0, z0 + 100.0, 10.0)
+    dust(mut s, 0.0, z, START_LINE.v0, z0)
+    car(mut s, 0.0, 0.0, z, 0.0, START_LINE.v0 * st.start.t, "red")
+}
+/// Salt thrown up behind the car. It stays where it was thrown, so it is the same however time runs.
+fn dust(mut s: stage.Space, x: f32, z: f32, v: f32, seed: f32) {
+    let step: f32 = 0.55
+    let n = std.f32.floor((z - 2.6) / step)
+    for i in 0..60 {
+        let at = (n - i.to_f32()) * step
+        let age = (z - 2.6 - at) / v
+        let u = stage.span(age, 0.0, 1.1)
+        if u < 1.0 {
+            let k = std.f32.rem_euclid(n - i.to_f32(), 4096.0).to_u32()
+            let puff = stage.Mat { color: stage.rgb(0xfffaf0).fade(0.30 * (1.0 - u) * (1.0 - u)), rough: 1.0, glow: 0.12, casts: false, shaded: false }
+            s.egg(stage.v3(x + (dice(k) - 0.5) * (1.8 + 2.5 * u), 0.25 + u * (0.8 + dice(k + 9) * 0.9), at + (dice(k + 5) - 0.5) * 1.5), math.Vec3.splat(0.28 + u * (0.9 + dice(k + 3) * 0.7)), puff)
+        }
+    }
+}
+fn start_words(mut st: State, mut g: stage.Gfx) { headline(mut g, "How would you describe\nthe way something moves?") }

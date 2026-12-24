@@ -1,0 +1,97 @@
+/// Optional, deck-owned shortcuts. Only the deck supplies code. The agent supplies a new key
+/// and named, bounded integers. The result follows the same path as any other file proposal.
+namespace host
+
+@derive(std.Json)
+pub struct Parameter { pub name: str, pub min: i64, pub max: i64 }
+@derive(std.Json)
+pub struct Recipe { pub name: str, pub description: str, pub parameters: Vec<Parameter> }
+@derive(std.Json)
+pub struct Catalog { pub helpers: str, pub recipes: Vec<Recipe> }
+
+pub fn catalog(deck: str) -> Catalog needs { std.sys.Fs } {
+    let empty = Catalog { helpers: "", recipes: [] }
+    let text = std.sys.Fs.read_text("$deck/agent.json") ?? return empty
+    let book: Catalog = std.json.decode(text) ?? return empty
+    let names: Vec<str> = []
+    for r in book.recipes {
+        if !safe_id(r.name) || names.contains(r.name) { return empty }
+        names.push(r.name.clone())
+        let params: Vec<str> = ["fn", "key"]
+        for p in r.parameters {
+            if !safe_id(p.name) || params.contains(p.name) || p.min > p.max { return empty }
+            params.push(p.name.clone())
+        }
+    }
+    book
+}
+
+priv fn expand(r: Recipe, source: str, key: str, args: std.json.Cursor, mut out: str) -> str fails { std.json.Bad } {
+    let code = source.replace("{{key}}", key).replace("{{fn}}", key.replace("-", "_"))
+    let fields = args
+    let count: u64 = 0
+    while fields.next_field()? is .Some(_) { count += 1 }
+    if count != r.parameters.len() { return "Expected exactly the parameters advertised for ${r.name}." }
+    for p in r.parameters {
+        let value = args.field(p.name)?.as_i64()?
+        if value < p.min || value > p.max { return "${p.name} must be between ${p.min} and ${p.max}." }
+        let token = "{{${p.name}}}"
+        if !code.contains(token) { return "The template is missing ${p.name}." }
+        code = code.replace(token, "$value")
+    }
+    out = move code
+    ""
+}
+
+/// Recheck before rebuilding or accepting. A different proposal may have taken this key.
+pub fn recipe_taken(deck: str, keys: Vec<str>, p: Proposal) -> bool needs { std.sys.Fs } {
+    if !p.recipe || p.job is .Some(_) || (!p.stale && !p.wanted) { return false }
+    keys.contains(p.slide) || (std.sys.Fs.exists("$deck/slides/${p.slide}.blood") ?? true)
+}
+
+pub fn recipe_files(deck: str, keys: Vec<str>, key: str, name: str, c: std.json.Cursor, mut files: Vec<FileEdit>) -> str needs { std.sys.Fs } {
+    if keys.len() == 0 { return "Recipes require a deck with an order.blood running order." }
+    if !safe_id(key) || key == stage.DRAFT || key.byte(0) < 'a' || key.byte(0) > 'z' || keys.contains(key) {
+        return "Use a new slide key starting with a letter. Use files for edits."
+    }
+    let path = "slides/$key.blood"
+    if std.sys.Fs.exists("$deck/$path") ?? true { return "A file already exists at $path." }
+    let book = catalog(deck)
+    for r in book.recipes {
+        if r.name != name { continue }
+        let source = std.sys.Fs.read_text("$deck/recipes/$name.tpl") ?? return "Missing recipe template."
+        let code = ""
+        let error = try { expand(r, source, key, c.field("args")?, mut code)? } catch {
+            std.json.Bad { .. } => "Supply an integer for each named argument of $name."
+        }
+        if error.len() > 0 { return error }
+        files.push(FileEdit { path, text: move code })
+        return ""
+    }
+    "Unknown deck recipe. Check the slide message or propose files."
+}
+
+test "arguments are bounded, complete and independent of JSON field order" {
+    let r = Recipe { name: "brake", description: "Test", parameters: [
+        Parameter { name: "speed", min: 4, max: 10 }
+        Parameter { name: "grip", min: 0, max: 100 }
+    ] }
+    let out = ""
+    let src = "{{fn}}_slide {{key}} {{speed}}.0 {{grip}} {{speed}}"
+    let good = std.bytes.of_str("{\"grip\":0,\"speed\":10}")
+    assert (expand(r, src, "dry-run", std.json.Cursor.new(good), mut out) ?? "bad") == ""
+    assert out == "dry_run_slide dry-run 10.0 0 10"
+    let invalid: Vec<str> = [
+        "{\"grip\":-1,\"speed\":4}"
+        "{\"grip\":1,\"speed\":11}"
+        "{\"grip\":1,\"speed\":4.1}"
+        "{\"grip\":1,\"speed\":\"4\"}"
+        "{\"grip\":1,\"speed\":4,\"foo\":0}"
+        "{\"speed\":5}"
+        "{\"grip\":4,\"grip\":5}"
+    ]
+    for v in invalid {
+        let b = std.bytes.of_str(v)
+        assert (expand(r, src, "bad", std.json.Cursor.new(b), mut out) ?? "bad") != ""
+    }
+}

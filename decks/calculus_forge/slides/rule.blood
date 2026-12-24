@@ -1,0 +1,35 @@
+namespace calculus_forge
+
+fn rule_slide() -> stage.Slide<State> {
+    stage.Slide { key: "rule", title: "A rule for any instant", draw: rule, notes: """
+        The derivative is the limit of the average rate of change as the time gap approaches zero. We write s′(t) and say “s prime of t.”
+
+        Start with the difference of two positions divided by the elapsed time. Expand the square. The t² terms cancel. Factor h from 2th + h² and divide by h while h is still nonzero.
+
+        Positive and negative gaps give the same limit. Only now let h approach zero. That leaves 2t. At 3 seconds the speed is 6 meters per second.
+        """ }
+}
+
+priv fn fraction(mut g: stage.Gfx, x: f32, numerator: str, width: f32) {
+    center(mut g,x,239.0,numerator,52.0)
+    g.line(x-width*0.5,291.0,x+width*0.5,291.0,3.0,WHITE)
+    center(mut g,x,332.0,"h",50.0)
+}
+priv fn rule(mut s: State, mut g: stage.Gfx) {
+    across(mut g,"THE DERIVATIVE","A speed rule for any instant")
+    g.text(1800.0,183.0,"The derivative is the limit of the average\nrate as the time gap goes to zero.",align: .Right,anchor: .Middle,size: 36.0,color: GREY,leading: 1.22)
+    g.group(y: 200.0) { mut g =>
+        center(mut g,360.0,147.0,"Average rate",34.0,GREY)
+        center(mut g,960.0,147.0,"Expand the square",34.0,GREY)
+        center(mut g,1560.0,147.0,"Cancel h",34.0,GREY)
+        fraction(mut g,360.0,"(t + h)² − t²",335.0)
+        fraction(mut g,960.0,"2th + h²",268.0)
+        center(mut g,1560.0,291.0,"2t + h",67.0)
+        for i in 0..2 {
+            let x = 660.0 + i.to_f32() * 600.0
+            g.arrow(x-42.0,291.0,x+42.0,291.0,5.0,EMBER)
+        }
+    }
+    center(mut g,960.0,704.0,"Divide while h ≠ 0. Then let h approach zero.",39.0,GREY)
+    center(mut g,960.0,847.0,"s′(t) = 2t",108.0,EMBER)
+}

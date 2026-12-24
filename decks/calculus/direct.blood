@@ -1,0 +1,83 @@
+namespace calculus
+
+fn fit(w: f32) -> f32 { std.f32.min(1.0, w / 1920.0) }
+
+// Keep the slide actually on screen and its opacity when the presenter redirects a fade.
+priv fn dissolve(mut s: State) {
+    if s.nav.from == 0 {
+        s.ink = 1.0
+        s.visible = s.nav.at
+        return
+    }
+    if s.nav.fresh() {
+        s.outgoing = s.visible
+        s.start_ink = s.ink
+        s.running = false
+        s.shrinking = false
+        s.simplifying = false
+    }
+    let t = s.nav.progress(0.46)
+    if s.nav.at == s.outgoing {
+        s.ink = stage.mix(s.start_ink, 1.0, stage.ease_out(t))
+    } else if t < 0.42 {
+        s.ink = s.start_ink * (1.0 - t / 0.42)
+    } else {
+        s.visible = s.nav.at
+        s.ink = stage.ease_out(stage.span(t, 0.42, 0.58))
+    }
+    if t >= 1.0 { s.nav.arrive() }
+}
+
+priv fn frame_art(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    let k = fit(g.w)
+    let draw = slide.draw
+    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k, alpha: s.ink) { mut g =>
+        draw(mut s, mut g)
+    }
+}
+priv fn controls(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    let k = fit(g.w)
+    let ready = s.nav.from == 0 && !s.nav.waiting && !s.print
+    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k) { mut g =>
+        stage.show_ui(mut s, slide, ready, mut g)
+    }
+}
+
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    if g.in.hit(.Letter('p')) { s.print = !s.print }
+    if g.in.preview() {
+        s.running = false
+        s.shrinking = false
+        s.time = 3.0
+        s.gap = 0.25
+        s.focus = 4.0
+        s.level = 1
+        s.end = 6.0
+        s.stop = 5.0
+        s.answer = 0
+    }
+    dissolve(mut s)
+    g.background(fill: NIGHT, fill_to: .Some(DEEP), angle: 0.5)
+    let place = s.nav
+    place.at = s.visible
+    frame_art(mut s, all[place.index(all)], mut g)
+    controls(mut s, all[s.nav.index(all)], mut g)
+}
+
+test "a second press carries the active fade and a reversal lands on the right page" {
+    let s = State {}
+    let all = order()
+    for j in 0..6 {
+        let hits = if j == 1 || j == 3 { 2u32 } else if j == 4 { 1u32 } else { 0u32 }
+        let dt: f32 = if j == 5 { 1.0 } else { 0.07 }
+        let g = stage.Gfx.new(stage.Input { dt, hits })
+        let old = s.ink
+        s.nav.step(all, mut g)
+        dissolve(mut s)
+        if j == 3 || j == 4 {
+            assert s.ink == old && s.ink > 0.0 && s.ink < 1.0
+            assert s.visible == stage.wire.id("coast")
+        }
+    }
+    assert s.nav.from == 0 && s.visible == stage.wire.id("drive") && s.ink == 1.0
+}

@@ -1,0 +1,179 @@
+/// A coaster with a loop. Choose how high the cart starts, and see whether it stays on the track.
+namespace circular
+
+fn loop_slide() -> stage.Slide<State> {
+    stage.Slide { key: "loop", title: "Will it stay on the track?", draw: loop_words, ui: .Some(loop_ui), scene: .Some(stage.Scene { tick: loop_tick, shot: loop_shot, set: loop_set }), notes: """
+        The loop is 5 m tall, with a radius of 2.5 m. Ask how high the cart must start. "As high as the loop" is the usual guess. Try 5 m first, then go up.
+
+        At the top, gravity already pulls towards the middle. Too slow, and gravity pulls more than the circle needs, so the cart drops off. At the slowest safe speed gravity does the whole job: mg = mv² ÷ r, so v = √(gr) = 4.9 m/s.
+
+        With no friction, energy gives the height: h = 2.5 r = 6.25 m. So 6 m fails, close to the top, and 6.5 m makes it. Real coasters start higher, use teardrop loops and hold the cart from both sides.
+        """ }
+}
+/// `state`: 0 waiting, 1 on the track, 2 off it, 3 through. `u` is the place along the track, `v` the speed.
+@derive(Copy) @repr(C)
+pub struct Ride { pub high: f32 = 5.0, pub state: u32 = 0, pub u: f32 = 0.0, pub v: f32 = 0.0, pub top: f32 = 0.0, pub at: math.Vec3 = math.Vec3.ZERO, pub fall: math.Vec3 = math.Vec3.ZERO, pub tilt: f32 = 0.0, pub left: f32 = 0.0 }
+const LOOP_R: f32 = 2.5
+const RAMP: f32 = 0.09
+/// The track at `u`: the hill for u < 0, once round the loop up to 2π, then the way out. `per` is metres per
+/// unit of `u`, `tilt` how steeply it climbs, and `up` points away from the rails. The cart runs towards -x.
+@derive(Copy)
+struct Rail { at: math.Vec3, up: math.Vec3, per: f32, tilt: f32 }
+fn rail(u: f32) -> Rail {
+    if u < 0.0 {
+        let d = std.f32.max(0.0 - u - 1.5, 0.0)
+        let slope = 2.0 * RAMP * d
+        let per = std.f32.hypot(1.0, slope)
+        return Rail { at: stage.v3(0.0 - u, RAMP * d * d, 0.0), up: stage.v3(0.0 - slope / per, 1.0 / per, 0.0), per, tilt: 0.0 - std.f32.atan2(slope, 1.0) }
+    }
+    if u >= stage.TAU { return Rail { at: stage.v3(stage.TAU - u, 0.0, -1.3), up: math.Vec3.Y, per: 1.0, tilt: 0.0 } }
+    Rail { at: stage.v3(sin(u) * -LOOP_R, LOOP_R - cos(u) * LOOP_R, u / stage.TAU * -1.3), up: stage.v3(sin(u), cos(u), 0.0), per: LOOP_R, tilt: u }
+}
+/// Where on the hill the track is `high` metres up.
+fn start_at(high: f32) -> f32 { 0.0 - 1.5 - std.f32.sqrt(high / RAMP) }
+
+fn ride_step(mut p: Ride, h: f32) {
+    if p.state == 1 {
+        let q = rail(p.u)
+        p.v -= G * sin(q.tilt) * h
+        p.u += p.v / q.per * h
+        let on = rail(p.u)
+        p.at = on.at
+        p.tilt = on.tilt
+        if p.u > 0.0 && p.u < stage.TAU {
+            if p.u < stage.TAU * 0.5 { p.top = p.v }
+            // The rails can only push. When the push would have to be a pull, the cart leaves them.
+            if p.v * p.v / LOOP_R + G * cos(p.u) < 0.0 {
+                p.state = 2
+                p.fall = stage.v3(0.0 - cos(p.u) * p.v, sin(p.u) * p.v, 0.0)
+            }
+        }
+        if p.u > stage.TAU + 13.0 { p.state = 3 }
+    } else if p.state == 2 {
+        p.fall.y -= G * h
+        p.at = p.at.add(p.fall.scale(h))
+        // It lands back on the inside of the loop, and slides to the bottom.
+        let d = stage.v3(p.at.x, p.at.y - LOOP_R, 0.0)
+        let far = d.length()
+        if far > LOOP_R {
+            let n = d.scale(1.0 / far)
+            let into = p.fall.dot(n)
+            if into > 0.0 { p.fall = p.fall.sub(n.scale(into)) }
+            p.fall = p.fall.scale(1.0 - 1.6 * h)
+            p.at.x = n.x * LOOP_R
+            p.at.y = LOOP_R + n.y * LOOP_R
+            let rest = std.f32.atan2(0.0 - n.x, 0.0 - n.y)
+            // Whichever way round is nearer.
+            let whole = std.f32.round((p.tilt - rest) / stage.TAU) * stage.TAU
+            stage.chase(mut p.tilt, rest + whole, 0.4, h)
+        }
+    }
+}
+fn release(mut p: Ride) { p = Ride { high: p.high, state: 1, u: start_at(p.high), at: rail(start_at(p.high)).at } }
+fn loop_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.ride = Ride {}
+        if in.preview() {
+            st.ride.high = 7.0
+            release(mut st.ride)
+            while st.ride.u < 2.7 { ride_step(mut st.ride, 1.0 / 480.0) }
+        }
+    }
+    if in.preview() { return }
+    st.ride.left += in.dt
+    while st.ride.left >= 1.0 / 480.0 {
+        ride_step(mut st.ride, 1.0 / 480.0)
+        st.ride.left -= 1.0 / 480.0
+    }
+}
+fn loop_shot(st: State, g: stage.Gfx) -> stage.Shot { view(10.0, 2.6, 2.75, 0.0, 40.0, 0.24, 0.13, 0.12) }
+
+/// A pipe through `pts`, for tracks that stay close to an upright plane.
+fn pipe(mut m: stage.Mesh, pts: [math.Vec3], r: f32) {
+    let first = (m.verts.len() / 6).to_u32()
+    let n = pts.len()
+    for i in 0..n {
+        let a = pts[if i == 0 { 0 } else { i - 1 }]
+        let b = pts[if i + 1 == n { i } else { i + 1 }]
+        let d = b.sub(a).normalize_or_zero()
+        let side = d.cross(math.Vec3.Z).normalize_or_zero()
+        let deep = side.cross(d)
+        for k in 0..11 {
+            let q = k.to_f32() / 10.0 * stage.TAU
+            let out = side.scale(cos(q)).sub(deep.scale(sin(q)))
+            let _ = m.vert(pts[i].add(out.scale(r)), out)
+        }
+    }
+    m.grid(first, n.to_u32(), 11)
+}
+/// The rails and sleepers from one place along the track to another.
+fn track(mut s: stage.Space, from: f32, to: f32) {
+    let name = "${(from * 100.0).to_i32()} ${(to * 100.0).to_i32()}"
+    for k in 0..2 {
+        let z: f32 = if k == 0 { 0.35 } else { -0.35 }
+        s.mesh("rail $name $k", math.Vec3.ZERO, math.Vec3.ONE, stage.Mat { color: stage.rgb(0xff385c), rough: 0.3, coat: 1.0 }) { mut m =>
+            let pts: Vec<math.Vec3> = []
+            for i in 0..=220 {
+                let q = rail(stage.mix(from, to, i.to_f32() / 220.0))
+                pts.push(q.at.add(q.up.scale(-0.07)).add(stage.v3(0.0, 0.08, z)))
+            }
+            pipe(mut m, pts, 0.07)
+        }
+    }
+    let u = from
+    while u < to {
+        let q = rail(u)
+        let mid = q.at.add(q.up.scale(-0.12)).add(stage.v3(0.0, 0.08, 0.0))
+        s.rod(mid.add(stage.v3(0.0, 0.0, 0.42)), mid.sub(stage.v3(0.0, 0.0, 0.42)), 0.045, stage.Mat { color: stage.rgb(0x8d95a3), rough: 0.4, metal: 0.4 })
+        u += 0.62 / q.per
+    }
+}
+fn cart_on(mut s: stage.Space, q: Rail, z: f32) { cart_at(mut s, q.at, q.tilt) }
+fn cart_at(mut s: stage.Space, at: math.Vec3, tilt: f32) {
+    s.group(x: at.x, y: at.y + 0.08, z: at.z, yaw: stage.TAU * -0.25, pitch: 0.0 - tilt) { mut s => s.model(RIDES, "cart") }
+}
+fn loop_set(st: State, mut s: stage.Space) {
+    let p = st.ride
+    s.group(x: stop(10.0)) { mut s =>
+        track(mut s, -11.6, stage.TAU + 11.0)
+        let legs = stage.Mat { color: GO, rough: 0.35, coat: 1.0 }
+        for i in 0..4 {
+            let q = rail(-5.6 - i.to_f32() * 1.9)
+            for z in [0.35f32, -0.35f32] { s.rod(stage.v3(q.at.x, 0.0, z * 2.2), q.at.add(stage.v3(0.0, 0.0, z)), 0.07, legs) }
+        }
+        if p.state == 0 { cart_on(mut s, rail(start_at(p.high)), 0.0) } else { cart_at(mut s, p.at, p.tilt) }
+        // How high the top of the loop is.
+        for i in 0..28 { s.ball(stage.v3(-3.4 + i.to_f32() * 0.42, 5.08, -1.9), 0.035, stage.Mat { color: SUB, rough: 1.0, casts: false }) }
+    }
+}
+fn loop_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.ride
+    let over = p.state == 3 || (p.state == 1 && p.u > stage.TAU * 0.5)
+    headline(mut g, if p.state == 2 { "Too slow. It fell." } else if over { "It stayed on." } else { "How high must\nit start?" })
+    if p.state == 2 || over {
+        if over { fact(mut g, LEFT, 212.0, "Speed at the top", "${num1(p.top)} m/s", TEAL) } else { copy(mut g, LEFT, 194.0, "Gravity pulled more than the circle needed.") }
+        math_line(mut g, if over { LEFT + 420.0 } else { LEFT }, if over { 276.0 } else { 316.0 }, eq_top(), 64.0)
+    }
+    if p.state == 0 { pin(st, mut g, stage.v3(stop(10.0) - 4.3, 5.08, -1.9), "5 m") }
+    let r = bar(mut g, 1200.0)
+    cell(mut g, r, 52.0, "Start height", "${num1(p.high)} m")
+}
+fn loop_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1200.0)
+    let high = std.f32.round(g.slider("high", slot(r, 290.0, 580.0), st.ride.high, 4.0, 8.0, "Start height", CORAL) * 2.0) / 2.0
+    if high != st.ride.high { st.ride = Ride { high } }
+    if g.main_button("release", act(r, 270.0), if st.ride.state > 1 { "Try again" } else { "Let go" }, symbol: if st.ride.state > 1 { "arrow.counterclockwise" } else { "play.fill" }, tint: DEEP, disabled: st.ride.state == 1) {
+        if st.ride.state > 1 { st.ride = Ride { high: st.ride.high } } else if st.ride.state == 0 { release(mut st.ride) }
+    }
+}
+priv fn run(high: f32) -> Ride {
+    let p = Ride { high }
+    release(mut p)
+    for _ in 0..5000 { ride_step(mut p, 1.0 / 480.0) }
+    p
+}
+test "the cart needs to start two and a half radii up" {
+    assert run(5.0).state == 2 && run(6.0).state == 2 && run(6.5).state == 3 && run(8.0).state == 3
+    let v = run(6.5).top
+    assert std.f32.abs(v - std.f32.sqrt(2.0 * G * 1.5)) < 0.08 && v > std.f32.sqrt(G * LOOP_R)
+}

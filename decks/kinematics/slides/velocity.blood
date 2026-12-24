@@ -1,0 +1,79 @@
+/// Velocity: a flag dropped every second, and the slope of the position graph.
+namespace kinematics
+
+fn velocity_slide() -> stage.Slide<State> {
+    stage.Slide { key: "velocity", title: "Velocity", draw: velocity_words, ui: .Some(velocity_ui), scene: .Some(stage.Scene { tick: velocity_tick, shot: velocity_shot, set: velocity_set }), notes: """
+        The car drops a flag every second. At a steady velocity the flags are evenly spaced.
+
+        Run 10 m/s first, then 5 m/s, then −10 m/s. Earlier runs stay on the graph so you can compare them.
+
+        Ask before each run: how will the line look? Faster is steeper. Backwards slopes down. The slope of a position graph is the velocity. Speed is velocity without the direction.
+        """ }
+}
+
+/// `pick` is which run is chosen and `seen` a bit for every run that has finished.
+@derive(Copy) @repr(C)
+pub struct Speed { pub pick: u32 = 0, pub seen: u32 = 0, pub clip: Clip = Clip {} }
+const SPEED_END: f32 = 6.0
+fn speed_line(pick: u32) -> Line {
+    if pick == 0 { Line { v0: 10.0 } } else if pick == 1 { Line { v0: 5.0 } } else { Line { x0: 60.0, v0: -10.0 } }
+}
+
+fn velocity_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.speed = if in.preview() { Speed { clip: Clip { t: SPEED_END }, seen: 7 } } else { Speed {} } }
+    st.speed.clip.play(in.dt, SPEED_END)
+    if st.speed.clip.t >= SPEED_END { st.speed.seen |= 1u32 << st.speed.pick }
+}
+fn velocity_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(2.0) + 30.0, 74.0, 0.48) }
+fn velocity_set(st: State, mut s: stage.Space) {
+    let z0 = spot(2.0)
+    let l = speed_line(st.speed.pick)
+    let t = st.speed.clip.t
+    ticks(mut s, 0.0, z0, z0 + 60.0, 10.0)
+    for i in 0..=6 { if i.to_f32() <= t + 0.001 { flag(mut s, z0 + l.x(i.to_f32())) } }
+    let z = z0 + l.x(t)
+    car(mut s, 0.0, 0.0, z, 0.0, l.x(t), "red")
+    if t > 0.0 && t < SPEED_END { s.arrow(stage.v3(0.0, 5.0, z), stage.v3(0.0, 5.0, z + l.v0 * 0.8), 0.22, stage.Mat { color: VEL, rough: 0.6, glow: 0.4, casts: false }) }
+}
+fn velocity_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.speed
+    headline(mut g, "Velocity is how fast,\nand which way.")
+    let x = LEFT
+    piece(mut g, mut x, 362.0, "v", 76.0, VEL)
+    piece(mut g, mut x, 362.0, "=", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "Δx", 76.0, POS)
+    piece(mut g, mut x, 362.0, "/", 76.0, stage.WHITE)
+    piece(mut g, mut x, 362.0, "Δt", 76.0, stage.WHITE)
+    copy(mut g, LEFT, 432.0, "One flag every second")
+    let q = Plot { x: wide(g) - 860.0, y: 118.0, w: 760.0, h: 420.0, end: SPEED_END, lo: 0.0, hi: 60.0 }
+    axes(mut g, q, 1.0, 20.0, true)
+    g.text(q.x, 58.0, "Position (m)", size: 32.0, weight: 600.0, color: POS)
+    g.text(q.x + q.w, q.y + q.h + 54.0, "Time (s)", size: 28.0, weight: 600.0, color: PALE, align: .Right)
+    for i in 0..3u32 { if p.seen & (1u32 << i) != 0 && i != p.pick { run_line(mut g, q, speed_line(i), SPEED_END, 0.42) } }
+    let l = speed_line(p.pick)
+    run_line(mut g, q, l, p.clip.t, 1.0)
+    dot(mut g, q.at(p.clip.t, l.x(p.clip.t)), POS)
+    marks(st, mut g, spot(2.0), 60, 10)
+}
+priv fn run_line(mut g: stage.Gfx, q: Plot, l: Line, t: f32, alpha: f32) {
+    let a = q.at(0.0, l.x(0.0))
+    let b = q.at(t, l.x(t))
+    g.line(a.x, a.y, b.x, b.y, 7.0, POS.fade(alpha))
+    if t < SPEED_END { return }
+    // The rise in one second, which is the velocity.
+    let i: f32 = if l.v0 > 0.0 { 3.0 } else { 1.0 }
+    let c = q.at(i, l.x(i))
+    let d = q.at(i + 1.0, l.x(i + 1.0))
+    g.line(c.x, c.y, d.x, c.y, 4.0, stage.WHITE.fade(alpha))
+    g.line(d.x, c.y, d.x, d.y, 4.0, VEL.fade(alpha))
+    g.text(d.x + 14.0, (c.y + d.y) * 0.5, "${num(l.v0)} m/s", size: 30.0, weight: 700.0, color: VEL.fade(alpha), anchor: .Middle)
+}
+fn velocity_ui(mut st: State, mut g: stage.Gfx) {
+    let r = console(mut g, 1160.0) { mut g, r => tag(mut g, r.x + 48.0, r, "Velocity") }
+    let pick = g.segments("speed", stage.rect(r.x + 210.0, r.y + 22.0, 640.0, 64.0), "10 m/s\n5 m/s\n−10 m/s", st.speed.pick)
+    if pick != st.speed.pick {
+        st.speed.pick = pick
+        st.speed.clip = Clip {}
+    }
+    play_button(mut g, stage.rect(r.x + r.w - 250.0, r.y + 14.0, 230.0, 80.0), mut st.speed.clip, SPEED_END, "Go")
+}

@@ -1,0 +1,78 @@
+/// One throw taken apart: steady along the ground, free fall up and down.
+namespace kinematics
+
+fn split_slide() -> stage.Slide<State> {
+    stage.Slide { key: "split", title: "One throw is two motions", draw: split_words, ui: .Some(split_ui), scene: .Some(stage.Scene { tick: split_tick, shot: split_shot, set: split_set }), notes: """
+        There is a dot every half second. Look down at the ground first: those dots are evenly spaced, like the car at a steady velocity. Then look at the post: those dots bunch up near the top, like the ball thrown straight up.
+
+        So split every problem into two columns. Sideways has no acceleration. Up and down has −9.8 m/s². The only thing the columns share is the time.
+
+        Here vₓ is 12 m/s and the ball leaves the ground at 14.7 m/s upwards, so it is in the air for 3 seconds and lands 36 m away.
+        """ }
+}
+
+/// 12 m/s along and 14.7 m/s up.
+fn arc() -> Throw { Throw { speed: 18.9760, angle: 50.7734 } }
+const ARC_END: f32 = 3.0
+const POST: f32 = -5.0
+
+fn split_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.split = Clip { t: if in.preview() { 1.0 } else { 0.0 } } }
+    st.split.play(in.dt * 0.6, ARC_END)
+}
+fn split_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(10.0) + 16.5, 54.0, 0.62, 5.0) }
+fn split_set(st: State, mut s: stage.Space) {
+    let z0 = spot(10.0)
+    let t = st.split.t
+    let p = arc()
+    let at = p.at(t)
+    launcher(mut s, z0, p.angle)
+    s.rod(stage.v3(0.0, 0.0, z0 + POST), stage.v3(0.0, 13.0, z0 + POST), 0.09, stage.Mat { color: stage.WHITE, rough: 0.6 })
+    for i in 0..=6 {
+        let k = i.to_f32() * 0.5
+        if k <= t + 0.001 {
+            let q = p.at(k)
+            if i > 0 { ghost(mut s, 0.0, q.y, z0 + q.x, stage.WHITE) }
+            s.ball(stage.v3(-2.6, 0.3, z0 + q.x), 0.3, stage.Mat { color: POS, rough: 0.5, glow: 0.3 })
+            s.ball(stage.v3(0.0, q.y + BALL, z0 + POST), 0.3, stage.Mat { color: UP, rough: 0.5, glow: 0.4, casts: false })
+        }
+    }
+    trail(mut s, p, z0, t, 0.05, stage.WHITE)
+    // The ball's shadows on the ground and on the post.
+    let thin = stage.Mat { color: stage.WHITE.fade(0.6), glow: 0.5, casts: false }
+    s.rod(stage.v3(0.0, at.y + BALL, z0 + at.x), stage.v3(0.0, at.y + BALL, z0 + POST), 0.035, thin)
+    s.rod(stage.v3(0.0, at.y + BALL, z0 + at.x), stage.v3(-2.6, 0.1, z0 + at.x), 0.035, thin)
+    ball(mut s, 0.0, at.y, z0 + at.x)
+    if t > 0.0 && t < ARC_END {
+        vector(mut s, -0.6, at.y, z0 + at.x, p.along().v0 * 0.35, 0.0, VEL)
+        vector(mut s, -0.6, at.y, z0 + at.x, 0.0, p.up().v(t) * 0.35, VEL)
+    }
+}
+fn split_words(mut st: State, mut g: stage.Gfx) {
+    let t = st.split.t
+    let p = arc()
+    headline(mut g, "One throw is\ntwo motions.")
+    let x: f32 = wide(g) - 1040.0
+    column(mut g, x, "Sideways", "a_x = 0", "x = v_xt", "v_x = ${num1(p.along().v0)} m/s", POS)
+    column(mut g, x + 520.0, "Up and down", "a_y = −9.8 m/s²", "y = v_yt − ½gt²", "v_y = ${num1(p.up().v(t))} m/s", UP)
+    if t > 0.0 && t < ARC_END {
+        let q = p.at(t)
+        let z = spot(10.0) + q.x
+        let a = pin(st, g, stage.v3(-0.6, q.y + BALL, z + p.along().v0 * 0.35))
+        formula(mut g, a.x + 14.0, a.y, "v_x", 40.0, VEL)
+        let v = p.up().v(t) * 0.35
+        let b = pin(st, g, stage.v3(-0.6, q.y + BALL + v, z))
+        if std.f32.abs(v) > 0.8 { formula(mut g, b.x - 18.0, b.y + (if v > 0.0 { -34.0 } else { 26.0 }), "v_y", 40.0, VEL) }
+    }
+}
+priv fn column(mut g: stage.Gfx, x: f32, name: str, a: str, b: str, v: str, color: stage.Color) {
+    g.text(x, 74.0, name, size: 56.0, weight: 800.0, color: color, font: face())
+    formula(mut g, x, 176.0, a, 42.0, stage.WHITE)
+    formula(mut g, x, 236.0, b, 42.0, stage.WHITE)
+    formula(mut g, x, 296.0, v, 42.0, VEL)
+}
+fn split_ui(mut st: State, mut g: stage.Gfx) { scrubber(mut g, mut st.split, ARC_END, "Launch") }
+
+test "the throw is 12 m/s along, 3 s long and 36 m far" {
+    assert std.f32.abs(arc().along().v0 - 12.0) < 0.001 && std.f32.abs(arc().time() - ARC_END) < 0.001 && std.f32.abs(arc().range() - 36.0) < 0.01
+}

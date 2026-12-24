@@ -1,0 +1,53 @@
+/// Constant speed is not constant velocity.
+namespace circular
+
+fn turn_slide() -> stage.Slide<State> {
+    stage.Slide { key: "turn", title: "Same speed, new direction", draw: turn_words, ui: .Some(turn_ui), scene: .Some(stage.Scene { tick: turn_tick, shot: turn_shot, set: turn_set }), notes: """
+        The speedometer never moves. Is the velocity constant? Velocity has a direction, and the arrow keeps swinging round.
+
+        Pause it, or drag the slider, and ask which way the car is heading at that instant. It is always along the edge of the circle, at a right angle to the radius.
+
+        A changing velocity is an acceleration. So yes: everything on that first carousel was accelerating.
+        """ }
+}
+const ROAD_R: f32 = 4.0
+const CAR_V: f32 = 6.0
+fn turn_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.turn = Lap { angle: if in.preview() { 0.7 } else { 0.0 }, period: stage.TAU * ROAD_R / CAR_V } }
+    if st.turn.on && !in.preview() { st.turn.angle = std.f32.rem_euclid(st.turn.angle + in.dt * CAR_V / ROAD_R, stage.TAU) }
+}
+fn turn_shot(st: State, g: stage.Gfx) -> stage.Shot { view(3.0, 0.0, 0.3, 0.3, 37.0, 0.0, 0.80, 0.36) }
+fn turn_set(st: State, mut s: stage.Space) {
+    s.group(x: stop(3.0)) { mut s =>
+        road(mut s, ROAD_R, 1.9)
+        island(mut s, 1.15)
+        car(mut s, st.turn.angle, ROAD_R)
+        arrow(mut s, around(st.turn.angle, ROAD_R, 1.75), along(st.turn.angle).scale(CAR_V * 0.48), GO, 0.12)
+    }
+}
+fn turn_words(mut st: State, mut g: stage.Gfx) {
+    headline(mut g, "Same speed.\nNew direction.")
+    copy(mut g, LEFT, 284.0, "Velocity is both, so it keeps changing.")
+    let w = along(st.turn.angle)
+    let r = stage.rect(LEFT, 400.0, 660.0, 360.0)
+    card(mut g, r)
+    words(mut g, r.x + 44.0, r.y + 40.0, "Speed", 32.0, 600.0, SUB)
+    words(mut g, r.x + 44.0, r.y + 84.0, "6.0 m/s", 64.0, 700.0, TEAL)
+    words(mut g, r.x + 44.0, r.y + 200.0, "Direction", 32.0, 600.0, SUB)
+    words(mut g, r.x + 44.0, r.y + 244.0, "changing", 64.0, 700.0, DEEP)
+    let cx = r.x + 495.0
+    g.circle(cx, r.cy(), 126.0, fill: SOFT)
+    g.circle(cx, r.cy(), 9.0, fill: TEAL)
+    vector(mut g, cx, r.cy(), w.x * 114.0, w.z * 114.0, TEAL, 13.0)
+    let b = bar(mut g, 1120.0)
+    cell(mut g, b, 52.0, "Around the lap", "${num(std.f32.round(st.turn.angle / stage.TAU * 360.0))}°")
+}
+fn turn_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1120.0)
+    let at = g.slider("lap", slot(r, 300.0, 540.0), st.turn.angle, 0.0, stage.TAU, "Place on the lap", CORAL)
+    if at != st.turn.angle {
+        st.turn.angle = at
+        st.turn.on = false
+    }
+    if g.main_button("turn-play", act(r, 220.0), if st.turn.on { "Pause" } else { "Drive" }, symbol: if st.turn.on { "pause.fill" } else { "play.fill" }, tint: DEEP) { st.turn.on = !st.turn.on }
+}

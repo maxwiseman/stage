@@ -1,0 +1,62 @@
+namespace calculus_forge
+
+fn strips_slide() -> stage.Slide<State> {
+    stage.Slide { key: "strips", title: "Adding short pieces of the trip", draw: strips, ui: .Some(strips_ui), notes: """
+        Suppose the odometer breaks. We can still estimate the distance by reading the speedometer at the start of each interval. A rectangle has height in meters per second and width in seconds, so its area is measured in meters.
+
+        With three intervals, the speeds are 0, 4 and 8. Multiply each by two seconds and add to get 24 meters. The first rectangle has zero height. Why is this an underestimate?
+
+        Double the number of slices. The missing wedges get smaller. This method is called a left Riemann sum. It underestimates here because speed is increasing.
+        """ }
+}
+fn estimate(n: u32) -> f32 {
+    let dt = 6.0 / n.to_f32()
+    let total: f32 = 0.0
+    for j in 0..n { total += speed(j.to_f32()*dt) * dt }
+    total
+}
+priv fn strips(mut s: State, mut g: stage.Gfx) {
+    let n = 3u32 << s.level
+    let dt = 6.0 / n.to_f32()
+    let p = Plot { x: 163.0, w: 874.0, rate: true }
+    let widths = ["2", "1", "0.5", "0.25", "0.125"]
+    heading(mut g,1180.0,"ESTIMATING DISTANCE","Add up the\nshort trips","Multiply each starting speed by\nthe interval width. Add the areas.")
+    axes(mut g,p,"Speed (m/s)","v(t) = 2t")
+    for j in 0..n {
+        let t = j.to_f32() * dt
+        let a = p.point(t)
+        let x = p.x_at(t + dt)
+        if j > 0 {
+            g.rect(stage.rect(a.x,a.y,x-a.x,p.y+p.h-a.y),fill: EMBER.fade(0.39),fill_to: .Some(EMBER.fade(0.17)))
+            g.line(a.x,a.y,a.x,p.y+p.h,2.5,EMBER.fade(0.75))
+        }
+        g.line(a.x,a.y,x,a.y,4.0,LIT)
+        if n <= 6 && !(n == 6 && j == 0) {
+            let mid = (a.x + x)*0.5
+            let y = if j == 0 { a.y-135.0 } else { (a.y+p.y+p.h)*0.5 }
+            center(mut g,mid,y,"${number(speed(t)*dt)} m",if n == 3 { 34.0 } else { 26.0 })
+        }
+    }
+    g.line(p.x+p.w,p.y_at(speed(6.0-dt)),p.x+p.w,p.y+p.h,2.5,LIT)
+    curve(mut g,p)
+    if n < 16 {
+        for j in 0..n { mark(mut g,p.point(j.to_f32()*dt),WHITE) }
+    }
+    formula(mut g,1180.0,"$n × ${widths[s.level.to_u64()]} s")
+    amount(mut g,1180.0,"${number(estimate(n))} m")
+    if s.print || g.in.preview() { detail(mut g,1180.0,if n == 3 { "0 m + 8 m + 16 m" } else { "Estimated distance" }) }
+}
+priv fn strips_ui(mut s: State, mut g: stage.Gfx) {
+    if g.main_button("double",stage.rect(1180.0,853.0,250.0,70.0),"More slices",symbol: "plus",tint: stage.rgb(0xd83425),disabled: s.level == 4) || g.in.hit(.Letter('d')) {
+        if s.level < 4 { s.level += 1 }
+    }
+    if g.button("halve",stage.rect(1447.0,853.0,156.0,70.0),"Fewer",disabled: s.level == 0) || g.in.hit(.Letter('a')) {
+        if s.level > 0 { s.level -= 1 }
+    }
+    if reset(mut g,"three",1620.0) { s.level = 0 }
+}
+test "left sums converge to the six-second distance from below" {
+    assert estimate(3) == 24.0
+    assert estimate(6) == 30.0
+    assert estimate(48) == 35.25
+}

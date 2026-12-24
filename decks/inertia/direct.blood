@@ -35,10 +35,16 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     let old = departure.from_index(all)
     let ready = true
     if old is .Some(o) {
+        // A new experiment at the same site replaces the old simulation. Save the camera
+        // before resetting it, then follow just the new run for the rest of the flight.
+        let shared = i != o && same_site(all[o], all[i])
+        if shared && s.flight.start.key == 0 {
+            s.flight.start = View { key: stage.wire.id(all[o].key), shot: view_of(s, all[o], g), alpha: 1.0 }
+        }
         // Turning back to the visible scene must not restart or double-step its simulation.
         advance(mut s, all[i], g.in, s.nav.fresh() && i != o)
-        if i != o { advance(mut s, all[o], g.in, false) }
-        let len = fly(mut s, all[o], all[i], mut g)
+        if i != o && !shared { advance(mut s, all[o], g.in, false) }
+        let len = fly(mut s, all[if shared { i } else { o }], all[i], mut g)
         ready = s.nav.clock > len - 0.3
         if s.nav.clock >= len {
             s.nav.arrive()
@@ -51,6 +57,11 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
         say(mut s, all[i], mut g)
     }
     stage.show_ui(mut s, all[i], ready && !s.nav.waiting, mut g)
+}
+priv fn same_site(a: stage.Slide<State>, b: stage.Slide<State>) -> bool {
+    let .Some(x) = a.scene else { return false }
+    let .Some(y) = b.scene else { return false }
+    x.site != 0 && x.site == y.site
 }
 fn advance(mut s: State, slide: stage.Slide<State>, in: stage.Input, begin: bool) {
     let .Some(h) = slide.scene else { return }

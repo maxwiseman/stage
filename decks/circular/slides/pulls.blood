@@ -1,0 +1,85 @@
+/// Four things going round, each held by a different force. The names stay hidden until asked for.
+namespace circular
+
+fn pulls_slide() -> stage.Slide<State> {
+    stage.Slide { key: "pulls", title: "What does the pulling?", draw: pulls_words, ui: .Some(pulls_ui), scene: .Some(stage.Scene { tick: pulls_tick, shot: pulls_shot, set: pulls_set }), notes: """
+        "Centripetal force" is not a new kind of force. It is a job, and some real force has to do it. Ask who does it in each picture, then reveal.
+
+        Plane: tension in the string. Car: friction between tyres and road, sideways. Moon: gravity. Coaster: the track pushing on the cart, which is the normal force, together with gravity.
+
+        On a free-body diagram, never draw an extra arrow called "centripetal". Label the real one.
+        """ }
+}
+@derive(Copy) @repr(C)
+pub struct Pulls { pub shown: [u32; 4] = [0u32; 4], pub t: f32 = 0.0 }
+fn pulls_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.pulls = Pulls { shown: if in.preview() { [1u32; 4] } else { [0u32; 4] } } }
+    st.pulls.t += in.dt
+}
+fn pulls_shot(st: State, g: stage.Gfx) -> stage.Shot { view(7.0, 0.0, 1.0, 0.0, 30.0, 0.0, 0.5, 0.0) }
+fn pulls_set(st: State, mut s: stage.Space) {}
+fn quarter(g: stage.Gfx, i: u64) -> stage.Rect { stage.rect((wide(g) - 1712.0) * 0.5 + i.to_f32() * 436.0, 336.0, 404.0, 404.0) }
+fn pulls_words(mut st: State, mut g: stage.Gfx) {
+    headline(mut g, "Something real has to pull inward.", 80.0)
+    copy(mut g, LEFT, 194.0, "“Centripetal force” is a job. Who does it here?", 42.0)
+    let things = ["Plane on a string", "Car on a bend", "The Moon", "Cart in a loop"]
+    let names = ["Tension", "Friction", "Gravity", "The track’s push"]
+    let papers = [0xffe9ecu32, 0xfff2d6, 0xe3eefd, 0xe2f5f2]
+    let t = st.pulls.t
+    for i in 0..4 {
+        let r = quarter(g, i)
+        let shot = match i {
+            0 => view(0.0, 0.0, 1.1, 0.0, 24.0, 0.0, 0.62, 0.0)
+            1 => view(0.0, 0.0, 0.2, 0.0, 29.0, 0.0, 0.70, 0.0)
+            2 => view(0.0, 0.0, 2.6, 0.0, 26.0, 0.0, 0.62, 0.0)
+            _ => view(0.0, 0.0, 2.5, -0.6, 23.0, 0.42, 0.14, 0.0)
+        }
+        world(mut g, r, 36.0, shot, stage.rgb(papers[i])) { mut s => held(mut s, i, t) }
+        words(mut g, r.x + 4.0, r.y + r.h + 22.0, things[i].clone(), 36.0, 600.0, SUB)
+        if st.pulls.shown[i] == 1 { words(mut g, r.x + 4.0, r.y + r.h + 68.0, names[i].clone(), 50.0, 700.0, DEEP) }
+    }
+}
+/// Picture `i`, with an arrow for the pull.
+fn held(mut s: stage.Space, i: u64, t: f32) {
+    let a = t * 1.1 + 0.6
+    match i {
+        0 => {
+            let at = around(a * 1.3, 2.2, FLY_Y)
+            post(mut s)
+            string(mut s, stage.v3(0.0, FLY_Y, 0.0), at)
+            plane(mut s, at, heading(a * 1.3), 0.22)
+            arrow(mut s, at.add(stage.v3(0.0, 0.5, 0.0)), around(a * 1.3, -1.5, 0.0), CORAL, 0.13)
+        }
+        1 => {
+            road(mut s, 3.0, 1.8)
+            s.group(scale: 1.1) { mut s => s.model(ICONS, "tree") }
+            car(mut s, a, 3.0)
+            arrow(mut s, around(a, 3.0, 1.75), around(a, -1.8, 0.0), CORAL, 0.13)
+        }
+        2 => {
+            let at = around(a * 0.7, 3.2, 2.6)
+            s.group(y: 2.6, yaw: t * 0.5 + 1.2, scale: 1.45) { mut s => s.model(ICONS, "globe") }
+            s.group(x: at.x, y: at.y, z: at.z, scale: 0.42) { mut s => s.model(ICONS, "moon") }
+            arrow(mut s, at.add(around(a * 0.7, -0.45, 0.0)), around(a * 0.7, -1.2, 0.0), CORAL, 0.12)
+        }
+        _ => {
+            // The loop on its own. Its cart goes faster at the bottom, as a real one does.
+            let u = t * 2.1
+            let b = u + 0.36 * sin(u)
+            s.group(x: 0.0) { mut s =>
+                track(mut s, 0.0, stage.TAU)
+                let p = rail(b - std.f32.floor(b / stage.TAU) * stage.TAU)
+                cart_on(mut s, p, 0.0)
+                let up = p.up
+                arrow(mut s, p.at.add(up.scale(1.15)), up.scale(1.15), CORAL, 0.12)
+            }
+        }
+    }
+}
+fn pulls_ui(mut st: State, mut g: stage.Gfx) {
+    let ids = ["show-1", "show-2", "show-3", "show-4"]
+    for i in 0..4 {
+        let r = quarter(g, i)
+        if st.pulls.shown[i] == 0 && g.button(ids[i], stage.rect(r.x, r.y + r.h + 76.0, 200.0, 76.0), "Reveal", symbol: "eye") { st.pulls.shown[i] = 1 }
+    }
+}

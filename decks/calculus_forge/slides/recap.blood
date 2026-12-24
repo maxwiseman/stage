@@ -1,0 +1,15 @@
+namespace calculus_forge
+
+fn recap_slide() -> stage.Slide<State> {
+    stage.Slide { key: "recap", title: "How fast? How far?", draw: recap, notes: """
+        Ask for the two instruments again. Given the odometer readings, the derivative tells us speed. Given the speedometer history, the integral tells us distance travelled over an interval.
+
+        The same ideas apply anywhere something changes. If water flows into a tank at a changing rate, what would the height and the area of a flow-rate graph tell us?
+        """ }
+}
+priv fn recap(mut s: State, mut g: stage.Gfx) {
+    g.text(110.0,143.0,"How fast?",size: 125.0,weight: 670.0,tracking: -0.046,color: WHITE)
+    g.text(118.0,309.0,"The derivative gives the rate at an instant.",size: 42.0,tracking: -0.012,color: GREY)
+    g.text(110.0,444.0,"How far?",size: 125.0,weight: 670.0,tracking: -0.046,color: EMBER)
+    g.text(118.0,610.0,"The integral adds up the rate over time.",size: 42.0,tracking: -0.012,color: GREY)
+}

@@ -1,0 +1,17 @@
+namespace calculus
+
+fn coast_slide() -> stage.Slide<State> {
+    stage.Slide { key: "coast", title: "Calculus in motion", draw: coast, notes: """
+        Imagine watching a car pull away. A speedometer shows how fast it is going at one instant. An odometer records how far it has gone.
+
+        If one instrument breaks, could you use the other one to work out its reading? Calculus connects the two. We'll use a six-second drive and a little algebra.
+        """ }
+}
+priv fn coast(mut s: State, mut g: stage.Gfx) {
+    if s.nav.from == 0 { s.travel = std.f32.min(1.0,s.travel+g.dt*0.25) }
+    let u = if g.in.preview() || s.print { 1.0 } else { s.travel }
+    coast_art(mut g, u * u)
+    g.text(100.0,85.0,"Calculus",size: 164.0,weight: 600.0,tracking: -0.04,font: .Serif,color: PAPER)
+    g.text(98.0,239.0,"in motion",size: 164.0,weight: 500.0,tracking: -0.04,font: .Serif,color: GOLD)
+    g.text(110.0,437.0,"How fast is the car going right now?",size: 43.0,weight: 500.0,tracking: -0.01,color: PAPER)
+}

@@ -281,6 +281,11 @@ priv fn settle(mut app: App, m: Meta) needs { Native, std.sys.Fs } {
     }
     let k: u64 = 0
     while k < app.waiting.len() {
+        if recipe_taken(app.place.deck, app.keys, app.waiting[k]) {
+            let p = app.waiting.remove(k) ?? return
+            verdict_log(p.from, "refused", p.id, "This key is now in use. Choose a new slide key.")
+            continue
+        }
         aim(mut app, k)
         if app.waiting[k].stale && app.waiting[k].job is .None && !start_build(mut app, k) {
             verdict_log(app.waiting[k].from, "build_failed", app.waiting[k].id, "The files could not be written.")
@@ -478,12 +483,21 @@ priv fn progress(mut w: Work, c: std.json.Cursor, now: f32) fails { std.json.Bad
 
 /// The agent has a slide ready.
 priv fn propose_slide(mut app: App, who: i32, id: str, c: std.json.Cursor) needs { Native, std.sys.Fs } fails { std.json.Bad, std.sys.IoError } {
-    let files: Vec<FileEdit> = c.field("files")?.decode()?
-    if files.len() == 0 { return verdict_log(who, "refused", id, "At least one file is needed.") }
-    for f in files { if !safe_path(f.path) { return verdict_log(who, "refused", id, "Files must be plain paths inside the deck: ${f.path}") } }
     let slide = c.str_or("slide", id)?
     if !safe_id(slide) { return verdict_log(who, "refused", id, "A slide's key may use a-z, 0-9 and dashes.") }
+    let files: Vec<FileEdit> = []
+    let recipe = c.opt_str("recipe")?
+    if recipe is .Some(name) {
+        if c.opt_field("files")? is .Some(_) { return verdict_log(who, "refused", id, "Choose recipe or files.") }
+        let reason = recipe_files(app.place.deck, app.keys, slide, name, c, mut files)
+        if reason.len() > 0 { return verdict_log(who, "refused", id, reason) }
+    } else {
+        files = c.field("files")?.decode()?
+    }
+    if files.len() == 0 { return verdict_log(who, "refused", id, "At least one file is needed.") }
+    for f in files { if !safe_path(f.path) { return verdict_log(who, "refused", id, "Files must be plain paths inside the deck: ${f.path}") } }
     let p = Proposal { id: id.clone(), title: c.str_or("title", "New slide")?, why: c.str_or("why", "")?, slide, from: who, after: strings(c, "after")? }
+    p.recipe = recipe is .Some(_)
     let dir = "${app.place.scratch()}/suggest/$id"
     if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
     for f in files {

@@ -1,0 +1,74 @@
+/// Into two dimensions: one ball dropped and one fired sideways, at the same moment from the same height.
+namespace kinematics
+
+fn drop_slide() -> stage.Slide<State> {
+    stage.Slide { key: "drop", title: "Dropped or fired: which lands first?", draw: drop_words, ui: .Some(drop_ui), scene: .Some(stage.Scene { tick: drop_tick, shot: drop_shot, set: drop_set }), notes: """
+        This is where one dimension becomes two. Take a vote. The blue ball is let go. The orange ball is fired sideways at 14 m/s at the same instant.
+
+        It plays at half speed. The lines join the two balls every 0.4 s. They are always level.
+
+        Gravity pulls both down the same way. Moving sideways does not change the falling. This needs level ground and no air resistance.
+        """ }
+}
+
+const TOWER: f32 = 20.0
+const SIDEWAYS: f32 = 14.0
+fn drop_line() -> Line { Line { x0: TOWER, a: 0.0 - GRAVITY } }
+const DROP_END: f32 = 2.0203
+const DROP_Z: f32 = -14.0
+/// Where the two balls start along the ground, on either side of the tower.
+const LET_GO: f32 = -4.2
+const MUZZLE: f32 = 0.6
+const BLUE: stage.Color = stage.Color { r: 0.12, g: 0.44, b: 0.92 }
+
+fn drop_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.drop = if in.preview() { Vote { pick: 3, clip: Clip { t: DROP_END } } } else { Vote {} } }
+    st.drop.clip.play(in.dt * 0.5, DROP_END)
+}
+fn drop_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(9.0), 64.0, 0.62) }
+fn drop_set(st: State, mut s: stage.Space) {
+    let z0 = spot(9.0) + DROP_Z
+    let t = st.drop.clip.t
+    s.group(z: z0) { mut s => s.model("models/things.glb", "tower") }
+    s.group(y: TOWER + BALL, z: z0 - 1.9, scale: 0.8) { mut s => s.model("models/launcher.glb", "barrel") }
+    s.block(stage.v3(0.0, TOWER - 0.35, z0 - 1.9), stage.v3(0.5, 0.7, 1.4), 0.06, stage.Mat { color: INK, rough: 0.5 })
+    // An arm over the back edge, which lets the other ball go.
+    let arm = stage.Mat { color: INK, rough: 0.5 }
+    s.rod(stage.v3(0.0, TOWER - 0.6, z0 - 3.0), stage.v3(0.0, TOWER + 1.35, z0 - 3.0), 0.09, arm)
+    s.rod(stage.v3(0.0, TOWER + 1.35, z0 - 3.0), stage.v3(0.0, TOWER + 1.35, z0 + LET_GO), 0.09, arm)
+    s.rod(stage.v3(0.0, TOWER + 1.35, z0 + LET_GO), stage.v3(0.0, TOWER + 1.05, z0 + LET_GO), 0.16, arm)
+    for i in 1..=5 {
+        let k = i.to_f32() * 0.4
+        if k <= t {
+            let y = drop_line().x(k)
+            let to = z0 + MUZZLE + SIDEWAYS * k
+            ghost(mut s, 0.0, y, z0 + LET_GO, stage.rgb(0x9cc6ff))
+            ghost(mut s, 0.0, y, to, stage.rgb(0xffb08a))
+            s.rod(stage.v3(0.0, y + BALL, z0 + LET_GO), stage.v3(0.0, y + BALL, to), 0.06, stage.Mat { color: stage.WHITE, glow: 0.5, casts: false })
+        }
+    }
+    let y = drop_line().x(t)
+    s.ball(stage.v3(0.0, y + BALL, z0 + LET_GO), BALL, stage.Mat { color: BLUE, rough: 0.3, coat: 1.0 })
+    ball(mut s, 0.0, y, z0 + MUZZLE + SIDEWAYS * t)
+}
+fn drop_words(mut st: State, mut g: stage.Gfx) {
+    let t = st.drop.clip.t
+    let x: f32 = 780.0
+    let look = stage.Type { size: 100.0, weight: 800.0, font: face(), leading: 0.98, tracking: -0.012 }
+    // Nothing to read while they fall.
+    if t == 0.0 { g.text(x, 66.0, "One is dropped.\nOne is fired sideways.\nWhich lands first?", look) } else if t >= DROP_END {
+        g.text(x, 66.0, "They land together.", look)
+        copy(mut g, x, 186.0, "Going sideways\ndoesn’t change the fall.", 48.0)
+    }
+    if st.drop.pick == 0 { copy(mut g, x, 386.0, "Same height, same moment.", 44.0) }
+}
+fn drop_ui(mut st: State, mut g: stage.Gfx) {
+    if st.drop.pick == 0 {
+        let pick = votes(mut g, "The dropped one", "The fired one", "Both together")
+        if pick > 0 { st.drop = Vote { pick, clip: Clip { on: true } } }
+    } else if !st.drop.clip.on && g.button("again", stage.rect(wide(g) * 0.5 - 140.0, 948.0, 280.0, 88.0), "Again", symbol: "arrow.counterclockwise") {
+        st.drop.clip = Clip { on: true }
+    }
+}
+
+test "both balls reach the ground as the clip ends" { assert std.f32.abs(drop_line().x(DROP_END)) < 0.01 }

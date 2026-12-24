@@ -30,7 +30,23 @@ Use [Inertia’s director](../../../decks/inertia/direct.blood) as a working exa
 
 Inspect a full slide before polishing a close-up. Check a character's silhouette, eyes, contact with surfaces and contrast from the angles the audience actually sees. Compare matched frames before changing models. Try framing, a local fill light and material adjustments before paying for assets. Preserve named GLB parts, coordinate conventions, pivots and moving components. Keep simulation behavior independent of artwork. Use shader references for ideas, not as drop-in GLSL in Metal.
 
+For a plain white studio, see `world` in [Circular's world.blood](../../../decks/circular/world.blood). Tone mapping turns ordinary white into grey and strong light washes colours out, so keep the lights modest and give the sky colours above 1. Fog that starts near the subject has the same washed-out look. White parts vanish on white paper, so give every silhouette a coloured edge.
+
+Known issue: a shape from `Space.mesh` casts a shadow but can't be seen. Its triangles face away from the camera and are culled. List corners anticlockwise as seen from outside, and reverse the order around the tube or strip if it is missing. Check with one close `./stage shot`.
+
+## Typeset equations
+
+Write one `name = LaTeX` line per formula in the deck's `equations.tex`. Use `\term{key}{...}` for each independently animated piece. Repeating a key gives each occurrence its own stroke. Avoid nested terms. Run `npm ci --prefix tools/latex` once, then `node tools/latex/build.mjs decks/<name>` after TeX edits. Keep the generated `equations.blood` and `equations/` masks with the deck. Editing TeX alone leaves the previous rendering in use.
+
+Use `g.latex(x, y, eq_name(), size: 72.0, terms: [stage.Term { name: "key", cancel: t }])` and drive `t` from 0 to 1. For plain text, move or fade a group and draw `g.cancel` over the desired box. Check [the worked example](../../../decks/calculus/slides/rule.blood) with `./stage shot decks/calculus /tmp/rule.png "go rule, wait 1, use algebra 0.65, wait 0.1"`. Inspect both pairs of strikes, then scrub back to zero to check reversibility. Use the completed state for previews.
+
 ## Insert during a talk
+
+Check the latest `slide.sdk`. For a variation use `propose` with a fresh key, `recipe` and the advertised integer `args`. For a custom slide, read the deck sources listed in `sdk.helpers` and send complete `files` using any combination of deck helpers and Stage. With no catalog, use `files` as usual. Both paths compile in the background.
+
+When authoring a deck, put reusable interactions in named Blood helpers. Expose likely audience questions through an optional [agent.json](../../../decks/inertia/agent.json) and [templates](../../../decks/inertia/recipes). Check a recipe through the socket as well as a hand-written proposal. A regular deck build skips templates.
+
+For variants sharing simulation state, give their `stage.Scene` values the same nonzero `site` and handle it in the deck director. Inertia saves the camera and draws and advances only the new run. Switching straight from Stop to a braking variant after four seconds used to show an empty road because the truck reset to the origin. Preserve the truck's position and check frames one step apart across the switch. Check replay with both zero and maximum grip, then return to the original.
 
 For a normal edit, add one `<key>_slide()` entry to the order function and a file under `slides/` (use underscores for hyphens in function names). For a live proposal, **omit the order file**. Supply acceptable predecessor keys in `after` and only use assets already present. See the [protocol](../../../docs/agent-protocol.md).
 
@@ -46,6 +62,10 @@ Root Blood commands load every deck in `workspace.blood`. If they report missing
 For the optional Bevy renderer on macOS, run `./tools/check-bevy.sh` and inspect the saved Inertia frames. Repeat the interruption probe with `./stage-bevy` and check the Brake button and mass slider in `./stage-bevy present decks/inertia`. The log line `stage-bevy: rendered` confirms that Bevy rendered the scene. Compare camera framing and motion with `./stage` allowing for differences in lighting and turf.
 
 Check stepped sliders in the live player. On Inertia's Push slide, drag the gold duck slider less than half a step, pause with the button down, then reverse. The thumb should follow the pointer and settle once on release. The host used to write the last rounded value during tracking because AppKit returns between drag events. Keep the native slider in control through the last input event. Compare rounded values before resetting a simulation, so a small movement within a step leaves the push running. Scripted `use` alone cannot test native dragging.
+
+Known issue: native sliders and buttons sit a little below the card drawn for them, but only in the live window. `./stage shot` is 16:9 and the window is slightly narrower, so a deck that shrinks words towards the top and `ui` towards the bottom pulls them apart. When a card in `draw` carries controls from `ui`, put both in the same group, as `lift` in [Circular's type.blood](../../../decks/circular/type.blood) does. Check one such slide in a live window.
+
+Known issue: `g.glass` with nothing drawn in its body turns the whole live slide solid magenta, while `./stage shot` and the presenter thumbnail look normal. The host shows its overlay whenever glass exists but only paints it when some glass has content. Draw at least one label inside the body, as `console` in [Kinematics' type.blood](../../../decks/kinematics/type.blood) does. Words drawn after the body also end up under the glass, so put them inside it. To check without taking over the screen, run `./stage present decks/<name> --background` and capture the first window number it prints with `screencapture -x -o -l <number> out.png`.
 
 Use this interruption probe on Inertia. Adapt the deck, starting slide and timings for other talks:
 

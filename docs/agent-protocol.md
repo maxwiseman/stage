@@ -21,6 +21,7 @@ How a live agent talks to a running presentation. Messages are JSON objects, one
 - `slide` is the slide's key, `id` when left out. Its function must be called `<key>_slide`, with `_` for `-`.
 - `after` lists the keys of slides it could follow. See Placement.
 - `files` holds the whole text of each file. Allowed types are `.blood`, `.json` and `.csv`, inside the deck. A suggestion can place models that are already in the deck but cannot add new `.glb` files. `package.blood` is never allowed. Leave out `order.blood`; the app writes that line.
+- For a configured variant, replace `files` with `recipe` and `args`. This also works when answering an accepted offer.
 
 **`offer`** asks before making one: `id`, `title`, `why`, `tasks` (up to six short steps), `eta` in seconds, and `after`.
 
@@ -35,16 +36,38 @@ How a live agent talks to a running presentation. Messages are JSON objects, one
 | `type` | Fields | When |
 | --- | --- | --- |
 | `hello` | `protocol` | On connecting |
-| `slide` | `deck`, `index`, `count`, `title`, `notes`, `next`, `key`, `slides` | On connecting, and when the slide or the deck changes |
+| `slide` | `deck`, `index`, `count`, `title`, `notes`, `next`, `key`, `slides`, optional `sdk` | On connecting, and when the slide or the deck changes |
 | `wanted` | `id` | The presenter said yes to an offer. Start making it |
 | `built` | `id` | The suggestion compiled |
 | `build_failed` | `id`, `log` | It did not compile. The presenter is not told, and a placeholder stays up while you fix it |
 | `accepted` | `id` | It is in the deck, on disk and in the talk |
 | `declined` | `id` | The presenter pressed Cancel |
-| `refused` | `id`, `log` | The id, the key or a file path is not allowed |
+| `refused` | `id`, `log` | Invalid id, key, file path, recipe or arguments |
 | `error` | `message` | The line could not be understood |
 
 `deck` is the deck's folder, so the agent can read the current source. `index` counts from 0. `slides` is the running order by key. `key` is `draft` while the placeholder is showing.
+
+## Choosing how to build a slide
+
+Read the latest `slide.sdk` when available. It describes the deck's optional shortcuts. The `deck` path always gives access to its source.
+
+**Configure an experiment.** Pick a name from `sdk.recipes`. Use a fresh slide key beginning with a lowercase letter. Send every advertised parameter as an integer within its inclusive bounds. For example, send this line through `./stage agent decks/inertia` while presenting Inertia.
+
+```json
+{"type":"propose","id":"grippy-roof","title":"Can friction keep Duck on the roof?","why":"Repeat the stop with more grip.","after":["stop"],"recipe":"braking","args":{"speed":9,"grip":100}}
+```
+
+Stage expands the recipe into `slides/grippy-roof.blood` in the scratch build. The original stays available for comparison. The shortcut saves model output and still uses compilation, preview, presenter approval and hot reload. A refused recipe can be corrected or replaced with a file proposal using the same id.
+
+**Compose a new slide.** Follow `sdk.helpers` to find reusable Blood functions. For example, copy the structure of [the masses recipe](../decks/inertia/recipes/masses.tpl), supply a concrete key and mass, and replace the returned slide's `draw` callback with your own explanation. Submit the complete Blood file in `files`.
+
+**Create or edit freely.** Use `files` with the full Stage SDK for a new simulation, an edit to an existing key or a deck with no `sdk`. The [acceleration example](../tools/demo-agent/start.blood) builds a new scene and the [demo agent](../tools/demo-agent/agent.py) appends its state.
+
+### Exposing a deck SDK
+
+Use [Inertia's agent.json](../decks/inertia/agent.json) as a model. Provide `helpers` as a short source guide and `recipes` as an array. Each recipe has a unique `name`, a `description` including units and a `parameters` array of unique names with integer `min` and `max`. Use lowercase letters, digits and dashes for names. A missing or invalid catalog leaves file proposals available.
+
+For each recipe, put a complete Blood source template at `recipes/<name>.tpl`. Stage substitutes `{{key}}` for the slide key, `{{fn}}` for the corresponding identifier with underscores, and e.g. `{{kg}}` for a validated decimal integer. Reserve `key` and `fn` for Stage. Templates need a standard `order.blood` and must work without editing other files. Keep reusable behavior in ordinary Blood so a custom slide can call it directly.
 
 ## Placement
 

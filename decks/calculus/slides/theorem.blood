@@ -1,0 +1,35 @@
+namespace calculus
+
+fn theorem_slide() -> stage.Slide<State> {
+    stage.Slide { key: "theorem", title: "The fundamental theorem of calculus", draw: theorem, ui: .Some(theorem_ui), notes: """
+        This is the fundamental theorem of calculus in action. If a continuous rate v is the derivative of s, integrating v from a to b gives s(b) minus s(a). Differentiation and accumulation undo each other up to the starting value.
+
+        Begin at 2 seconds. By that time the car has already travelled 4 meters. At 5 seconds the reading is 25 meters. Only the green area belongs to the interval, so the car travels 21 meters.
+
+        Move the endpoint. Both methods agree at every stop. Our car always moves forward. When velocity can be negative, integrating velocity measures displacement and integrating speed measures distance.
+        """ }
+}
+priv fn theorem(mut s: State, mut g: stage.Gfx) {
+    let t = tenth(s.stop)
+    let p = Plot { rate: true, y: 162.0, h: 476.0 }
+    section(mut g,"THE FUNDAMENTAL THEOREM",SEA)
+    title(mut g,"How far since 2 s?",74.0)
+    copy(mut g,307.0,"From 2 s to ${number(t)} s, the area under the\nspeed graph equals the change in\nthe distance reading.",36.0)
+    integral(mut g,LEFT,524.0,"2",number(t),"v(t) dt = s(${number(t)}) − s(2)")
+    result(mut g,648.0,"${number(distance(t))} m − 4 m = ${number(change(2.0,t))} m",SEA,50.0)
+    axes(mut g,p)
+    shade(mut g,p,2.0,t)
+    curve(mut g,p)
+    mark(mut g,p.point(2.0),SEA)
+    mark(mut g,p.point(t),SEA)
+    road(mut g,2.0,t,SEA)
+    if t >= 3.9 {
+        center(mut g,p.x_at((t+2.0)*0.5),p.y_at(2.3),"${number(change(2.0,t))} m",44.0)
+    }
+}
+priv fn theorem_ui(mut s: State, mut g: stage.Gfx) {
+    let v = g.slider("until",stage.rect(LEFT,714.0,367.0,60.0),s.stop,2.0,6.0,"End time",SEA)
+    s.stop = std.f32.clamp(v + g.in.steer()*g.dt*1.28,2.0,6.0)
+    if pick(g,Plot { y: 162.0, h: 476.0 },2.0) is .Some(t) { s.stop = t }
+    if reset(mut g,"five",511.0,708.0) { s.stop = 5.0 }
+}

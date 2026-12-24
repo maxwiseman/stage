@@ -41,6 +41,25 @@ Blood drives the timing, camera and simulation. Bevy renders each 3D view into a
 
 The experiment targets Inertia. Lighting and materials differ, and the lawn uses a texture in place of individual blades. Use the original renderer for decks with embedded GLB textures or slide panels inside a 3D scene.
 
+## Animated LaTeX
+
+Run `./stage present decks/calculus` and go to slide 5. Press **Simplify** to cross out the matching squares, cancel the common factor and take the limit. Pause or drag the slider in either direction. R resets the calculation.
+
+Put one named formula per line in the deck's `equations.tex`. Use MathJax's LaTeX math syntax without dollar signs. Mark any term you want to animate with `\term{name}{...}`. Repeat a name to animate several occurrences together. Each gets its own bounds. Keep terms separate without nesting them.
+
+```tex
+factored = \frac{\term{factor}{h}(2t+h)}{\term{factor}{h}}
+```
+
+Install the authoring dependencies once with `npm ci --prefix tools/latex`. After editing the formulas, run `node tools/latex/build.mjs decks/calculus` with your deck's path. Keep the generated `equations.blood` and `equations/` images with the deck. Stage draws these masks offline without running Node, a browser or a TeX engine during the talk.
+
+```blood
+g.latex(960.0, 540.0, eq_factored(), size: 90.0, color: stage.BLACK,
+    terms: [stage.Term { name: "factor", cancel: stage.span(s.nav.clock, 1.0, 0.4) }])
+```
+
+The equation is centred on the given point by default. Animate a term's `x`, `y`, `scale`, `alpha`, `color` or `cancel` from the slide's own state. For ordinary text, use `g.group` or `g.fade` around `g.text` and `g.cancel` to strike through a rectangle. See [the derivative slide](decks/calculus/slides/rule.blood) and [the SDK](sdk/latex.blood).
+
 ## Slides from a live agent
 
 An agent can connect while you present. It has two ways to add a slide:
@@ -50,6 +69,8 @@ An agent can connect while you present. It has two ways to add a slide:
 
 The agent says which slides its slide could follow. The card says where that puts it, such as "Goes next" or "Goes after slide 4", and this moves along as you do. Past the last of those places, it goes next.
 
+Decks can expose [shortcuts and reusable helpers](docs/agent-protocol.md#choosing-how-to-build-a-slide). Inertia lets the agent suggest a different braking speed, roof friction or duck mass in one message. Stage turns it into a new slide and compiles it in the background. An agent can also combine the deck's Blood helpers or write an entirely new slide with Stage.
+
 The connection is ready, but no listening agent is included. A voice agent built on a paid realtime API will cost money while it listens.
 
 To try both ways with a pretend agent:
@@ -58,7 +79,7 @@ To try both ways with a pretend agent:
 tools/demo-agent/run.sh
 ```
 
-It presents a scratch copy, so your deck stays as it is. Go to the second slide for the first way, and to "Two ways to see it" for the second.
+It presents a scratch copy, so your deck stays as it is. Go to slide two to try a grippier roof. Accept and advance to compare the two experiments. “Two ways to see it” offers a custom scene with Duck glued to the truck. “Heavy things are stubborn” suggests a lighter gold duck.
 
 To take an accepted slide out of a real deck, delete its line in `order.blood` and its file in `slides/`.
 

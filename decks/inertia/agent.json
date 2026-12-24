@@ -1,0 +1,18 @@
+{
+  "helpers": "See experiments.blood for reusable scenes and slides/stop.blood and slides/push.blood for their callbacks. For new scenes use course.blood (truck_at, duck_at, headline) and physics.blood (place_on, ride).",
+  "recipes": [
+    {
+      "name": "braking",
+      "description": "Replay the Brake experiment with a different starting speed (m/s) and roof friction (coefficient times 100). The original uses 9 and 14.",
+      "parameters": [
+        {"name": "speed", "min": 4, "max": 10},
+        {"name": "grip", "min": 0, "max": 100}
+      ]
+    },
+    {
+      "name": "masses",
+      "description": "Compare a 1 kg rubber duck and a gold duck of the given mass (kg) with the same push. Includes the mass slider and replay.",
+      "parameters": [{"name": "kg", "min": 2, "max": 20}]
+    }
+  ]
+}

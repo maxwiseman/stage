@@ -1,0 +1,145 @@
+/// Words, readouts and graphs. They are laid out on a canvas at least 1920 wide and shrink together on a
+/// narrower screen. Each quantity keeps one colour through the whole talk.
+namespace kinematics
+
+const INK: stage.Color = stage.Color { r: 0.055, g: 0.118, b: 0.231 }
+const PALE: stage.Color = stage.Color { r: 0.80, g: 0.88, b: 0.98 }
+/// Position, velocity and acceleration, in the sky.
+const POS: stage.Color = stage.Color { r: 1.0, g: 0.82, b: 0.22 }
+const VEL: stage.Color = stage.Color { r: 0.46, g: 0.96, b: 0.76 }
+const ACC: stage.Color = stage.Color { r: 1.0, g: 0.62, b: 0.80 }
+/// Up and down, once motion has two directions. Along the ground keeps the colour of position.
+const UP: stage.Color = stage.Color { r: 1.0, g: 0.68, b: 0.52 }
+const RED: stage.Color = stage.Color { r: 0.93, g: 0.22, b: 0.12 }
+const LEFT: f32 = 96.0
+fn face() -> stage.Font { .Named { family: "Avenir Next Condensed" } }
+
+fn fit(g: stage.Gfx) -> f32 { std.f32.min(1.0, g.w / 1920.0) }
+/// The width of the canvas that words are laid out on.
+fn wide(g: stage.Gfx) -> f32 { g.w / fit(g) }
+
+fn headline(mut g: stage.Gfx, words: str, size: f32 = 100.0) {
+    g.text(LEFT, 66.0, words, size: size, weight: 800.0, font: face(), leading: 0.98, tracking: -0.012)
+}
+fn copy(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32 = 42.0, color: stage.Color = PALE) {
+    g.text(x, y, words, size: size, weight: 500.0, color: color, leading: 1.22, tracking: -0.01)
+}
+/// One piece of a line made of several colours. `x` moves on to where the next piece starts.
+fn piece(mut g: stage.Gfx, mut x: f32, y: f32, words: str, size: f32, color: stage.Color) {
+    let look = stage.Type { size, weight: 600.0, color, anchor: .Middle, tracking: -0.01 }
+    g.text(x, y, words, look)
+    x += g.measure(words, look).x + size * 0.24
+}
+/// Text in which the letter after each `_` is a subscript, since not every letter has a subscript of its own.
+fn formula(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32, color: stage.Color) {
+    let look = stage.Type { size, weight: 600.0, color, anchor: .Middle }
+    let parts = words.split("_")
+    let at = x
+    for i in 0..parts.len() {
+        let p = parts[i].clone()
+        let rest = p.clone()
+        if i > 0 {
+            let small = stage.Type { size: size * 0.66, ..look }
+            let low = p[0..1].clone()
+            g.text(at, y + size * 0.27, low, small)
+            at += g.measure(low, small).x + size * 0.03
+            rest = p[1..p.len()].clone()
+        }
+        if rest.len() > 0 {
+            g.text(at, y, rest, look)
+            at += g.measure(rest, look).x + size * 0.02
+        }
+    }
+}
+/// A name with its value underneath, right-aligned at `x`.
+fn readout(mut g: stage.Gfx, x: f32, y: f32, name: str, value: str, color: stage.Color) {
+    g.text(x, y, name, size: 34.0, weight: 600.0, color: PALE, align: .Right)
+    g.text(x, y + 38.0, value, size: 76.0, weight: 700.0, color: color, align: .Right, tracking: -0.02)
+}
+/// Words pinned under or over a point of the scene.
+fn label(mut g: stage.Gfx, at: math.Vec3, dy: f32, words: str, size: f32, color: stage.Color) {
+    if at.z < 0.0 { return }
+    g.text(at.x, at.y + dy, words, size: size, weight: 700.0, color: color, align: .Center, anchor: .Middle)
+}
+/// Where a point of the scene is on the canvas that words are laid out on.
+fn pin(st: State, g: stage.Gfx, p: math.Vec3) -> math.Vec3 {
+    let q = st.lens.project(p, g.full())
+    let k = fit(g)
+    stage.v3(q.x / k, q.y / k, q.z)
+}
+
+/// `x` to one decimal place, or none when it is whole, with a proper minus sign.
+fn num(x: f32) -> str {
+    let n = std.f32.round(std.f32.abs(x) * 10.0).to_u32()
+    let sign = if x < 0.0 && n > 0 { "−" } else { "" }
+    if n % 10 == 0 { "$sign${n / 10}" } else { "$sign${n / 10}.${n % 10}" }
+}
+/// Always one decimal place, so that a changing number keeps its width.
+fn num1(x: f32) -> str {
+    let n = std.f32.round(std.f32.abs(x) * 10.0).to_u32()
+    "${if x < 0.0 && n > 0 { "−" } else { "" }}${n / 10}.${n % 10}"
+}
+fn signed(x: f32) -> str { if x > 0.04 { "+${num(x)}" } else { num(x) } }
+
+/// A graph against time.
+@derive(Copy)
+struct Plot { x: f32, y: f32, w: f32, h: f32, end: f32, lo: f32, hi: f32 }
+fn Plot.px(p: Plot, t: f32) -> f32 { p.x + p.w * t / p.end }
+fn Plot.py(p: Plot, v: f32) -> f32 { p.y + p.h * (p.hi - v) / (p.hi - p.lo) }
+fn Plot.at(p: Plot, t: f32, v: f32) -> math.Vec2 { math.Vec2.new(p.px(t), p.py(v)) }
+/// Gridlines every `dt` seconds and `dv` units. `seconds` writes the times underneath.
+fn axes(mut g: stage.Gfx, p: Plot, dt: f32, dv: f32, seconds: bool) {
+    let faint = stage.WHITE.fade(0.17)
+    let n = std.f32.round(p.end / dt).to_u32()
+    for i in 0..=n {
+        let t = i.to_f32() * dt
+        g.line(p.px(t), p.y, p.px(t), p.y + p.h, 2.0, faint)
+        if seconds { g.text(p.px(t), p.y + p.h + 30.0, num(t), size: 28.0, weight: 600.0, color: PALE, align: .Center, anchor: .Middle) }
+    }
+    let m = std.f32.round((p.hi - p.lo) / dv).to_u32()
+    for i in 0..=m {
+        let v = p.lo + i.to_f32() * dv
+        g.line(p.x, p.py(v), p.x + p.w, p.py(v), 2.0, faint)
+        g.text(p.x - 18.0, p.py(v), num(v), size: 28.0, weight: 600.0, color: PALE, align: .Right, anchor: .Middle)
+    }
+    g.line(p.x, p.y, p.x, p.y + p.h, 4.0, stage.WHITE.fade(0.8))
+    g.line(p.x, p.py(0.0), p.x + p.w, p.py(0.0), 4.0, stage.WHITE.fade(0.8))
+}
+fn dot(mut g: stage.Gfx, at: math.Vec2, color: stage.Color) { g.circle(at.x, at.y, 13.0, fill: color, border: 4.0, border_color: stage.WHITE) }
+
+/// The bar of controls along the bottom, `w` wide. Returns it, for placing the controls. `body` writes on the glass,
+/// and has to write something: the app paints over the whole slide when there is glass with nothing on it.
+fn console(mut g: stage.Gfx, w: f32, body: (mut stage.Gfx, stage.Rect) -> ()) -> stage.Rect {
+    let r = stage.rect((wide(g) - w) * 0.5, 938.0, w, 108.0)
+    g.glass("console", r, radius: 54.0, dark: false) { mut g => body(mut g, r) }
+    r
+}
+/// The name of a control, at its left.
+fn tag(mut g: stage.Gfx, x: f32, r: stage.Rect, words: str) {
+    g.text(x, r.cy(), words, size: 32.0, weight: 700.0, color: INK, anchor: .Middle)
+}
+/// The value of a control, at its right.
+fn value(mut g: stage.Gfx, x: f32, r: stage.Rect, words: str) {
+    g.text(x, r.cy(), words, size: 38.0, weight: 700.0, color: INK, anchor: .Middle)
+}
+/// Plays, pauses or replays a clip. `go` is what it says before the start.
+fn play_button(mut g: stage.Gfx, r: stage.Rect, mut c: Clip, end: f32, go: str) {
+    let words = if c.on { "Pause" } else if c.t >= end { "Again" } else { go }
+    let icon = if c.on { "pause.fill" } else if c.t >= end { "arrow.counterclockwise" } else { "play.fill" }
+    if g.main_button("play", r, words, symbol: icon, tint: RED) { c.press(end) }
+}
+/// Three answers to vote on. Returns the one pressed, from 1.
+fn votes(mut g: stage.Gfx, a: str, b: str, c: str) -> u32 {
+    let w: f32 = 370.0
+    let x = wide(g) * 0.5 - w * 1.5 - 24.0
+    let pick: u32 = 0
+    if g.button("vote-1", stage.rect(x, 946.0, w, 92.0), a) { pick = 1 }
+    if g.button("vote-2", stage.rect(x + w + 24.0, 946.0, w, 92.0), b) { pick = 2 }
+    if g.button("vote-3", stage.rect(x + (w + 24.0) * 2.0, 946.0, w, 92.0), c) { pick = 3 }
+    pick
+}
+
+test "numbers read cleanly" {
+    assert num(20.0) == "20" && num(-9.8) == "−9.8" && num(-0.01) == "0" && num1(3.0) == "3.0"
+    assert signed(10.0) == "+10" && signed(-4.0) == "−4" && signed(0.0) == "0"
+}

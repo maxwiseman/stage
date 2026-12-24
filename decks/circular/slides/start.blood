@@ -1,0 +1,17 @@
+/// The title: a carousel of small places and luggage.
+namespace circular
+
+fn start_slide() -> stage.Slide<State> {
+    stage.Slide { key: "start", title: "Circular motion", draw: start_words, scene: .Some(stage.Scene { tick: start_tick, shot: start_shot, set: start_set }), notes: """
+        Everything on this ride goes around at a steady speed. Ask: is anything here accelerating? Take a show of hands and don't answer yet. We come back to it in a few minutes.
+
+        Ask for other things that go in circles. Listen for examples you can use later: a car on a bend, the Moon, a washing machine.
+        """ }
+}
+fn start_tick(mut st: State, in: stage.Input, begin: bool) { st.start = std.f32.rem_euclid(if begin { 0.35 } else { st.start + in.dt * stage.TAU / 16.0 }, stage.TAU) }
+fn start_shot(st: State, g: stage.Gfx) -> stage.Shot { view(0.0, 0.0, 2.75, 0.0, 28.0, 0.35, 0.26, 0.40) }
+fn start_set(st: State, mut s: stage.Space) { s.group(x: stop(0.0)) { mut s => carousel(mut s, st.start) } }
+fn start_words(mut st: State, mut g: stage.Gfx) {
+    words(mut g, LEFT, 372.0, "Circular\nmotion", 156.0, 700.0, INK)
+    copy(mut g, LEFT + 6.0, 716.0, "What keeps a thing going around?", 46.0)
+}

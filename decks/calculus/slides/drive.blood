@@ -1,0 +1,61 @@
+namespace calculus
+
+fn drive_slide() -> stage.Slide<State> {
+    stage.Slide { key: "drive", title: "Where is the car?", draw: drive, ui: .Some(drive_ui), notes: """
+        Our car starts from rest and travels straight ahead. Its distance in meters equals the square of the time in seconds. This is a made-up drive with constant acceleration.
+
+        Press Reset and then Play. The car stays on a straight road. The curve records its distance from the start. Click 1, 2 and 3 seconds. The car travels 1, then 3, then 5 more meters in those equal intervals. What does that tell you about its speed?
+        """ }
+}
+priv fn drive(mut s: State, mut g: stage.Gfx) {
+    if s.running {
+        s.time = std.f32.min(s.time + g.dt,6.0)
+        if s.time == 6.0 { s.running = false }
+    }
+    let t = if s.running { s.time } else { tenth(s.time) }
+    let shown = tenth(t)
+    let p = Plot { y: 167.0, h: 489.0 }
+    section(mut g,"THE DRIVE",GOLD)
+    title(mut g,"Where is the car?")
+    copy(mut g,331.0,"Square the time in seconds to get\nthe distance in meters.")
+    mathline(mut g,LEFT,508.0,"s(t) = t²",67.0,GOLD)
+    result(mut g,627.0,"${number(shown)} s   →   ${number(distance(shown))} m",PAPER,54.0)
+    axes(mut g,p)
+    guide(mut g,p,t,GOLD)
+    curve(mut g,p)
+    mark(mut g,p.point(t),GOLD)
+    road(mut g,0.0,t,GOLD)
+}
+
+fn road(mut g: stage.Gfx, start: f32, t: f32, c: stage.Color) {
+    let x = 221.0 + 1478.0 * distance(t) / 36.0
+    let a = 221.0 + 1478.0 * distance(start) / 36.0
+    g.rect(stage.rect(0.0,903.0,1920.0,177.0),fill: NIGHT.fade(0.68))
+    g.line(0.0,904.0,1920.0,904.0,2.0,MIST.fade(0.4))
+    for i in 0..=6 {
+        let tick = 221.0 + 1478.0 * i.to_f32() / 6.0
+        g.line(tick,907.0,tick,929.0,3.0,MIST.fade(0.6))
+        center(mut g,tick,973.0,"${6*i} m",28.0,MIST)
+    }
+    if x > a { g.line(a,904.0,x,904.0,7.0,c) }
+    if start > 0.0 {
+        g.line(a,886.0,a,924.0,5.0,c)
+        if x - a > 550.0 { center(mut g,(a+x)*0.5,858.0,"${number(change(start,t))} m",39.0,c) }
+    }
+    coupe(mut g,x,873.0,1.0,x-221.0)
+    g.circle(x,904.0,8.5,fill: c)
+}
+priv fn drive_ui(mut s: State, mut g: stage.Gfx) {
+    if g.main_button("play",stage.rect(LEFT,687.0,220.0,72.0),if s.running { "Pause" } else { "Play" },symbol: if s.running { "pause.fill" } else { "play.fill" },tint: stage.rgb(0xce492f)) || g.in.hit(.Letter('d')) {
+        if !s.running && s.time >= 6.0 { s.time = 0.0 }
+        s.running = !s.running
+    }
+    if reset(mut g,"restart",354.0,687.0) {
+        s.running = false
+        s.time = 0.0
+    }
+    if pick(g,Plot { y: 167.0, h: 489.0 }) is .Some(t) {
+        s.running = false
+        s.time = t
+    }
+}

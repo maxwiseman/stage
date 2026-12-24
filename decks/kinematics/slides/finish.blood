@@ -1,0 +1,79 @@
+/// Everything at once: the car leaves the ground, and the same three quantities describe it.
+namespace kinematics
+
+fn finish_slide() -> stage.Slide<State> {
+    stage.Slide { key: "finish", title: "Two dimensions, one clock", draw: finish_words, scene: .Some(stage.Scene { tick: finish_tick, shot: finish_shot, set: finish_set }), notes: """
+        Sum up with the jump. Position, velocity and acceleration describe any motion. In two dimensions you do it twice, once along the ground and once up and down, with the same time in both.
+
+        In the air this car is just another ball. The dots show every quarter second: evenly spaced along the ground, and free fall up and down.
+
+        Next question for the class: we know how it moves. What makes it move? That is forces.
+        """ }
+}
+
+const RAMP: f32 = 9.0
+const RISE: f32 = 3.0
+/// Speed at the lip. The far ramp stands where this lands.
+const LEAP: f32 = 18.0
+fn ramp_y(u: f32) -> f32 { RISE * std.f32.pow(std.f32.clamp(u, 0.0, 1.0), 1.6) }
+fn ramp_slope(u: f32) -> f32 { RISE * 1.6 / RAMP * std.f32.pow(std.f32.clamp(u, 0.001, 1.0), 0.6) }
+fn leap() -> Throw { Throw { speed: LEAP, angle: std.f32.atan2(ramp_slope(1.0), 1.0) * 360.0 / stage.TAU } }
+
+/// Along the ground from the lip of the ramp, height and tilt, `t` seconds after leaving it.
+struct Car { z: f32, y: f32, pitch: f32 }
+fn leap_at(t: f32) -> Car {
+    let p = leap()
+    let pace = p.along().v0
+    if t >= 0.0 && t <= p.time() {
+        let q = p.at(t)
+        return Car { z: q.x, y: RISE + q.y, pitch: 0.0 - std.f32.atan2(p.up().v(t), pace) }
+    }
+    // On the ground and on the ramps the car keeps the pace it has in the air.
+    let gap = if t < 0.0 { 0.0 - t * pace } else { (t - p.time()) * pace }
+    let u = 1.0 - gap / RAMP
+    let tilt = if u > 0.0 { std.f32.atan2(ramp_slope(u), 1.0) } else { 0.0 }
+    if t < 0.0 { Car { z: 0.0 - gap, y: ramp_y(u), pitch: 0.0 - tilt } } else { Car { z: p.range() + gap, y: ramp_y(u), pitch: tilt } }
+}
+
+const LEAP_FROM: f32 = -2.6
+const LEAP_TO: f32 = 4.6
+fn finish_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.leap = Clip { t: if in.preview() { 1.1 } else { LEAP_FROM }, on: true } }
+    if in.preview() { return }
+    let slow: f32 = if st.leap.t > 0.0 && st.leap.t < leap().time() { 0.45 } else { 1.0 }
+    st.leap.t += in.dt * slow
+    if st.leap.t > LEAP_TO { st.leap.t = LEAP_FROM }
+}
+fn finish_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(13.0) + leap().range() * 0.5, 62.0, 0.58, 3.4) }
+fn finish_set(st: State, mut s: stage.Space) {
+    let z0 = spot(13.0)
+    let far = leap().range()
+    let t = st.leap.t
+    ticks(mut s, 0.0, z0 - 60.0, z0 + far + 60.0, 10.0)
+    s.group(z: z0 - RAMP) { mut s => s.model("models/things.glb", "ramp") }
+    s.group(z: z0 + far + RAMP, yaw: stage.TAU * 0.5) { mut s => s.model("models/things.glb", "ramp") }
+    for i in 0..=8 {
+        let k = i.to_f32() * 0.25
+        if k < t && k < leap().time() {
+            let q = leap_at(k)
+            s.ball(stage.v3(0.0, q.y + 0.7, z0 + q.z), 0.22, stage.Mat { color: POS, rough: 0.6, glow: 0.4, casts: false })
+        }
+    }
+    let q = leap_at(t)
+    if t < 0.0 || t > leap().time() { dust(mut s, 0.0, z0 + q.z, leap().along().v0, z0) }
+    car(mut s, 0.0, q.y, z0 + q.z, q.pitch, q.z, "red")
+}
+fn finish_words(mut st: State, mut g: stage.Gfx) {
+    headline(mut g, "Where it is. How fast.\nHow that changes.", 112.0)
+    copy(mut g, LEFT, 312.0, "In two dimensions, do it twice:\nonce sideways, once up and down, on the same clock.", 46.0)
+}
+
+test "the car meets both ramps without a jump" {
+    let end = leap().time()
+    for i in 0..2 {
+        let t = if i == 0 { 0.0 } else { end }
+        let a = leap_at(t - 0.0005)
+        let b = leap_at(t + 0.0005)
+        assert std.f32.abs(a.y - b.y) < 0.03 && std.f32.abs(a.z - b.z) < 0.03 && std.f32.abs(a.pitch - b.pitch) < 0.03
+    }
+}

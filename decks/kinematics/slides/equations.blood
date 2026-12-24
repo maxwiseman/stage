@@ -1,0 +1,42 @@
+/// The four equations, and how to pick one.
+namespace kinematics
+
+fn equations_slide() -> stage.Slide<State> {
+    stage.Slide { key: "equations", title: "Choosing an equation", draw: equations_words, ui: .Some(equations_ui), scene: .Some(stage.Scene { tick: equations_tick, shot: equations_shot, set: equations_set }), notes: """
+        These work only while the acceleration is constant. Say that twice.
+
+        There are five letters: Δx, v₀, v, a and t. Each equation leaves one out. Write down the three you know and the one you want. The letter left over tells you which equation to use.
+
+        Try it: a car speeds up from 5 to 15 m/s over 40 m. What is its acceleration? Nobody mentioned time, so use the last one. 225 = 25 + 2 · a · 40, so a = 2.5 m/s².
+        """ }
+}
+
+fn equations_tick(mut st: State, in: stage.Input, begin: bool) { if begin { st.choose = 0 } }
+fn equations_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let z = spot(6.0)
+    let sway = sin(g.t * 0.22) * 0.5
+    let cam = stage.Camera { eye: stage.v3(-17.5, 2.4, z + 11.5 + sway), at: stage.v3(0.0, 4.1, z + 0.4), fov: 32.0, shift: 0.46 }
+    stage.Shot { cam, focus: stage.v3(0.0, 0.0, z), reach: 11.0 }
+}
+fn equations_set(st: State, mut s: stage.Space) {
+    let z = spot(6.0)
+    ticks(mut s, 0.0, z - 60.0, z + 60.0, 10.0)
+    car(mut s, 0.0, 0.0, z, 0.0, 0.3, "red")
+}
+fn equations_words(mut st: State, mut g: stage.Gfx) {
+    headline(mut g, "Each equation leaves one letter out.")
+    copy(mut g, LEFT, 186.0, "All four need constant acceleration.")
+    let lines = ["v = v₀ + at", "Δx = v₀t + ½at²", "Δx = ½(v₀ + v)t", "v² = v₀² + 2aΔx"]
+    let missing = ["no Δx", "no v", "no a", "no t"]
+    for i in 0..4 {
+        let on = st.choose == 0 || st.choose == i.to_u32() + 1
+        let y = 312.0 + i.to_f32() * 104.0
+        let k: f32 = if on { 1.0 } else { 0.28 }
+        g.text(LEFT, y, lines[i], size: 78.0, weight: 600.0, color: (if st.choose > 0 && on { POS } else { stage.WHITE }).fade(k), anchor: .Middle, tracking: -0.01)
+        g.text(LEFT + 720.0, y, missing[i], size: 44.0, weight: 600.0, color: PALE.fade(k), anchor: .Middle)
+    }
+}
+fn equations_ui(mut st: State, mut g: stage.Gfx) {
+    let r = console(mut g, 1500.0) { mut g, r => tag(mut g, r.x + 48.0, r, "What is missing from the problem?") }
+    st.choose = g.segments("missing", stage.rect(r.x + 590.0, r.y + 22.0, 870.0, 64.0), "Show all\nΔx\nv\na\nt", st.choose)
+}

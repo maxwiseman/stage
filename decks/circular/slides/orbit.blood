@@ -1,0 +1,142 @@
+/// Newton's cannon, with luggage. Fast enough sideways, and falling becomes an orbit.
+namespace circular
+
+fn orbit_slide() -> stage.Slide<State> {
+    stage.Slide { key: "orbit", title: "Send it into orbit", draw: orbit_words, ui: .Some(orbit_ui), scene: .Some(stage.Scene { tick: orbit_tick, shot: orbit_shot, set: orbit_set }), notes: """
+        The suitcase is launched sideways, 500 km up, with no air in the way. Gravity is the only force on it all the way round. Start at 6 km/s and go up a little at a time. Earlier tries stay on the picture.
+
+        Below about 7.5 it falls to the ground. At 7.6 it falls just as fast as the ground curves away, and the path is a circle: GMm ÷ r² = mv² ÷ r, so v = √(GM ÷ r). Above that the orbit stretches out, and from 10.8 it never comes back.
+
+        People on the space station are not beyond gravity. They are falling around the world, about 16 times a day. Here one lap of 95 minutes takes 6 seconds.
+        """ }
+}
+/// `turned` is the angle since launch. `state`: 0 waiting, 1 flying, 2 crashed. `past` holds earlier speeds.
+@derive(Copy) @repr(C)
+pub struct Orbit { pub speed: f32 = 6.0, pub shot: f32 = 0.0, pub turned: f32 = 0.0, pub far: f32 = 0.0, pub state: u32 = 0, pub past: [f32; 4] = [0.0f32; 4], pub count: u32 = 0 }
+/// Kilometres and seconds: the Earth's radius, the launch point's distance from its middle, and GM.
+const EARTH: f32 = 6371.0
+const LAUNCH: f32 = 6871.0
+const GM: f32 = 398600.0
+const HASTE: f32 = 945.0
+/// How long the path is stretched: 0 is a circle, 1 or more never comes back, negative dips towards the ground.
+fn stretch(v: f32) -> f32 { LAUNCH * v * v / GM - 1.0 }
+/// Distance from the Earth's middle after turning through `a`.
+fn away(v: f32, a: f32) -> f32 {
+    let e = stretch(v)
+    let low = 1.0 + e * cos(a)
+    if low < 0.02 { 1000000.0 } else { LAUNCH * (1.0 + e) / low }
+}
+fn orbit_step(mut p: Orbit, h: f32) {
+    if p.state != 1 { return }
+    p.far = away(p.shot, p.turned)
+    p.turned += LAUNCH * p.shot / (p.far * p.far) * h
+    p.far = away(p.shot, p.turned)
+    if p.far <= EARTH {
+        p.far = EARTH
+        p.state = 2
+    }
+}
+fn launch(mut p: Orbit) {
+    if p.state > 0 {
+        let seen = false
+        for i in 0..p.count.to_u64() { if p.past[i] == p.shot { seen = true } }
+        if !seen {
+            if p.count == 4 {
+                for i in 1..4 { p.past[i - 1] = p.past[i] }
+                p.count = 3
+            }
+            p.past[p.count.to_u64()] = p.shot
+            p.count += 1
+        }
+    }
+    p.shot = p.speed
+    p.turned = 0.0
+    p.far = LAUNCH
+    p.state = 1
+}
+fn orbit_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.orbit = Orbit {}
+        if in.preview() {
+            st.orbit = Orbit { speed: 7.6, past: [6.0f32, 7.0, 8.4, 0.0], count: 3 }
+            launch(mut st.orbit)
+            for _ in 0..700 { orbit_step(mut st.orbit, HASTE * 0.006) }
+        }
+    }
+    if in.preview() { return }
+    for _ in 0..10 { orbit_step(mut st.orbit, in.dt * HASTE * 0.1) }
+}
+const GLOBE: f32 = 2.0
+/// High enough that long orbits stay clear of the table.
+const GLOBE_Y: f32 = 46.0
+/// A place in the picture, `far` from the Earth's middle and turned `a` from the top.
+fn sky(far: f32, a: f32) -> math.Vec3 { stage.v3(sin(a) * far / EARTH * GLOBE, GLOBE_Y + cos(a) * far / EARTH * GLOBE, 0.0) }
+fn orbit_shot(st: State, g: stage.Gfx) -> stage.Shot { view(11.0, 0.0, GLOBE_Y - 1.5, 0.0, 39.0, 0.0, 0.07, 0.34) }
+fn path(mut s: stage.Space, v: f32, to: f32, color: stage.Color, r: f32) {
+    let n = std.f32.ceil(std.f32.min(to, stage.TAU) * 14.0).to_u32()
+    if n == 0 { return }
+    let a = sky(LAUNCH, 0.0)
+    for i in 1..=n {
+        let q = std.f32.min(to, stage.TAU) * i.to_f32() / n.to_f32()
+        let far = away(v, q)
+        if far < EARTH * 0.995 || far > EARTH * 12.0 { return }
+        let b = sky(far, q)
+        s.rod(a, b, r, stage.Mat { color, rough: 0.7, glow: 0.15, casts: false })
+        a = b
+    }
+}
+fn orbit_set(st: State, mut s: stage.Space) {
+    let p = st.orbit
+    s.group(x: stop(11.0)) { mut s =>
+        s.group(y: GLOBE_Y, yaw: 1.5, scale: GLOBE) { mut s => s.model(ICONS, "globe") }
+        // A tower to launch from, much too tall to be real.
+        s.rod(sky(EARTH * 0.98, 0.0), sky(LAUNCH * 0.99, 0.0), 0.05, stage.Mat { color: stage.WHITE, rough: 0.4 })
+        for i in 0..p.count.to_u64() { path(mut s, p.past[i], stage.TAU, stage.rgb(0x7d7d7d), 0.026) }
+        if p.state > 0 { path(mut s, p.shot, p.turned, CORAL, 0.038) }
+        let at = if p.state == 0 { sky(LAUNCH, 0.0) } else { sky(p.far, p.turned) }
+        s.group(x: at.x, y: at.y, z: at.z, roll: 0.0 - p.turned, scale: 0.5) { mut s => s.group(y: if p.state == 1 { -0.6 } else { 0.0 }) { mut s => s.model(ICONS, "case-coral") } }
+        if p.state == 1 {
+            let mid = stage.v3(0.0, GLOBE_Y, 0.0)
+            let down = mid.sub(at).normalize_or_zero()
+            let pull = LAUNCH * LAUNCH / (p.far * p.far)
+            if pull > 0.12 { arrow(mut s, at.add(stage.v3(0.0, 0.0, 0.4)), down.scale(1.1 * pull + 0.2), CORAL, 0.055) }
+        }
+    }
+}
+fn orbit_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.orbit
+    let gone = p.state == 1 && stretch(p.shot) >= 1.0 && p.turned > 0.9
+    let round = p.state == 1 && stretch(p.shot) < 1.0 && p.turned > 4.0
+    headline(mut g, if p.state == 2 { "Not fast enough.\nIt fell to Earth." } else if gone { "Too fast.\nIt never comes back." } else if round { "It keeps falling\nand keeps missing." } else { "Send your luggage\ninto orbit." })
+    if round {
+        copy(mut g, LEFT, 284.0, if std.f32.abs(stretch(p.shot)) < 0.012 { "This one is a circle." } else { "Gravity bends its path all the way round." })
+        math_line(mut g, LEFT, 480.0, eq_circle(), 92.0)
+    }
+    if p.count > 0 {
+        words(mut g, LEFT, 660.0, "Earlier tries", 30.0, 700.0, INK)
+        for i in 0..p.count.to_u64() {
+            let r = stage.rect(LEFT + i.to_f32() * 178.0, 712.0, 162.0, 66.0)
+            g.rect(r, fill: stage.WHITE, radius: 33.0, border: 2.0, border_color: EDGE)
+            words(mut g, r.cx(), r.cy(), "${num1(p.past[i])} km/s", 28.0, 600.0, SUB, .Center, .Middle)
+        }
+    }
+    let r = bar(mut g, 1260.0)
+    cell(mut g, r, 52.0, "Launch speed", "${num1(p.speed)} km/s", TEAL)
+}
+fn orbit_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1260.0)
+    st.orbit.speed = std.f32.round(g.slider("launch-speed", slot(r, 300.0, 620.0), st.orbit.speed, 5.0, 11.5, "Launch speed", CORAL) * 10.0) / 10.0
+    if g.main_button("launch", act(r, 260.0), "Launch", symbol: "paperplane.fill", tint: DEEP) { launch(mut st.orbit) }
+}
+priv fn flown(speed: f32) -> Orbit {
+    let p = Orbit { speed }
+    launch(mut p)
+    for _ in 0..4000 { orbit_step(mut p, 5.0) }
+    p
+}
+test "slow falls, 7.6 is a circle, and 10.8 escapes" {
+    assert flown(6.0).state == 2 && flown(7.4).state == 2 && flown(7.5).state == 1
+    let c = flown(7.6)
+    assert c.state == 1 && c.turned > stage.TAU && std.f32.abs(stretch(7.6)) < 0.01
+    assert stretch(10.7) < 1.0 && stretch(10.8) >= 1.0 && flown(10.8).turned < 3.2
+}

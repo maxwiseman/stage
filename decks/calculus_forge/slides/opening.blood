@@ -1,0 +1,14 @@
+namespace calculus_forge
+
+fn opening_slide() -> stage.Slide<State> {
+    stage.Slide { key: "opening", title: "Calculus in motion", draw: opening, notes: """
+        Imagine watching a car pull away. A speedometer shows how fast it is going at one instant. An odometer records how far it has gone.
+
+        If one instrument breaks, could you use the other one to work out its reading? Calculus connects the two. We'll use a six-second drive and a little algebra.
+        """ }
+}
+priv fn opening(mut s: State, mut g: stage.Gfx) {
+    g.text(108.0,192.0,"Calculus",size: 194.0,weight: 690.0,tracking: -0.055,color: WHITE)
+    g.text(109.0,367.0,"in motion",size: 194.0,weight: 690.0,tracking: -0.055,color: EMBER)
+    g.text(119.0,641.0,"How fast is a car going at a single instant?",size: 42.0,weight: 445.0,tracking: -0.016,color: GREY)
+}

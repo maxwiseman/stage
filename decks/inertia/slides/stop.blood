@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn stop_slide() -> stage.Slide<State> {
-    stage.Slide { key: "stop", title: "The truck stops. Duck doesn't.", draw: stop_words, ui: .Some(stop_ui), scene: .Some(stage.Scene { tick: stop_tick, shot: stop_shot, set: stop_set }), notes: """
+    stage.Slide { key: "stop", title: "The truck stops. Duck doesn't.", draw: stop_words, ui: .Some(stop_ui), scene: .Some(stage.Scene { site: stage.wire.id("roof"), tick: stop_tick, shot: stop_shot, set: stop_set }), notes: """
         Duck is sitting on the roof. Nothing is holding Duck down.
 
         Ask: what happens to Duck if the truck stops fast? Then press Brake. Press it again to replay.
@@ -19,15 +19,28 @@ pub struct Stop { pub phase: u32 = 0, pub truck: Pose = Pose {}, pub duck: Rider
 const STOP_X: f32 = -150.0
 const ROOF: Deck = Deck { y: ROOF_Y, half: 1.0, back: 0.05, front: 1.3, grip: 0.14, sides: false }
 
-priv fn drive_in(mut p: Stop) {
-    p = Stop { truck: Pose { x: STOP_X, speed: 9.0 }, look: 1.0 }
+priv fn drive_in(mut p: Stop, speed: f32) {
+    p = Stop { truck: Pose { x: STOP_X, speed }, look: 1.0 }
     p.duck = place_on(p.truck, 0.0, ROOF_Y, 0.55)
 }
 fn stop_tick(mut st: State, in: stage.Input, begin: bool) {
+    run_braking(mut st, in, begin, 9.0, ROOF.grip)
+}
+pub fn run_braking(mut st: State, in: stage.Input, begin: bool, speed: f32, grip: f32) {
     let p = st.stop
     if begin {
-        drive_in(mut p)
-        if in.preview() { p.phase = 1 }
+        st.brake_speed = speed
+        st.roof_grip = grip
+        // The next experiment may start on this very road. Keep the truck under the
+        // departing camera instead of teleporting it back to the origin.
+        let z = p.truck.z
+        let gone = p.gone
+        drive_in(mut p, speed)
+        if in.preview() { p.phase = 1 } else {
+            p.truck.z = z
+            p.duck.z += z
+            p.gone = gone
+        }
     }
     // While Duck is in the air, time runs slowly enough to see it.
     let air = p.phase == 1 && p.duck.y > 0.05
@@ -36,7 +49,7 @@ fn stop_tick(mut st: State, in: stage.Input, begin: bool) {
         if p.phase == 1 { p.truck.speed = std.f32.max(p.truck.speed - 9.5 * dt, 0.0) }
         p.truck.z += p.truck.speed * dt
         p.gone += p.truck.speed * dt
-        ride(mut p.duck, p.truck, ROOF, dt)
+        ride(mut p.duck, p.truck, Deck { grip: st.roof_grip, ..ROOF }, dt)
     }
     // Never during a flight, which would see the jump.
     if p.phase == 0 && p.truck.z > LOOP && st.nav.from == 0 {
@@ -45,7 +58,7 @@ fn stop_tick(mut st: State, in: stage.Input, begin: bool) {
         p.look -= LOOP
         st.drift += LOOP
     }
-    if p.phase == 1 && p.duck.off && p.duck.y < 0.01 && std.f32.hypot(p.duck.vx, p.duck.vz) < 0.05 { p.phase = 2 }
+    if p.phase == 1 && p.truck.speed == 0.0 && (!p.duck.off || p.duck.y < 0.01) && std.f32.hypot(p.duck.vx, p.duck.vz) < 0.05 { p.phase = 2 }
     p.clock += in.dt
     let target = if p.phase == 0 { p.truck.z + 1.0 } else { (p.truck.z + p.duck.z) * 0.5 - 0.5 }
     if begin { p.look = target } else {
@@ -87,9 +100,18 @@ fn stop_set(st: State, mut s: stage.Space) {
 }
 fn stop_words(mut st: State, mut g: stage.Gfx) {
     let p = st.stop
-    if p.phase == 0 { headline(mut g, "What happens to Duck\nwhen the truck stops?", 92.0) }
-    if p.phase == 1 { headline(mut g, "The truck is stopping.", 92.0) }
-    if p.phase == 2 { headline(mut g, "The truck stopped.\nNothing stopped Duck.", 92.0) }
+    if p.phase == 0 {
+        if st.brake_speed == 9.0 && st.roof_grip == ROOF.grip {
+            headline(mut g, "What happens to Duck\nwhen the truck stops?", 92.0)
+        } else {
+            let speed = st.brake_speed.to_u32()
+            let grip = std.f32.round(st.roof_grip * 100.0).to_u32()
+            headline(mut g, "Will Duck slide off?", 92.0)
+            g.text(98.0, 198.0, "Speed  $speed m/s     Roof friction  $grip/100", size: 42.0, weight: 700.0, font: .Rounded, color: INK)
+        }
+    }
+    if p.phase == 1 { headline(mut g, if p.truck.speed > 0.0 { "The truck is stopping." } else { "Duck is still moving." }, 92.0) }
+    if p.phase == 2 { headline(mut g, if p.duck.off { "The truck stopped.\nDuck kept moving." } else { "Duck stayed on!\nFriction slowed Duck down." }, 92.0) }
 }
 fn stop_ui(mut st: State, mut g: stage.Gfx) {
     let p = st.stop
@@ -100,5 +122,5 @@ fn stop_ui(mut st: State, mut g: stage.Gfx) {
             st.stop.clock = 0.0
             st.stop.mark = p.truck.z
         }
-    } else if p.phase == 2 && g.button("brake again", r, "Again", symbol: "arrow.counterclockwise") { drive_in(mut st.stop) }
+    } else if p.phase == 2 && g.button("brake again", r, "Again", symbol: "arrow.counterclockwise") { drive_in(mut st.stop, st.brake_speed) }
 }

@@ -1,0 +1,50 @@
+// Generated from equations.tex by tools/latex/build.mjs.
+namespace calculus
+
+fn eq_position() -> stage.Equation {
+    stage.Equation { w: 3.739100, h: 1.131900, ink: [
+        stage.Ink { name: "", path: "equations/e246b96764100730572b.png", box: stage.rect(0.043750, -0.006725, 3.618750, 1.146875) }
+    ] }
+}
+
+fn eq_question() -> stage.Equation {
+    stage.Equation { w: 3.673600, h: 1.049200, ink: [
+        stage.Ink { name: "", path: "equations/8af735f81dccc1a50140.png", box: stage.rect(0.043750, -0.008175, 2.943750, 1.065625) }
+        stage.Ink { name: "unknown", path: "equations/a69eabbdd84a5aabebe2.png", box: stage.rect(3.250000, 0.088700, 0.375000, 0.718750) }
+    ] }
+}
+
+fn eq_velocity() -> stage.Equation {
+    stage.Equation { w: 4.173300, h: 1.049200, ink: [
+        stage.Ink { name: "", path: "equations/ffe641a3e4c9a47f63e3.png", box: stage.rect(0.043750, -0.008175, 4.106250, 1.065625) }
+    ] }
+}
+
+fn eq_average() -> stage.Equation {
+    stage.Equation { w: 5.834000, h: 2.238900, ink: [
+        stage.Ink { name: "", path: "equations/3d9374ae654d18dacd44.png", box: stage.rect(0.112500, -0.008100, 5.609375, 2.256250) }
+    ] }
+}
+
+fn eq_expanded() -> stage.Equation {
+    stage.Equation { w: 8.152000, h: 2.206900, ink: [
+        stage.Ink { name: "", path: "equations/24fe3bbba25eef42bbf8.png", box: stage.rect(0.112500, -0.008850, 7.928125, 2.225000) }
+        stage.Ink { name: "square", path: "equations/43c16717a34ae04210a9.png", box: stage.rect(0.234375, -0.008850, 0.706250, 0.862500) }
+        stage.Ink { name: "square", path: "equations/8c696b9852084d3cff97.png", box: stage.rect(7.150000, -0.008850, 0.703125, 0.862500) }
+    ] }
+}
+
+fn eq_factored() -> stage.Equation {
+    stage.Equation { w: 4.453400, h: 2.153000, ink: [
+        stage.Ink { name: "", path: "equations/3674f6830076c85bbedd.png", box: stage.rect(0.112500, -0.006500, 4.228125, 1.250000) }
+        stage.Ink { name: "factor", path: "equations/4ff7cc1815f2ae3dd88f.png", box: stage.rect(0.268750, 0.046625, 0.506250, 0.718750) }
+        stage.Ink { name: "factor", path: "equations/cae5058247d38e41c261.png", box: stage.rect(1.984375, 1.440375, 0.509375, 0.721875) }
+    ] }
+}
+
+fn eq_limit() -> stage.Equation {
+    stage.Equation { w: 7.434000, h: 1.521300, ink: [
+        stage.Ink { name: "", path: "equations/1ad90263b7630a96a4aa.png", box: stage.rect(0.031250, -0.008250, 4.781250, 1.437500) }
+        stage.Ink { name: "result", path: "equations/ca840b5240e5b6e56a49.png", box: stage.rect(5.396875, 0.073000, 2.012500, 0.693750) }
+    ] }
+}

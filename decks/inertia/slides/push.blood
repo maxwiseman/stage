@@ -3,7 +3,7 @@ namespace inertia
 
 /// The slide itself.
 fn push_slide() -> stage.Slide<State> {
-    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { tick: push_tick, shot: push_shot, set: push_set }), notes: """
+    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { site: stage.wire.id("ice"), tick: push_tick, shot: push_shot, set: push_set }), notes: """
         Two ducks on ice. One is rubber, one is solid gold. Both get exactly the same push.
 
         Ask who will win, then press Push. Then change how heavy the gold duck is and push again.
@@ -29,8 +29,11 @@ priv fn slide(mut x: f32, mut v: f32, mass: f32, pushing: bool, dt: f32) {
     x += v * dt
 }
 fn push_tick(mut st: State, in: stage.Input, begin: bool) {
+    run_masses(mut st, in, begin, st.original_mass)
+}
+pub fn run_masses(mut st: State, in: stage.Input, begin: bool, kg: f32) {
     let p = st.push
-    if begin { p = Push { heavy: p.heavy, clock: if in.preview() { 0.0 } else { -1.0 } } }
+    if begin { p = Push { heavy: kg, clock: if in.preview() { 0.0 } else { -1.0 } } }
     let (n, dt) = slices(if begin && in.preview() { 0.1 } else { in.dt })
     if p.clock >= 0.0 {
         for _ in 0..(if begin && in.preview() { n * 20 } else { n }) {
@@ -106,7 +109,10 @@ fn push_ui(mut st: State, mut g: stage.Gfx) {
         g.text(g.w * 0.5 + 285.0, y + 44.0, "×$times", size: 44.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle, align: .Right)
     }
     let heavy = std.f32.round(g.slider("heavy", stage.rect(g.w * 0.5 - 340.0, y + 14.0, 520.0, 60.0), p.heavy, 2.0, 20.0, "How heavy the gold duck is", BLUE))
-    if heavy != p.heavy { st.push = Push { heavy, look: p.look } }
+    if heavy != p.heavy {
+        st.push = Push { heavy, look: p.look }
+        if st.nav.at == stage.wire.id("push") { st.original_mass = heavy }
+    }
     if p.clock < 0.0 {
         if g.main_button("push", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Push", symbol: "hand.point.right.fill", tint: RED) { st.push.clock = 0.0 }
     } else if g.button("reset", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Again", symbol: "arrow.counterclockwise") { st.push = Push { heavy: p.heavy, look: p.look } }

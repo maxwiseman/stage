@@ -1,0 +1,33 @@
+namespace calculus
+
+fn average_slide() -> stage.Slide<State> {
+    stage.Slide { key: "average", title: "Speed over an interval", draw: average, notes: """
+        From second 3 to second 5 the car travels from 9 to 25 meters. Read the vertical change first, then the horizontal change. Average speed is rise divided by run.
+
+        A straight line through two points on a curve is called a secant. Its slope gives the average speed over this interval. Could 8 meters per second also be the speed right at the beginning of the interval?
+        """ }
+}
+priv fn average(mut s: State, mut g: stage.Gfx) {
+    section(mut g,"AVERAGE SPEED",RED)
+    title(mut g,"How fast over\ntwo seconds?")
+    copy(mut g,428.0,"The car goes from 9 m to 25 m\nbetween seconds 3 and 5.")
+    mathline(mut g,LEFT,622.0,"16 m  ÷  2 s",57.0,PAPER)
+    result(mut g,748.0,"8 m/s",RED,100.0)
+    copy(mut g,856.0,"That’s the slope of the straight line\nthrough the two points.",33.0)
+    let p = Plot {}
+    let a = p.point(3.0)
+    let b = p.point(5.0)
+    axes(mut g,p)
+    curve(mut g,p)
+    g.line(a.x,a.y,b.x,a.y,3.0,MIST)
+    g.line(b.x,a.y,b.x,b.y,3.0,MIST)
+    g.dashes(a.x,a.y,a.x,p.y+p.h,2.0,9.0,9.0,0.0,MIST)
+    g.dashes(b.x,a.y,b.x,p.y+p.h,2.0,9.0,9.0,0.0,MIST)
+    center(mut g,(a.x+b.x)*0.5,a.y+44.0,"2 s",33.0)
+    center(mut g,b.x+74.0,(a.y+b.y)*0.5,"16 m",33.0)
+    g.line(p.x_at(2.25),p.y_at(3.0),p.x_at(5.85),p.y_at(31.8),5.0,RED)
+    mark(mut g,a,RED)
+    mark(mut g,b,RED)
+    center(mut g,a.x-64.0,a.y-58.0,"(3, 9)",33.0,GOLD)
+    center(mut g,b.x-90.0,b.y-42.0,"(5, 25)",33.0,GOLD)
+}

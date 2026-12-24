@@ -1,7 +1,7 @@
 """Plays the part of a live agent, so both ways of suggesting a slide can be tried without a microphone.
 
-At the braking slide it makes a slide quietly and suggests it when it is done. At "Two ways to see it" it
-pretends a student asked something, and offers to answer with a slide it has not made yet.
+At the braking slide it requests a variant if the deck supports it, or sends a custom slide.
+At "Two ways to see it" it pretends a student asked something, and offers to answer with a slide it has not made yet.
 
     agent.py SOCKET
 """
@@ -68,6 +68,17 @@ for line in sock.makefile():
     print(m["type"], m.get("id", m.get("key", "")), m.get("log", m.get("message", "")), flush=True)
     if m["type"] == "slide":
         deck, now = m["deck"], m["key"]
+        recipes = {r["name"] for r in m.get("sdk", {}).get("recipes", [])}
+        if now == "stop" and now not in started and "braking" in recipes:
+            started.add(now)
+            send(type="propose", id="grippy-roof", title="Can friction keep Duck on the roof?",
+                 why="Try the same stop with a rubber mat.", after=["stop"],
+                 recipe="braking", args={"speed": 9, "grip": 100})
+        if now == "push" and now not in started and "masses" in recipes:
+            started.add(now)
+            send(type="propose", id="twice", title="What if the gold duck weighs only twice as much?",
+                 why="Repeat the push with a smaller mass difference.", after=["push"],
+                 recipe="masses", args={"kg": 2})
         for key, work in (("stop", quietly), ("above", on_request)):
             if now == key and key not in started:
                 started.add(key)

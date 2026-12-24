@@ -1,0 +1,75 @@
+/// The force a turn needs, itemised like a bill.
+namespace circular
+
+fn cost_slide() -> stage.Slide<State> {
+    stage.Slide { key: "cost", title: "What does the turn cost?", draw: cost_words, ui: .Some(cost_ui), scene: .Some(stage.Scene { tick: cost_tick, shot: cost_shot, set: cost_set }), notes: """
+        A suitcase on wheels, held in its circle by a rope. The bill shows how hard the rope must pull.
+
+        Newton's second law with the inward acceleration: F = ma = mv² ÷ r. Start with 10 kg, 3 m/s and 2 m: 9 ÷ 2 = 4.5 m/s², times 10 kg is 45 N.
+
+        Before each drag, ask for a prediction. Twice the mass, twice the force. Twice the speed, four times the force. A longer rope makes the same speed cheaper.
+        """ }
+}
+@derive(Copy) @repr(C)
+pub struct Cost { pub mass: f32 = 10.0, pub speed: f32 = 3.0, pub radius: f32 = 2.0, pub angle: f32 = 0.8 }
+fn cost_of(p: Cost) -> f32 { p.mass * pull_of(p.speed, p.radius) }
+fn cost_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.cost = Cost {} }
+    if !in.preview() { st.cost.angle = std.f32.rem_euclid(st.cost.angle + in.dt * st.cost.speed / st.cost.radius, stage.TAU) }
+}
+fn cost_shot(st: State, g: stage.Gfx) -> stage.Shot { view(8.0, 0.0, 1.65, 0.0, 28.0, 0.0, 0.55, -0.32) }
+fn cost_set(st: State, mut s: stage.Space) {
+    let p = st.cost
+    let size = 0.75 + p.mass * 0.03
+    s.group(x: stop(8.0)) { mut s =>
+        post(mut s)
+        let at = around(p.angle, p.radius, 0.0)
+        s.group(yaw: p.angle) { mut s => s.group(z: p.radius, scale: size) { mut s => s.model(ICONS, "case-coral") } }
+        string(mut s, stage.v3(0.0, 0.75, 0.0), at.add(stage.v3(0.0, 0.75, 0.0)))
+        // Longer for more force, but never so long that it leaves the picture.
+        let long = 3.4 * (1.0 - std.f32.exp(cost_of(p) / -90.0))
+        arrow(mut s, at.add(stage.v3(0.0, size * 1.95, 0.0)), around(p.angle, 0.0 - long - 0.35, 0.0), CORAL, 0.13)
+    }
+}
+fn bill(g: stage.Gfx) -> stage.Rect { stage.rect(wide(g) - LEFT - 660.0, 96.0, 660.0, 888.0) }
+fn cost_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.cost
+    headline(mut g, "What does the turn cost?", 80.0)
+    math_line(mut g, LEFT, 286.0, eq_force(), 72.0)
+    let r = bill(g)
+    card(mut g, r, 40.0)
+    let x = r.x + 48.0
+    let end = r.x + r.w - 48.0
+    words(mut g, x, r.y + 36.0, "${num(std.f32.round(cost_of(p)))} N", 84.0, 700.0, INK)
+    words(mut g, end, r.y + 74.0, "inward, all the way", 32.0, 500.0, SUB, .Right)
+    let box = stage.rect(x, r.y + 162.0, r.w - 96.0, 390.0)
+    g.rect(box, fill: stage.WHITE, radius: 24.0, border: 2.0, border_color: stage.rgb(0xb0b0b0))
+    let names = ["Mass", "Speed", "Radius"]
+    let values = ["${num(p.mass)} kg", "${num1(p.speed)} m/s", "${num1(p.radius)} m"]
+    for i in 0..3 {
+        let y = box.y + i.to_f32() * 130.0
+        if i > 0 { g.line(box.x, y, box.x + box.w, y, 2.0, stage.rgb(0xb0b0b0)) }
+        words(mut g, box.x + 28.0, y + 28.0, names[i].clone(), 28.0, 700.0, INK)
+        words(mut g, box.x + 28.0, y + 64.0, values[i].clone(), 34.0, 500.0, if i == 1 { TEAL } else { SUB })
+    }
+    let y = r.y + 588.0
+    words(mut g, x, y, "${num1(p.speed)}² ÷ ${num1(p.radius)}", 36.0, 500.0, SUB)
+    words(mut g, end, y, "${num1(pull_of(p.speed, p.radius))} m/s²", 36.0, 500.0, SUB, .Right)
+    words(mut g, x, y + 60.0, "Mass", 36.0, 500.0, SUB)
+    words(mut g, end, y + 60.0, "× ${num(p.mass)} kg", 36.0, 500.0, SUB, .Right)
+    g.line(x, y + 134.0, end, y + 134.0, 2.0, EDGE)
+    words(mut g, x, y + 166.0, "Total force", 44.0, 700.0, INK)
+    words(mut g, end, y + 166.0, "${num(std.f32.round(cost_of(p)))} N", 44.0, 700.0, DEEP, .Right)
+}
+fn cost_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bill(g)
+    let x = r.x + 280.0
+    let p = st.cost
+    p.mass = std.f32.round(g.slider("mass", stage.rect(x, r.y + 197.0, 300.0, 60.0), p.mass, 5.0, 25.0, "Mass", CORAL))
+    p.speed = std.f32.round(g.slider("speed", stage.rect(x, r.y + 327.0, 300.0, 60.0), p.speed, 1.0, 6.0, "Speed", CORAL) * 2.0) / 2.0
+    p.radius = std.f32.round(g.slider("radius", stage.rect(x, r.y + 457.0, 300.0, 60.0), p.radius, 1.5, 3.5, "Radius", CORAL) * 2.0) / 2.0
+    st.cost = p
+}
+test "the bill adds up" {
+    assert cost_of(Cost {}) == 45.0 && cost_of(Cost { speed: 6.0 }) == 180.0 && cost_of(Cost { mass: 20.0 }) == 90.0 && cost_of(Cost { radius: 4.0 }) == 22.5
+}

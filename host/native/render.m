@@ -648,6 +648,15 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             }
             case OP_TEXT: [self text:a commands:c sheet:s]; break;
             case OP_SYMBOL: [self symbol:StageString(c, a[12], a[13]) size:a[6] weight:a[7] color:a + 8 at:a sheet:s]; break;
+            case OP_MASK: {
+                id<MTLTexture> t = [self image:StageString(c, a[12], a[13]) resources:res buffer:cb];
+                if (!t) break;
+                Quad2 q = quad(a, 0, 0, a[6], a[7]);
+                q.p.x = 3; // Same alpha mask as monochrome text.
+                q.c0 = premul(a + 8);
+                push(s, q, t);
+                break;
+            }
             case OP_IMAGE:
             case OP_LAYER:
             case OP_VIEW: {

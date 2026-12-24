@@ -1,0 +1,65 @@
+/// A ball straight up and down again: velocity passes through zero and acceleration never changes.
+namespace kinematics
+
+fn fall_slide() -> stage.Slide<State> {
+    stage.Slide { key: "fall", title: "Free fall", draw: fall_words, ui: .Some(fall_ui), scene: .Some(stage.Scene { tick: fall_tick, shot: fall_shot, set: fall_set }), notes: """
+        Ask before you launch: at the very top, what is the ball's acceleration? Many people say zero.
+
+        Launch it. Time slows down near the top. The velocity arrow shrinks to nothing and flips. The acceleration arrow never changes.
+
+        If the acceleration were zero at the top, the velocity would stop changing and the ball would hang there.
+
+        There is one dot every half second. The numbers beside the dots are the velocity on the way up and on the way down: same height, same speed.
+        """ }
+}
+
+/// Up for exactly two seconds, and two seconds back down.
+const TOSS: Throw = Throw { speed: 19.6, angle: 90.0 }
+const TOSS_END: f32 = 4.0
+const TOSS_Z: f32 = 17.0
+
+fn fall_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.fall = Clip { t: if in.preview() { 2.0 } else { 0.0 } } }
+    let slow = 0.25 + 0.75 * stage.span(std.f32.abs(st.fall.t - 2.0), 0.05, 0.5)
+    st.fall.play(in.dt * slow, TOSS_END)
+}
+fn fall_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(8.0), 58.0, 0.60) }
+fn fall_set(st: State, mut s: stage.Space) {
+    let t = st.fall.t
+    let z = spot(8.0) + TOSS_Z
+    launcher(mut s, z, 90.0)
+    for i in 1..=4 {
+        let k = i.to_f32() * 0.5
+        if k <= t { ghost(mut s, 0.0, TOSS.at(k).y, z, stage.WHITE) }
+    }
+    let y = TOSS.at(t).y
+    ball(mut s, 0.0, y, z)
+    if t > 0.0 && t < TOSS_END {
+        vector(mut s, -0.2, y, z - 1.4, 0.0, TOSS.up().v(t) * 0.35, VEL)
+        vector(mut s, -0.2, y, z + 1.4, 0.0, 0.0 - GRAVITY * 0.35, ACC)
+    }
+}
+fn fall_words(mut st: State, mut g: stage.Gfx) {
+    let t = st.fall.t
+    let v = TOSS.up().v(t)
+    if t < 2.0 { headline(mut g, "At the very top,\nwhat is the acceleration?") } else { headline(mut g, "Still 9.8 m/s² down.\nOnly the velocity was zero.") }
+    if t > 0.0 {
+        numbers_row(mut g, 400.0, "Height", "${num1(TOSS.at(t).y)} m", stage.WHITE)
+        numbers_row(mut g, 486.0, "Velocity", "${num1(v)} m/s", VEL)
+        numbers_row(mut g, 572.0, "Acceleration", "−9.8 m/s²", ACC)
+    }
+    let z = spot(8.0) + TOSS_Z
+    for i in 1..=4 {
+        let k = i.to_f32() * 0.5
+        if k <= t {
+            let at = pin(st, g, stage.v3(0.0, TOSS.at(k).y + BALL, z))
+            g.text(at.x - 100.0, at.y, num1(TOSS.up().v(k)), size: 34.0, weight: 700.0, color: VEL, align: .Right, anchor: .Middle)
+            if t >= TOSS_END - k && i < 4 { g.text(at.x + 100.0, at.y, num1(TOSS.up().v(TOSS_END - k)), size: 34.0, weight: 700.0, color: VEL, anchor: .Middle) }
+        }
+    }
+}
+fn numbers_row(mut g: stage.Gfx, y: f32, name: str, value: str, color: stage.Color) {
+    g.text(LEFT, y, name, size: 42.0, weight: 500.0, color: PALE, anchor: .Middle)
+    g.text(LEFT + 300.0, y, value, size: 62.0, weight: 700.0, color: color, anchor: .Middle, tracking: -0.02)
+}
+fn fall_ui(mut st: State, mut g: stage.Gfx) { scrubber(mut g, mut st.fall, TOSS_END, "Launch") }

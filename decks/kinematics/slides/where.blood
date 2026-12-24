@@ -1,0 +1,94 @@
+/// Position, displacement and distance, from one trip out and part of the way back.
+namespace kinematics
+
+fn where_slide() -> stage.Slide<State> {
+    stage.Slide { key: "where", title: "Position, displacement, distance", draw: where_words, ui: .Some(where_ui), scene: .Some(stage.Scene { tick: where_tick, shot: where_shot, set: where_set }), notes: """
+        Position is where the car is on the number line. Displacement is the change in position, from start to finish, and it has a sign. Distance is everything the odometer counted.
+
+        Press Drive. The car goes from 10 m out to 50 m, then back to 20 m. Ask for all three numbers before it stops.
+
+        Then hold A or D, or drag the car. Ask: how could the displacement be zero but the distance large? Can distance ever go down?
+        """ }
+}
+
+/// `x` is the position and `gone` the distance. `trip` runs while the car drives by itself.
+@derive(Copy) @repr(C)
+pub struct Whereabouts { pub x: f32 = 10.0, pub gone: f32 = 0.0, pub trip: Clip = Clip {}, pub held: bool = false }
+
+const TRIP: f32 = 7.0
+/// Where the trip is at time `t`: out, a stop to turn round, and back.
+fn trip_x(t: f32) -> f32 { 10.0 + 40.0 * glide(stage.span(t, 0.0, 3.6)) - 30.0 * glide(stage.span(t, 4.2, 2.8)) }
+priv fn glide(u: f32) -> f32 { u * u * (3.0 - 2.0 * u) }
+
+fn where_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.place
+    if begin { p = if in.preview() { Whereabouts { x: 20.0, gone: 70.0, trip: Clip { t: TRIP } } } else { Whereabouts {} } }
+    let was = p.x
+    if p.trip.on {
+        p.trip.play(in.dt, TRIP)
+        p.x = trip_x(p.trip.t)
+    } else if st.nav.from == 0 && !in.preview() {
+        p.x += in.steer() * 14.0 * in.dt
+        // Pick the car up with the pointer and slide it along the track.
+        let full = stage.rect(0.0, 0.0, in.w, in.h)
+        let here = st.lens.project(stage.v3(0.0, 0.8, spot(1.0) + p.x), full)
+        if in.pressed != 0 && std.f32.abs(in.px - here.x) < 150.0 && std.f32.abs(in.py - here.y) < 90.0 { p.held = true }
+        if in.down == 0 { p.held = false }
+        if p.held {
+            let far = st.lens.eye.x * -1.0
+            let across = 2.0 * far * std.f32.tan(rad(st.lens.fov) * 0.5) * in.w / in.h
+            let to = (in.px / in.w - 0.5) * across + st.lens.eye.z - spot(1.0)
+            stage.chase(mut p.x, to, 0.12, in.dt)
+        }
+        p.x = std.f32.clamp(p.x, 0.0, 60.0)
+    }
+    if !begin { p.gone += std.f32.abs(p.x - was) }
+    st.place = p
+}
+fn where_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(1.0) + 30.0, 70.0, 0.48) }
+fn where_set(st: State, mut s: stage.Space) {
+    let p = st.place
+    let z0 = spot(1.0)
+    ticks(mut s, 0.0, z0, z0 + 60.0, 10.0)
+    flag(mut s, z0 + 10.0)
+    car(mut s, 0.0, 0.0, z0 + p.x, 0.0, p.x, "red")
+    // The displacement: straight from the start to the car, whatever happened between.
+    let look = stage.Mat { color: POS, rough: 0.6, glow: 0.4, casts: false }
+    s.arrow(stage.v3(0.0, 5.0, z0 + 10.0), stage.v3(0.0, 5.0, z0 + p.x), 0.22, look)
+}
+fn where_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.place
+    headline(mut g, "Where is it?\nHow far has it gone?")
+    let right = wide(g) - LEFT
+    readout(mut g, right - 660.0, 330.0, "Position, x", "${num(p.x)} m", stage.WHITE)
+    readout(mut g, right - 290.0, 330.0, "Displacement, Δx", "${signed(p.x - 10.0)} m", POS)
+    readout(mut g, right, 330.0, "Distance", "${num(p.gone)} m", stage.WHITE)
+    marks(st, mut g, spot(1.0), 60, 10)
+    label(mut g, pin(st, g, stage.v3(0.0, 5.0, spot(1.0) + 10.0)), -40.0, "Start", 32.0, stage.WHITE)
+}
+/// The metres written along a track that starts at `z0`.
+/// Each number sits under the middle of the lane, where the cars and balls are.
+fn marks(st: State, mut g: stage.Gfx, z0: f32, end: u32, step: u32) {
+    for i in 0..=(end / step) {
+        let m = i * step
+        let at = pin(st, g, stage.v3(0.0, 0.0, z0 + m.to_f32()))
+        at.y = pin(st, g, stage.v3(-2.6, 0.0, z0 + m.to_f32())).y
+        label(mut g, at, 30.0, if m == end { "$m m" } else { "$m" }, 32.0, INK)
+    }
+}
+fn where_ui(mut st: State, mut g: stage.Gfx) {
+    let r = stage.rect(wide(g) * 0.5 - 140.0, 948.0, 280.0, 88.0)
+    let c = st.place.trip
+    if c.on { return }
+    if g.main_button("drive", r, if c.t > 0.0 { "Again" } else { "Drive" }, symbol: if c.t > 0.0 { "arrow.counterclockwise" } else { "play.fill" }, tint: RED) {
+        st.place = Whereabouts { trip: Clip { on: true } }
+    }
+}
+
+test "the trip ends 10 m from its start after driving 70 m" {
+    let st = State {}
+    where_tick(mut st, stage.Input {}, true)
+    st.place.trip.on = true
+    for _ in 0..500 { where_tick(mut st, stage.Input { dt: 1.0 / 60.0 }, false) }
+    assert std.f32.abs(st.place.x - 20.0) < 0.01 && std.f32.abs(st.place.gone - 70.0) < 0.1
+}

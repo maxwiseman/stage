@@ -1,0 +1,84 @@
+/// The string breaks. Which way does the plane go?
+namespace circular
+
+fn snap_slide() -> stage.Slide<State> {
+    stage.Slide { key: "snap", title: "The string breaks", draw: snap_words, ui: .Some(snap_ui), scene: .Some(stage.Scene { tick: snap_tick, shot: snap_shot, set: snap_set }), notes: """
+        The string will break when the plane reaches the front of its circle. Everyone picks A, B or C. Press an answer and the string goes the next time around.
+
+        It flies straight on, along B. Nothing throws it outward. Without a pull there is nothing left to turn it, so it keeps the velocity it had at that instant. That is Newton's first law.
+
+        A comes from thinking motion "remembers" the curve. C comes from the outward push we feel in a turning car. That feeling is our own body trying to go straight.
+        """ }
+}
+/// `free` is the seconds since the string broke, or negative while it holds.
+@derive(Copy) @repr(C)
+pub struct Snap { pub angle: f32 = 2.2, pub pick: u32 = 0, pub free: f32 = -1.0 }
+const FLY_R: f32 = 3.0
+const FLY_V: f32 = 5.0
+const FLY_Y: f32 = 1.6
+fn snap_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.snap
+    if begin {
+        p = Snap {}
+        if in.preview() { p = Snap { angle: 0.0, pick: 2, free: 0.75 } }
+    }
+    if !in.preview() {
+        if p.free >= 0.0 { p.free = std.f32.min(p.free + in.dt, 30.0) } else {
+            p.angle += FLY_V / FLY_R * in.dt
+            if p.angle >= stage.TAU {
+                p.angle -= stage.TAU
+                // It breaks between two frames, so the plane has already gone a little way.
+                if p.pick > 0 { p.free = p.angle * FLY_R / FLY_V }
+            }
+        }
+    }
+    st.snap = p
+}
+fn snap_shot(st: State, g: stage.Gfx) -> stage.Shot { view(6.0, 1.6, 0.0, 1.0, 41.0, 0.0, 0.86, 0.16) }
+/// The three guesses, from the front of the circle. `u` runs from 0 to 1.
+fn guess(k: u32, u: f32) -> math.Vec3 {
+    match k {
+        1 => around(u * 1.7, FLY_R + u * 1.9, 0.05)
+        2 => stage.v3(u * 7.2, 0.05, FLY_R)
+        _ => stage.v3(0.0, 0.05, FLY_R + u * 2.7)
+    }
+}
+fn snap_set(st: State, mut s: stage.Space) {
+    let p = st.snap
+    s.group(x: stop(6.0)) { mut s =>
+        post(mut s)
+        s.mesh("flight ring", stage.v3(0.0, 0.02, 0.0), math.Vec3.ONE, stage.Mat { color: stage.rgb(0xc9c9c9), rough: 1.0, casts: false }) { mut m => hoop(mut m, FLY_R, 0.09, 0.0, stage.TAU) }
+        for k in 1..4u32 {
+            let right = p.free >= 0.0 && k == 2
+            let n: u32 = if k == 3 { 7 } else { 15 }
+            for i in 1..=n { s.ball(guess(k, i.to_f32() / n.to_f32()), if right { 0.10 } else { 0.07 }, stage.Mat { color: if right { CORAL } else { stage.rgb(0x6a6a6a) }, rough: 0.7, casts: false }) }
+        }
+        let hub = stage.v3(0.0, FLY_Y, 0.0)
+        if p.free < 0.0 {
+            let at = around(p.angle, FLY_R, FLY_Y)
+            string(mut s, hub, at)
+            plane(mut s, at, heading(p.angle), 0.22)
+        } else {
+            let at = stage.v3(p.free * FLY_V, FLY_Y, FLY_R)
+            string(mut s, hub, stage.v3(0.05, FLY_Y - 1.1, 0.35))
+            string(mut s, at, at.sub(stage.v3(1.9, 0.15, 0.15)))
+            plane(mut s, at, stage.TAU * 0.25, 0.22 * (1.0 - stage.span(p.free, 0.0, 0.5)))
+        }
+    }
+}
+fn snap_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.snap
+    headline(mut g, if p.free >= 0.0 { "Straight on." } else { "The string breaks.\nWhich way does it go?" })
+    if p.free >= 0.0 { copy(mut g, LEFT, 194.0, "With no pull, nothing turns it.", 44.0) }
+    let x = stage.v3(stop(6.0), 0.0, 0.0)
+    pin(st, mut g, x.add(guess(1, 1.0)).add(stage.v3(0.0, 0.0, -0.8)), "A", INK, p.pick == 1)
+    pin(st, mut g, x.add(guess(2, 1.0)).add(stage.v3(0.8, 0.0, 0.0)), "B", if p.free >= 0.0 { DEEP } else { INK }, p.pick == 2 || p.free >= 0.0)
+    pin(st, mut g, x.add(guess(3, 1.0)).add(stage.v3(-0.9, 0.0, 0.0)), "C", INK, p.pick == 3)
+    if p.pick == 0 { votes_bar(mut g) }
+}
+fn snap_ui(mut st: State, mut g: stage.Gfx) {
+    if st.snap.pick == 0 {
+        let pick = votes(mut g, "A   Curving on", "B   Straight on", "C   Straight out")
+        if pick > 0 { st.snap.pick = pick }
+    } else if st.snap.free > 1.2 && g.button("snap-again", stage.rect(wide(g) - LEFT - 260.0, 932.0, 260.0, 88.0), "New string", symbol: "arrow.counterclockwise") { st.snap = Snap {} }
+}

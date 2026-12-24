@@ -1,0 +1,73 @@
+/// Inertia's slide builders. Supply a named tick so the choices live in the slide's source,
+/// independent of the presenter's controls. See recipes/ for the shortest complete examples.
+namespace inertia
+
+/// Use run_braking in the tick. A grip of 14 means a coefficient of 0.14.
+pub fn braking(key: str, tick: fn(mut State, stage.Input, bool) -> (), speed: u32, grip: u32) -> stage.Slide<State> {
+    let slide = stop_slide()
+    slide.key = key.clone()
+    slide.title = "Braking at $speed m/s · friction $grip/100"
+    slide.notes = "Start at $speed m/s with roof friction $grip/100. Ask whether Duck will slide off. Press Brake, then Again to repeat."
+    slide.scene = .Some(stage.Scene { site: stage.wire.id("roof"), tick, shot: stop_shot, set: stop_set })
+    slide
+}
+
+/// Use run_masses in the tick. The gold duck starts at kg each time this slide is entered.
+pub fn masses(key: str, tick: fn(mut State, stage.Input, bool) -> (), kg: u32) -> stage.Slide<State> {
+    let slide = push_slide()
+    slide.key = key.clone()
+    slide.title = "Same push, 1 kg and $kg kg"
+    slide.notes = "Ask which duck will move farther. Press Push. Try the slider and repeat with a different mass."
+    slide.scene = .Some(stage.Scene { site: stage.wire.id("ice"), tick, shot: push_shot, set: push_set })
+    slide
+}
+
+test "grip can keep Duck on the roof and both outcomes reach replay" {
+    let s = State {}
+    let input = stage.Input { dt: 1.0 / 60.0 }
+    for grip in [0.0f32, 1.0] {
+        run_braking(mut s, input, true, 8.0, grip)
+        s.stop.phase = 1
+        for _ in 0..360 { run_braking(mut s, input, false, 8.0, grip) }
+        assert s.stop.phase == 2 && s.stop.duck.off == (grip == 0.0)
+    }
+    stop_tick(mut s, input, true)
+    assert s.stop.truck.speed == 9.0 && s.roof_grip == 0.14
+}
+
+priv fn five_kg(mut s: State, in: stage.Input, begin: bool) { run_masses(mut s, in, begin, 5.0) }
+
+test "adjacent mass variants step once and leave the original slider alone" {
+    let s = State { original_mass: 16.0 }
+    let route: Vec<stage.Slide<State>> = [push_slide(), masses("five", five_kg, 5)]
+    for key in ["push", "five", "push"] {
+        let g = stage.Gfx.new(stage.Input { go: stage.wire.id(key), dt: 0.016 })
+        s.nav.step(route, mut g)
+        direct(mut s, route, mut g)
+        assert s.push.heavy == (if key == "five" { 5.0 } else { 16.0 })
+        s.push.clock = 0.0
+        let next = stage.Gfx.new(stage.Input { dt: 0.016 })
+        s.nav.step(route, mut next)
+        direct(mut s, route, mut next)
+        assert std.f32.abs(s.push.clock - 0.016) < 0.0001
+    }
+}
+
+priv fn icy_road(mut s: State, in: stage.Input, begin: bool) { run_braking(mut s, in, begin, 8.0, 0.0) }
+
+test "changing roof grip keeps the moving truck in the camera's view" {
+    let s = State {}
+    let route: Vec<stage.Slide<State>> = [stop_slide(), braking("icy", icy_road, 8, 0)]
+    let g = stage.Gfx.new(stage.Input { dt: 0.016 })
+    s.nav.step(route, mut g)
+    direct(mut s, route, mut g)
+    s.stop.truck.z = 35.0
+    s.stop.look = 36.0
+    let before = stop_shot(s, g)
+    let next = stage.Gfx.new(stage.Input { dt: 0.016, hits: stage.key_bit(.Right) })
+    s.nav.step(route, mut next)
+    direct(mut s, route, mut next)
+    assert s.flight.shown.shot.cam.eye == before.cam.eye
+    assert std.f32.abs(s.stop.truck.z - 35.128) < 0.001
+    assert !s.stop.duck.off && s.stop.truck.speed == 8.0
+}

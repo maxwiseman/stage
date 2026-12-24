@@ -1,0 +1,151 @@
+/// Bags on a turntable, held by friction alone. Spin it up and see which goes first.
+namespace circular
+
+fn grip_slide() -> stage.Slide<State> {
+    stage.Slide { key: "grip", title: "Which bag slides first?", draw: grip_words, ui: .Some(grip_ui), scene: .Some(stage.Scene { tick: grip_tick, shot: grip_shot, set: grip_set }), notes: """
+        Take a vote: inner, middle or outer? Then drag slowly to the right.
+
+        All three share a period, so the outer bag moves fastest and needs the most inward pull. Each bar shows the pull a bag needs per kilogram. Friction can give at most 4.9 N on each kilogram here (μ = 0.5). When a bar reaches the line, that bag goes.
+
+        The outer bag slides at 14 laps a minute, the middle one at 16 and the inner one at 22. Mass cancels, so a heavier bag does no better.
+
+        Watch the way they leave: not straight out, but on past the edge.
+        """ }
+}
+/// A bag's middle and velocity, seen from above and above the belt. `state`: 0 riding, 1 sliding, 2 off the belt.
+@derive(Copy) @repr(C)
+pub struct Bag { pub x: f32 = 0.0, pub z: f32 = 0.0, pub y: f32 = 0.6, pub vx: f32 = 0.0, pub vz: f32 = 0.0, pub vy: f32 = 0.0, pub yaw: f32 = 0.0, pub state: u32 = 0 }
+@derive(Copy) @repr(C)
+pub struct Grip { pub rpm: f32 = 6.0, pub spin: f32 = 0.0, pub angle: f32 = 0.0, pub left: f32 = 0.0, pub bags: [Bag; 3] = [Bag {}; 3] }
+const HOLD: f32 = 0.5
+const SLIDE: f32 = 0.4
+const G: f32 = 9.8
+fn bag_r(i: u64) -> f32 { match i { 0 => 1.0, 1 => 1.8, _ => 2.6 } }
+fn bag_a(i: u64) -> f32 { match i { 0 => 3.9, 1 => 2.2, _ => 0.3 } }
+fn omega(rpm: f32) -> f32 { rpm * stage.TAU / 60.0 }
+fn load_up(rpm: f32) -> Grip {
+    let p = Grip { rpm, spin: omega(rpm) }
+    for i in 0..3 {
+        let at = around(bag_a(i), bag_r(i), 0.0)
+        p.bags[i] = Bag { x: at.x, z: at.z, yaw: bag_a(i) }
+    }
+    p
+}
+fn slow(mut b: Bag, ux: f32, uz: f32, mu: f32, h: f32) -> bool {
+    let dx = b.vx - ux
+    let dz = b.vz - uz
+    let rel = std.f32.hypot(dx, dz)
+    let most = mu * G * h
+    if rel <= most {
+        b.vx = ux
+        b.vz = uz
+        return true
+    }
+    b.vx -= dx / rel * most
+    b.vz -= dz / rel * most
+    false
+}
+fn grip_step(mut p: Grip, h: f32) {
+    stage.chase(mut p.spin, omega(p.rpm), 1.2, h)
+    p.angle = std.f32.rem_euclid(p.angle + p.spin * h, stage.TAU)
+    for i in 0..3 {
+        let b = p.bags[i]
+        let r = std.f32.hypot(b.x, b.z)
+        if b.state == 0 {
+            if p.spin * p.spin * r > HOLD * G { b.state = 1 } else {
+                let a = std.f32.atan2(b.x, b.z) + p.spin * h
+                b.x = sin(a) * r
+                b.z = cos(a) * r
+                b.yaw += p.spin * h
+            }
+            b.vx = p.spin * b.z
+            b.vz = 0.0 - p.spin * b.x
+        } else {
+            if b.state == 1 {
+                let caught = slow(mut b, p.spin * b.z, 0.0 - p.spin * b.x, SLIDE, h)
+                if caught && p.spin * p.spin * r < SLIDE * G { b.state = 0 }
+                b.yaw += p.spin * h * 0.6
+                if r > 3.24 { b.state = 2 }
+            } else if b.y > 0.0 {
+                b.vy -= G * h
+                b.y = std.f32.max(b.y + b.vy * h, 0.0)
+            } else { let _ = slow(mut b, 0.0, 0.0, HOLD, h) }
+            b.x += b.vx * h
+            b.z += b.vz * h
+        }
+        p.bags[i] = b
+    }
+}
+fn grip_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.grip = load_up(6.0)
+        if in.preview() {
+            st.grip.rpm = 14.0
+            for _ in 0..720 { grip_step(mut st.grip, 1.0 / 240.0) }
+        }
+    }
+    if in.preview() { return }
+    st.grip.left += in.dt
+    while st.grip.left >= 1.0 / 240.0 {
+        grip_step(mut st.grip, 1.0 / 240.0)
+        st.grip.left -= 1.0 / 240.0
+    }
+}
+fn grip_shot(st: State, g: stage.Gfx) -> stage.Shot { view(9.0, 0.0, 0.2, 0.2, 33.0, 0.0, 0.66, 0.42) }
+fn grip_set(st: State, mut s: stage.Space) {
+    let paint = ["case-yellow", "case-teal", "case-coral"]
+    s.group(x: stop(9.0)) { mut s =>
+        s.model(RIDES, "belt-base")
+        s.group(yaw: st.grip.angle) { mut s => s.model(RIDES, "belt") }
+        for i in 0..3 {
+            let b = st.grip.bags[i]
+            // Lying on its back, with its middle over the point that slides.
+            s.group(x: b.x, y: b.y + 0.17, z: b.z, yaw: b.yaw + stage.TAU * 0.25, pitch: stage.TAU * -0.25, scale: 0.74) { mut s => s.group(y: -0.66) { mut s => s.model(ICONS, paint[i].clone()) } }
+        }
+    }
+}
+fn grip_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.grip
+    let gone = p.bags[2].state > 0
+    headline(mut g, if gone { "The outer bag\ngoes first." } else { "Spin it faster.\nWhich bag slides\nfirst?" })
+    if gone { copy(mut g, LEFT, 284.0, "Same lap time, bigger circle, more pull needed.") }
+    let r = stage.rect(LEFT, 420.0, 700.0, 400.0)
+    card(mut g, r)
+    words(mut g, r.x + 40.0, r.y + 30.0, "Pull needed", 32.0, 700.0, INK)
+    let names = ["Inner", "Middle", "Outer"]
+    let paint = [stage.rgb(0xffb400), stage.rgb(0x00a699), CORAL]
+    let x = r.x + 190.0
+    let full: f32 = 370.0
+    for i in 0..3 {
+        let y = r.y + 132.0 + i.to_f32() * 82.0
+        let need = p.spin * p.spin * bag_r(i) / (HOLD * G)
+        words(mut g, r.x + 40.0, y, names[i].clone(), 34.0, 600.0, SUB, .Left, .Middle)
+        g.rect(stage.rect(x, y - 16.0, 470.0, 32.0), fill: SOFT, radius: 16.0)
+        g.rect(stage.rect(x, y - 16.0, std.f32.clamp(need * full, 32.0, 470.0), 32.0), fill: paint[i], radius: 16.0)
+        if p.bags[i].state > 0 { words(mut g, x + 20.0, y, "Gone", 28.0, 700.0, if i == 0 { INK } else { stage.WHITE }, .Left, .Middle) }
+    }
+    g.line(x + full, r.y + 92.0, x + full, r.y + 336.0, 4.0, INK)
+    words(mut g, x + full, r.y + 344.0, "Friction’s limit", 28.0, 700.0, INK, .Center)
+    let b = bar(mut g, 1240.0)
+    cell(mut g, b, 52.0, "Spin", "${num(p.rpm)} laps/min")
+}
+fn grip_ui(mut st: State, mut g: stage.Gfx) {
+    let r = bar_at(g, 1240.0)
+    st.grip.rpm = std.f32.round(g.slider("spin", slot(r, 300.0, 640.0), st.grip.rpm, 4.0, 26.0, "Laps per minute", CORAL))
+    if g.main_button("reload", act(r, 240.0), "Reload", symbol: "arrow.counterclockwise", tint: DEEP) { st.grip = load_up(6.0) }
+}
+priv fn spun(rpm: f32) -> Grip {
+    let p = load_up(6.0)
+    p.rpm = rpm
+    for _ in 0..2400 { grip_step(mut p, 1.0 / 240.0) }
+    p
+}
+test "bags leave from the outside in, at the speeds in the notes" {
+    let a = spun(13.0)
+    assert a.bags[2].state == 0
+    let b = spun(14.0)
+    assert b.bags[2].state == 2 && b.bags[1].state == 0 && b.bags[2].y == 0.0 && b.bags[2].vx == 0.0
+    let c = spun(17.0)
+    assert c.bags[1].state == 2 && c.bags[0].state == 0
+    assert spun(22.0).bags[0].state == 2
+}
