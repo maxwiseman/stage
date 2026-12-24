@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn target_slide() -> stage.Slide<State> {
-    stage.Slide { key: "target", title: "Hit the target", draw: target_words, ui: .Some(target_ui), scene: .Some(stage.Scene { tick: target_tick, shot: target_shot, set: target_set }), notes: """
+    stage.Slide { key: "target", title: "Hit the target", draw: target_words, ui: .Some(target_ui), scene: .Some(stage.Scene { tick: target_tick, shot: target_shot, set: target_set, physics: .Some(target_physics) }), notes: """
         Work it out before you launch. One team can pick the angle and another can solve for the speed. The sliders work, and so do the keys: W and S for the angle, A and D for the speed.
 
         On level ground, Δy = 0 gives t = 2v sin θ / g, and then Δx = v cos θ · t. At 45° this is Δx = v² / g.
@@ -32,7 +32,7 @@ fn fire(mut p: Target) {
     if p.shot.lands(goal.y) is .Some(t) {
         p.reached = true
         p.off = p.shot.along().x(t) - goal.x
-        if std.f32.abs(p.off) <= 1.75 { p.end = t }
+        p.end = t
     }
 }
 fn target_tick(mut st: State, in: stage.Input, begin: bool) {
@@ -46,14 +46,23 @@ fn target_tick(mut st: State, in: stage.Input, begin: bool) {
         }
     }
     if in.preview() {
+        fly_ball(mut st.target_body, in, "kinematics/target", p.t, p.shot)
         st.target = p
         return
     }
     if p.result == 1 {
-        p.t += in.dt
+        p.t = std.f32.min(p.end, p.t + in.dt)
+        fly_ball(mut st.target_body, in, "kinematics/target", p.t, p.shot)
         if p.t >= p.end {
-            p.t = p.end
-            p.result = if p.reached && std.f32.abs(p.off) <= 1.75 { 2 } else { 3 }
+            let goal = aim_at(p.level)
+            let at = st.target_body.at
+            if p.reached && std.f32.abs(at.y - goal.y) < 0.02 {
+                p.off = at.x - goal.x
+                if std.f32.abs(p.off) <= 1.75 { p.result = 2 }
+            }
+            if p.result == 1 {
+                if p.t < p.shot.time() { p.end = p.shot.time() } else { p.result = 3 }
+            }
         }
     } else if st.nav.from == 0 {
         p.speed = std.f32.clamp(p.speed + in.steer() * 4.0 * in.dt, 10.0, 25.0)
@@ -61,6 +70,11 @@ fn target_tick(mut st: State, in: stage.Input, begin: bool) {
         p.angle = std.f32.clamp(p.angle + tilt * 16.0 * in.dt, 20.0, 75.0)
     }
     st.target = p
+}
+
+fn target_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    if st.target.result != 1 { return }
+    st.target_body.submit(mut g, "kinematics/target")
 }
 fn target_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(12.0) + 23.0, 76.0, 0.56, 6.0) }
 fn target_set(st: State, mut s: stage.Space) {
@@ -82,7 +96,7 @@ fn target_set(st: State, mut s: stage.Space) {
     }
     launcher(mut s, z0, if p.result == 1 { p.shot.angle } else { p.angle })
     if p.result > 0 {
-        let at = p.shot.at(p.t)
+        let at = st.target_body.at
         trail(mut s, p.shot, z0, p.t, 0.08, if p.result == 2 { POS } else { stage.WHITE })
         ball(mut s, 0.0, at.y, z0 + at.x)
     }

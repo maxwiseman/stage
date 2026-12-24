@@ -1,0 +1,108 @@
+"""Render an animated layer and an embedded GLB map with the production launcher."""
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+def swatch():
+    # A red/green checker with a blue/yellow bottom row. Use a non-default
+    # UV set so the test catches loaders that hard-code TEXCOORD_0.
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">2I5B", 2, 2, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes.fromhex("00 ff0000 00ff00 00 0000ff ffff00")))
+           + chunk(b"IEND", b""))
+    positions = struct.pack("<12f", 0.5, 1, 0, 0.5, -1, 0, 2.5, -1, 0, 2.5, 1, 0)
+    uv = struct.pack("<8f", 0, 0, 0, 1, 1, 1, 1, 0)
+    indices = struct.pack("<6H", 0, 1, 2, 0, 2, 3)
+    blob = positions + uv + indices + png
+    doc = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "swatch", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_1": 1},
+                                    "indices": 2, "material": 0}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
+             "min": [0.5, -1, 0], "max": [2.5, 1, 0]},
+            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
+            {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"},
+        ],
+        "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1},
+                                                "metallicFactor": 0}}],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
+        "images": [{"bufferView": 3, "mimeType": "image/png"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": start, "byteLength": len(part)}
+                        for start, part in [(0, positions), (48, uv), (80, indices), (92, png)]],
+        "buffers": [{"byteLength": len(blob)}],
+    }
+    header = json.dumps(doc).encode()
+    header += b" " * (-len(header) % 4)
+    blob += bytes(-len(blob) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(header) + len(blob), len(header), b"JSON")
+            + header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
+
+
+def check_frame(path, top, shift=0):
+    # Use the system converter on Mac. The 24-bit BMP rows may be top-down.
+    with tempfile.TemporaryDirectory() as temp:
+        bmp = Path(temp) / "frame.bmp"
+        subprocess.run(["sips", "-s", "format", "bmp", path, "--out", bmp],
+                       stdout=subprocess.DEVNULL, check=True)
+        data = bmp.read_bytes()
+    offset, _, width, height, _, bits, compression = struct.unpack_from("<IIIiHHI", data, 10)
+    if (width, abs(height), bits, compression) != (1920, 1080, 24, 0):
+        raise SystemExit(f"{path}: unexpected BMP layout")
+
+    def expect(x, y, expected):
+        row = y if height < 0 else height - y - 1
+        start = offset + (row * width + x) * 3
+        rgb = tuple(data[start:start + 3][::-1])
+        if any(abs(actual - target) > 45 for actual, target in zip(rgb, expected)):
+            raise SystemExit(f"{path}: pixel ({x}, {y}) expected near {expected}, got {rgb}")
+
+    expect(630 + shift, 430, top)
+    expect(630 + shift, 650, (0, 0, 188))  # 50% blue over black in linear light
+    expect(1180 + shift, 430, (210, 30, 30))
+    expect(1390 + shift, 430, (30, 210, 30))
+    expect(1180 + shift, 650, (30, 30, 210))
+    expect(1390 + shift, 650, (210, 210, 30))
+    if shift:
+        expect(70 if shift > 0 else 1850, 540, (255, 255, 255))
+
+
+def render(out):
+    deck = out / "probe"
+    deck.mkdir(exist_ok=True)
+    for source in Path(__file__).parent.glob("*.blood"):
+        shutil.copy(source, deck)
+    (deck / "map.glb").write_bytes(swatch())
+    run = subprocess.run(
+        ["./stage", "shot", deck, out / "center.png",
+         f"snap {out}/first.png, wait 0.65, snap {out}/next.png, wait 0.55, "
+         f"snap {out}/resized.png, tap 1, snap {out}/left.png, tap 2, snap {out}/right.png, tap 3"],
+        capture_output=True, text=True, check=False,
+    )
+    log = run.stdout + run.stderr
+    print(log, end="")
+    if run.returncode or "slide trapped" in log or "stage: Bevy rendered" not in log:
+        raise SystemExit("Stage did not render the probe")
+    check_frame(out / "first.png", (255, 0, 0))
+    check_frame(out / "next.png", (0, 255, 0))
+    check_frame(out / "resized.png", (0, 255, 0))
+    check_frame(out / "left.png", (255, 0, 0), 240)
+    check_frame(out / "right.png", (0, 255, 0), -240)
+    check_frame(out / "center.png", (0, 255, 0))
+    print("Bevy passed panel updates, alpha, resize, GLB base color maps and shifted camera edges.")
+
+
+if __name__ == "__main__":
+    render(Path(sys.argv[1]))

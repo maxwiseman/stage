@@ -89,7 +89,7 @@ static bool viewRun(int which) {
     View *v = &views[which];
     if (v->deck < 0) return false;
     Deck *d = &decks[v->deck];
-    v->in.physics = which == VIEW_LIVE && simulate != NULL;
+    v->in.physics = which == VIEW_LIVE;
     knownMeshes(which);
     memcpy(v->saved, v->state, d->bytes);
     for (int pass = 0; pass < 4; pass++) {
@@ -413,7 +413,7 @@ static void adjustDetail(double took, double interval) {
     if (stage) renderer.detail = kDetail[detailLevel];
     // Bevy submits the 3D work before our composite. Include that time in
     // auto-scaling, or the final text pass alone always looks cheap.
-    CFTimeInterval start = stage && renderer.usesBevy ? CACurrentMediaTime() : 0;
+    CFTimeInterval start = stage ? CACurrentMediaTime() : 0;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
     renderer.detail = 1;
     if (stage) {
@@ -654,14 +654,18 @@ static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] init
 
 int32_t sg_init(void) {
     @autoreleasepool {
-        renderer = [Renderer new];
-        if (!renderer) return 0;
-        const char *physics = getenv(renderer.usesBevy ? "STAGE_BEVY_LIB" : "STAGE_PHYSICS_LIB");
-        if (physics && *physics) {
-            void *lib = dlopen(physics, RTLD_NOW | RTLD_LOCAL);
-            simulate = lib ? dlsym(lib, "stage_simulate") : NULL;
-            if (!simulate) { fprintf(stderr, "stage: missing Bevy physics bridge\n"); return 0; }
+        const char *path = getenv("STAGE_BEVY_LIB");
+        if (!path || !*path) {
+            fprintf(stderr, "stage: missing Bevy engine path. Run ./stage from the project.\n");
+            return 0;
         }
+        void *engine = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        if (!engine || !(simulate = dlsym(engine, "stage_simulate"))) {
+            fprintf(stderr, "stage: unable to load Bevy and Avian: %s\n", dlerror());
+            return 0;
+        }
+        renderer = [[Renderer alloc] initWithEngine:engine];
+        if (!renderer) return 0;
         deckDirs = [NSMutableArray new];
         for (int i = 0; i < VIEW_COUNT; i++) {
             views[i].deck = -1;

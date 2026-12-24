@@ -1,6 +1,5 @@
 #import "render.h"
 #import "glyphs.h"
-#import "model.h"
 #import "bevy.h"
 #import <dlfcn.h>
 #import <CoreText/CoreText.h>
@@ -11,51 +10,28 @@ static const char kShaders[] = {
     , 0};
 
 static const NSUInteger kSamples = 4;
-static const NSUInteger kShadow = 3072;
-// The second shadow map covers this many times the ground at half the size; far_shadow_at knows both.
-static const float kWider = 5;
-enum { kBloom = 5 };
-
 typedef struct { simd_float4 m, place, c0, c1, edge, p, q; } Quad2;
 typedef struct { float x, y, r, g, b, a; } Tri2;
-typedef struct {
-    simd_float4x4 view_proj, inv_view_proj, sun_proj, far_proj;
-    simd_float4 eye, sun_dir, sun_col, sky, horizon, ground, view_size, params, lens;
-} Scene3;
-typedef struct { simd_float4 r0, r1, r2, col, mat, more; } Inst3;
-typedef struct { simd_float4 middle, shape, col, ring, area; } Blades;
-typedef struct { simd_float4 pos, col; } Light3;
+
+// CPU geometry for the deck's cached shapes and extruded Core Text outlines.
+// Bevy uploads each unique mesh once, then reuses it across views.
+@interface Mesh : NSObject {
+  @public
+    NSData *vertices, *indices;
+    uint64_t serial;
+}
+@end
+@implementation Mesh
+@end
 
 @implementation ViewResources
 - (instancetype)init {
     self = [super init];
     _meshes = [NSMutableDictionary new];
-    _targets = [NSMutableArray new];
+    _panels = [NSMutableDictionary new];
     _layers = [NSMutableDictionary new];
     return self;
 }
-@end
-
-// A model file as last read, and when it was last looked at.
-@interface ModelFile : NSObject {
-  @public
-    NSDictionary<NSString *, NSArray<Mesh *> *> *parts;
-    NSDate *changed;
-    uint64_t looked;
-    NSMutableSet<NSString *> *missing;
-}
-@end
-@implementation ModelFile
-@end
-
-@interface SceneTargets : NSObject {
-  @public
-    NSUInteger w, h;
-    id<MTLTexture> color, zbuf, hdr, depth, shadow, wide, bare, ao, aoBlur, lens, out;
-    id<MTLTexture> down[kBloom], up[kBloom];
-}
-@end
-@implementation SceneTargets
 @end
 
 @implementation GlassGhost
@@ -111,58 +87,31 @@ NSString *StageString(const Commands *c, float off, float len) {
 
 static float linear1(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
 static simd_float4 linear4(const float *c, float a) { return simd_make_float4(linear1(c[0]), linear1(c[1]), linear1(c[2]), a); }
-static simd_float3 vec3(const float *p) { return simd_make_float3(p[0], p[1], p[2]); }
-
-static simd_float4x4 look(simd_float3 eye, simd_float3 at, simd_float3 up) {
-    simd_float3 z = simd_normalize(eye - at);
-    simd_float3 x = simd_cross(up, z);
-    if (simd_length_squared(x) < 1e-6f) x = simd_make_float3(1, 0, 0);
-    x = simd_normalize(x);
-    simd_float3 y = simd_cross(z, x);
-    return (simd_float4x4){{{x.x, y.x, z.x, 0}, {x.y, y.y, z.y, 0}, {x.z, y.z, z.z, 0},
-                            {-simd_dot(x, eye), -simd_dot(y, eye), -simd_dot(z, eye), 1}}};
-}
-static simd_float4x4 perspective(float fov, float aspect, float n, float f) {
-    float s = 1 / tanf(fov * 0.5f);
-    return (simd_float4x4){{{s / aspect, 0, 0, 0}, {0, s, 0, 0}, {0, 0, f / (n - f), -1}, {0, 0, n * f / (n - f), 0}}};
-}
-static simd_float4x4 orthographic(float r, float n, float f) {
-    return (simd_float4x4){{{1 / r, 0, 0, 0}, {0, 1 / r, 0, 0}, {0, 0, 1 / (n - f), 0}, {0, 0, n / (n - f), 1}}};
-}
 
 @implementation Renderer {
-    id<MTLRenderPipelineState> _quad, _tri, _mesh, _model, _depth, _shadowPipe, _farShadow, _barePipe, _grass, _lens, _sky, _panel, _ao, _aoBlur, _bright, _down, _up, _post;
-    id<MTLDepthStencilState> _depthWrite, _depthRead, _depthOff;
-    id<MTLTexture> _black, _white;
+    id<MTLRenderPipelineState> _quad, _tri, _layer;
+    id<MTLTexture> _white;
     NSMutableDictionary<NSString *, TextEntry *> *_texts;
     NSMutableDictionary<NSString *, id> *_images;
     NSMutableDictionary<NSString *, Mesh *> *_text3;
     NSMutableDictionary<NSString *, id> *_custom;
-    NSMutableDictionary<NSString *, ModelFile *> *_models;
     NSMutableDictionary<NSNumber *, id<MTLTexture>> *_msaa;
     id<MTLLibrary> _library;
     uint64_t _frame, _meshSerial;
     BevyDraw _bevy;
 }
 
-- (id<MTLRenderPipelineState>)pipe:(id<MTLLibrary>)lib v:(NSString *)v f:(NSString *)f format:(MTLPixelFormat)fmt
-                           samples:(NSUInteger)samples depth:(BOOL)depth blend:(int)blend {
+- (id<MTLRenderPipelineState>)pipe:(NSString *)v fragment:(NSString *)f layer:(BOOL)layer {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-    // `+` asks for the version that reads a model's colours and texture.
-    BOOL skin = [v hasSuffix:@"+"];
-    MTLFunctionConstantValues *k = [MTLFunctionConstantValues new];
-    [k setConstantValue:&skin type:MTLDataTypeBool atIndex:0];
-    d.vertexFunction = [lib newFunctionWithName:skin ? [v substringToIndex:v.length - 1] : v constantValues:k error:NULL];
-    d.fragmentFunction = f ? [lib newFunctionWithName:f constantValues:k error:NULL] : nil;
-    d.rasterSampleCount = samples;
-    d.colorAttachments[0].pixelFormat = fmt;
-    if (depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-    if (blend) {
-        MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
+    d.vertexFunction = [_library newFunctionWithName:v];
+    d.fragmentFunction = [_library newFunctionWithName:f];
+    d.rasterSampleCount = layer ? 1 : kSamples;
+    MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
+    c.pixelFormat = layer ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
+    if (!layer) {
         c.blendingEnabled = YES;
         c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor = MTLBlendFactorOne;
-        c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor =
-            blend == 2 ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
+        c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     }
     NSError *err = nil;
     id<MTLRenderPipelineState> p = [_device newRenderPipelineStateWithDescriptor:d error:&err];
@@ -177,26 +126,16 @@ static simd_float4x4 orthographic(float r, float n, float f) {
     return t;
 }
 
-- (instancetype)init {
+- (instancetype)initWithEngine:(void *)engine {
     self = [super init];
-    const char *path = getenv("STAGE_BEVY_LIB");
-    if (path && *path) {
-        // Both renderers submit to one queue. Bevy finishes encoding before
-        // the host submits its 2D pass, so no CPU readback or wait is needed.
-        void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        BevyQueue queue = lib ? (BevyQueue)dlsym(lib, "stage_bevy_queue") : NULL;
-        _bevy = lib ? (BevyDraw)dlsym(lib, "stage_bevy_draw") : NULL;
-        if (!queue || !_bevy) {
-            fprintf(stderr, "stage: unable to load Bevy: %s\n", dlerror());
-            return nil;
-        }
-        _queue = (__bridge id<MTLCommandQueue>)queue();
-        _device = _queue.device;
-        _usesBevy = YES;
-    } else {
-        _device = MTLCreateSystemDefaultDevice();
-        _queue = [_device newCommandQueue];
+    BevyQueue queue = dlsym(engine, "stage_bevy_queue");
+    _bevy = dlsym(engine, "stage_bevy_draw");
+    if (!queue || !_bevy) {
+        fprintf(stderr, "stage: missing Bevy renderer symbols\n");
+        return nil;
     }
+    _queue = (__bridge id<MTLCommandQueue>)queue();
+    _device = _queue.device;
     if (!_queue) return nil;
     _detail = 1;
     NSError *err = nil;
@@ -206,39 +145,16 @@ static simd_float4x4 orthographic(float r, float n, float f) {
         return nil;
     }
     _library = lib;
-    const MTLPixelFormat out = MTLPixelFormatBGRA8Unorm, hdr = MTLPixelFormatRGBA16Float;
-    _quad = [self pipe:lib v:@"vs_quad" f:@"fs_quad" format:out samples:kSamples depth:NO blend:1];
-    _tri = [self pipe:lib v:@"vs_tri" f:@"fs_tri" format:out samples:kSamples depth:NO blend:1];
-    _mesh = [self pipe:lib v:@"vs_mesh" f:@"fs_mesh" format:hdr samples:kSamples depth:YES blend:1];
-    _model = [self pipe:lib v:@"vs_mesh+" f:@"fs_mesh" format:hdr samples:kSamples depth:YES blend:1];
-    _grass = [self pipe:lib v:@"vs_grass" f:@"fs_grass" format:hdr samples:kSamples depth:YES blend:0];
-    _depth = [self pipe:lib v:@"vs_depth" f:nil format:MTLPixelFormatInvalid samples:1 depth:YES blend:0];
-    _farShadow = [self pipe:lib v:@"vs_far_shadow" f:nil format:MTLPixelFormatInvalid samples:1 depth:YES blend:0];
-    _barePipe = [self pipe:lib v:@"vs_bare" f:@"fs_bare" format:MTLPixelFormatR8Unorm samples:1 depth:NO blend:0];
-    _lens = [self pipe:lib v:@"vs_full" f:@"fs_lens" format:hdr samples:1 depth:NO blend:0];
-    _panel = [self pipe:lib v:@"vs_panel" f:@"fs_panel" format:hdr samples:kSamples depth:YES blend:1];
-    _sky = [self pipe:lib v:@"vs_sky" f:@"fs_sky" format:hdr samples:kSamples depth:YES blend:0];
-    _shadowPipe = [self pipe:lib v:@"vs_shadow" f:nil format:MTLPixelFormatInvalid samples:1 depth:YES blend:0];
-    _ao = [self pipe:lib v:@"vs_full" f:@"fs_ao" format:MTLPixelFormatR8Unorm samples:1 depth:NO blend:0];
-    _aoBlur = [self pipe:lib v:@"vs_full" f:@"fs_ao_blur" format:MTLPixelFormatR8Unorm samples:1 depth:NO blend:0];
-    _bright = [self pipe:lib v:@"vs_full" f:@"fs_bright" format:hdr samples:1 depth:NO blend:0];
-    _down = [self pipe:lib v:@"vs_full" f:@"fs_down" format:hdr samples:1 depth:NO blend:0];
-    _up = [self pipe:lib v:@"vs_full" f:@"fs_up" format:hdr samples:1 depth:NO blend:2];
-    _post = [self pipe:lib v:@"vs_full" f:@"fs_post" format:out samples:1 depth:NO blend:0];
-    MTLDepthStencilDescriptor *ds = [MTLDepthStencilDescriptor new];
-    _depthOff = [_device newDepthStencilStateWithDescriptor:ds];
-    ds.depthCompareFunction = MTLCompareFunctionLessEqual;
-    _depthRead = [_device newDepthStencilStateWithDescriptor:ds];
-    ds.depthWriteEnabled = YES;
-    _depthWrite = [_device newDepthStencilStateWithDescriptor:ds];
-    _black = [self solid:0];
+    _quad = [self pipe:@"vs_quad" fragment:@"fs_quad" layer:NO];
+    _tri = [self pipe:@"vs_tri" fragment:@"fs_tri" layer:NO];
+    _layer = [self pipe:@"vs_full" fragment:@"fs_layer" layer:YES];
+    if (!_quad || !_tri || !_layer) return nil;
     _white = [self solid:0xffffffff];
     _views = [NSMutableDictionary new];
     _texts = [NSMutableDictionary new];
     _images = [NSMutableDictionary new];
     _text3 = [NSMutableDictionary new];
     _custom = [NSMutableDictionary new];
-    _models = [NSMutableDictionary new];
     _msaa = [NSMutableDictionary new];
     return self;
 }
@@ -477,7 +393,7 @@ static simd_float4 premul(const float *c) { return simd_make_float4(c[0] * c[3],
     push(s, q, tex);
 }
 
-- (id<MTLTexture>)image:(NSString *)path resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb {
+- (id<MTLTexture>)image:(NSString *)path resources:(ViewResources *)res {
     if (!path.isAbsolutePath) path = [res.directory stringByAppendingPathComponent:path];
     id hit = _images[path];
     if (hit) return hit == NSNull.null ? nil : hit;
@@ -584,13 +500,13 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     float cw = CANVAS_H * base.width / base.height;
     Sheet *top = overlay ? [self sheet:cw h:CANVAS_H pw:overlay.width ph:overlay.height] : nil;
     Sheet *s = [self sheet:cw h:CANVAS_H pw:base.width ph:base.height];
-    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:top resources:res buffer:cb];
+    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:top resources:res];
     [self flush:s to:base clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
     if (top)
         for (GlassGhost *g in _ghosts) {
             Commands old = {g->words.bytes, g->words.length / sizeof(float), g->text.bytes, g->text.length};
             top->alpha = g->alpha;
-            [self walk:&old from:0 to:old.count sheet:top overlay:nil resources:res buffer:cb];
+            [self walk:&old from:0 to:old.count sheet:top overlay:nil resources:res];
             top->alpha = 1;
         }
     BOOL any = top && top->batches.count > 0;
@@ -599,7 +515,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 }
 
 - (void)walk:(const Commands *)c from:(size_t)i to:(size_t)end sheet:(Sheet *)base overlay:(Sheet *)top
-    resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb {
+    resources:(ViewResources *)res {
     Sheet *s = base;
     while (i + 1 < end) {
         int op = (int)c->words[i];
@@ -649,7 +565,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             case OP_TEXT: [self text:a commands:c sheet:s]; break;
             case OP_SYMBOL: [self symbol:StageString(c, a[12], a[13]) size:a[6] weight:a[7] color:a + 8 at:a sheet:s]; break;
             case OP_MASK: {
-                id<MTLTexture> t = [self image:StageString(c, a[12], a[13]) resources:res buffer:cb];
+                id<MTLTexture> t = [self image:StageString(c, a[12], a[13]) resources:res];
                 if (!t) break;
                 Quad2 q = quad(a, 0, 0, a[6], a[7]);
                 q.p.x = 3; // Same alpha mask as monochrome text.
@@ -660,7 +576,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             case OP_IMAGE:
             case OP_LAYER:
             case OP_VIEW: {
-                id<MTLTexture> t = op == OP_IMAGE ? [self image:StageString(c, a[11], a[12]) resources:res buffer:cb]
+                id<MTLTexture> t = op == OP_IMAGE ? [self image:StageString(c, a[11], a[12]) resources:res]
                                  : op == OP_LAYER ? res.layers[@((uint32_t)a[10])]
                                                   : _views[@((uint32_t)a[10])];
                 if (!t) break;
@@ -713,11 +629,14 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                     [s->clips removeLastObject];
                 }
                 break;
-            case OP_MESHDATA: res.meshes[@((uint32_t)a[0])] = [self mesh:a]; break;
+            case OP_MESHDATA:
+                if (n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
+                break;
             case OP_SCENE: {
+                if (n != 52) break;
                 size_t stop = skipTo(c, i, OP_SCENE, OP_SCENE_END);
                 float w = a[2], h = a[3];
-                id<MTLTexture> t = [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res buffer:cb];
+                id<MTLTexture> t = [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res];
                 float m[6] = {1, 0, 0, 1, a[0] + w / 2, a[1] + h / 2};
                 Quad2 q = quad(m, 0, 0, w, h);
                 q.c0 = simd_make_float4(1, 1, 1, a[5]);
@@ -734,13 +653,17 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 if (!t || t.width != pw || t.height != ph)
                     t = res.layers[key] = [self texture:MTLPixelFormatBGRA8Unorm w:pw h:ph samples:1 mips:YES transient:NO];
                 Sheet *sub = [self sheet:a[1] h:a[2] pw:t.width ph:t.height];
-                [self walk:c from:next to:stop sheet:sub overlay:nil resources:res buffer:cb];
-                [self flush:sub to:t clear:MTLClearColorMake(0, 0, 0, 0) buffer:cb];
+                [self walk:c from:next to:stop sheet:sub overlay:nil resources:res];
+                // Submit the layer before a subsequent Bevy scene can sample it.
+                // The window composite is submitted last, on the same queue.
+                id<MTLCommandBuffer> layer = [_queue commandBuffer];
+                [self flush:sub to:t clear:MTLClearColorMake(0, 0, 0, 0) buffer:layer];
                 if (t.mipmapLevelCount > 1) {
-                    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+                    id<MTLBlitCommandEncoder> blit = [layer blitCommandEncoder];
                     [blit generateMipmapsForTexture:t];
                     [blit endEncoding];
                 }
+                [layer commit];
                 next = MIN(stop + 2, end);
                 break;
             }
@@ -817,53 +740,21 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     [self text:ta commands:&t sheet:s];
 }
 
-#pragma mark 3D
+#pragma mark Bevy bridge
 
-- (Mesh *)mesh:(const float *)a {
+- (Mesh *)mesh:(const float *)a count:(size_t)n {
+    if (n < 3) return nil;
     size_t nv = (size_t)a[1], ni = (size_t)a[2];
-    if (nv == 0 || ni == 0) return nil;
+    if (!nv || !ni || nv > (n - 3) / 6 || ni != n - 3 - nv * 6) return nil;
     Mesh *m = [Mesh new];
-    m->verts = [_device newBufferWithBytes:a + 3 length:nv * 24 options:0];
-    m->index = [_device newBufferWithLength:ni * 4 options:0];
-    uint32_t *out = m->index.contents;
+    m->vertices = [NSData dataWithBytes:a + 3 length:nv * 24];
+    NSMutableData *indices = [NSMutableData dataWithLength:ni * 4];
+    uint32_t *out = indices.mutableBytes;
     const float *src = a + 3 + nv * 6;
     for (size_t i = 0; i < ni; i++) out[i] = MIN((uint32_t)src[i], nv - 1);
-    m->count = ni;
-    [m measure:a + 3 count:nv];
+    m->indices = indices;
+    m->serial = ++_meshSerial;
     return m;
-}
-
-// The shapes of one part of a model file, reading the file again when it changes on disk.
-- (NSArray<Mesh *> *)model:(NSString *)path part:(NSString *)part resources:(ViewResources *)res {
-    if (!path.isAbsolutePath) path = [res.directory stringByAppendingPathComponent:path];
-    ModelFile *f = _models[path];
-    if (!f || _frame - f->looked > 60) {
-        NSDate *changed = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL].fileModificationDate;
-        if (!f || (changed && ![changed isEqual:f->changed])) {
-            NSString *why = nil;
-            NSDictionary *parts = StageLoadModel(path, _device, _queue, &why);
-            if (!parts) fprintf(stderr, "stage: cannot read model %s: %s\n", path.UTF8String, why.UTF8String);
-            NSDictionary *old = f ? f->parts : nil;
-            f = _models[path] = [ModelFile new];
-            f->parts = parts ?: old;
-            f->changed = changed;
-            f->missing = [NSMutableSet new];
-        }
-        f->looked = _frame;
-    }
-    if (!f->parts) return nil;
-    if (part.length) {
-        NSArray *found = f->parts[part];
-        if (!found && ![f->missing containsObject:part]) {
-            [f->missing addObject:part];
-            fprintf(stderr, "stage: no part \"%s\" in %s; it has %s\n", part.UTF8String, path.lastPathComponent.UTF8String,
-                    [f->parts.allKeys componentsJoinedByString:@", "].UTF8String);
-        }
-        return found;
-    }
-    NSMutableArray *all = [NSMutableArray new];
-    for (NSArray *p in f->parts.allValues) [all addObjectsFromArray:p];
-    return all;
 }
 
 - (Mesh *)text3:(NSString *)s font:(NSString *)font weight:(float)weight depth:(float)depth align:(int)align {
@@ -878,439 +769,87 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     CFRelease(line);
     if (index.length == 0) return nil;
     Mesh *m = [Mesh new];
-    m->verts = [_device newBufferWithBytes:verts.bytes length:verts.length options:0];
-    m->index = [_device newBufferWithBytes:index.bytes length:index.length options:0];
-    m->count = index.length / 4;
-    [m measure:verts.bytes count:verts.length / 24];
+    m->vertices = verts;
+    m->indices = index;
+    m->serial = ++_meshSerial;
     if (_text3.count > 64) [_text3 removeAllObjects];
     return _text3[key] = m;
 }
 
-- (SceneTargets *)sceneTargets:(NSUInteger)w h:(NSUInteger)h resources:(ViewResources *)res {
-    NSUInteger slot = res.nextTarget++;
-    SceneTargets *t = slot < res.targets.count ? res.targets[slot] : nil;
-    if (t && t->w == w && t->h == h) return t;
-    SceneTargets *n = [SceneTargets new];
-    n->w = w;
-    n->h = h;
-    const MTLPixelFormat hdr = MTLPixelFormatRGBA16Float;
-    n->color = [self texture:hdr w:w h:h samples:kSamples mips:NO transient:YES];
-    n->zbuf = [self texture:MTLPixelFormatDepth32Float w:w h:h samples:kSamples mips:NO transient:YES];
-    n->hdr = [self texture:hdr w:w h:h samples:1 mips:NO transient:NO];
-    n->depth = [self texture:MTLPixelFormatDepth32Float w:w h:h samples:1 mips:NO transient:NO];
-    n->out = [self texture:MTLPixelFormatBGRA8Unorm w:w h:h samples:1 mips:NO transient:NO];
-    n->ao = [self texture:MTLPixelFormatR8Unorm w:w / 2 h:h / 2 samples:1 mips:NO transient:NO];
-    n->aoBlur = [self texture:MTLPixelFormatR8Unorm w:w / 2 h:h / 2 samples:1 mips:NO transient:NO];
-    NSUInteger shadow = h < 500 ? kShadow / 2 : kShadow;
-    BOOL keep = t && t->shadow.width == shadow;
-    n->shadow = keep ? t->shadow : [self texture:MTLPixelFormatDepth32Float w:shadow h:shadow samples:1 mips:NO transient:NO];
-    n->wide = keep ? t->wide : [self texture:MTLPixelFormatDepth32Float w:shadow / 2 h:shadow / 2 samples:1 mips:NO transient:NO];
-    n->bare = keep ? t->bare : [self texture:MTLPixelFormatR8Unorm w:1024 h:1024 samples:1 mips:NO transient:NO];
-    n->lens = [self texture:hdr w:w / 2 h:h / 2 samples:1 mips:NO transient:NO];
-    for (int i = 0; i < kBloom; i++) {
-        NSUInteger bw = w >> (i + 1), bh = h >> (i + 1);
-        n->down[i] = [self texture:hdr w:bw h:bh samples:1 mips:NO transient:NO];
-        n->up[i] = n->down[i];
+// Convert only layers that are used as panels. Regular layer draws and
+// custom shaders continue to sample the original premultiplied texture.
+- (id<MTLTexture>)panel:(NSNumber *)key resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb {
+    id<MTLTexture> layer = res.layers[key], t = res.panels[key];
+    if (!layer) return nil;
+    if (!t || t.width != layer.width || t.height != layer.height)
+        t = res.panels[key] = [self texture:MTLPixelFormatBGRA8Unorm_sRGB w:layer.width h:layer.height samples:1 mips:YES transient:NO];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+    pass.colorAttachments[0].texture = t;
+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+    [e setRenderPipelineState:_layer];
+    [e setFragmentTexture:layer atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [e endEncoding];
+    if (t.mipmapLevelCount > 1) {
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        [blit generateMipmapsForTexture:t];
+        [blit endEncoding];
     }
-    if (slot < res.targets.count) res.targets[slot] = n;
-    else [res.targets addObject:n];
-    return n;
-}
-
-- (id<MTLRenderCommandEncoder>)pass:(id<MTLTexture>)to load:(MTLLoadAction)load pipe:(id<MTLRenderPipelineState>)p buffer:(id<MTLCommandBuffer>)cb {
-    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor new];
-    rp.colorAttachments[0].texture = to;
-    rp.colorAttachments[0].loadAction = load;
-    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-    [e setRenderPipelineState:p];
-    return e;
-}
-
-static Inst3 instance(const float *m, const float *col, float alpha, float rough, float metal, float emissive, float flags) {
-    Inst3 i;
-    i.r0 = simd_make_float4(m[0], m[3], m[6], m[9]);
-    i.r1 = simd_make_float4(m[1], m[4], m[7], m[10]);
-    i.r2 = simd_make_float4(m[2], m[5], m[8], m[11]);
-    i.col = linear4(col, alpha);
-    i.mat = simd_make_float4(rough, metal, emissive, flags);
-    i.more = 0;
-    return i;
-}
-
-// The inward-facing sides of what the camera sees, as planes; a point is inside where every dot product is positive.
-// For the sun, the fifth is behind it, where things still cast shadows, so `seen` can leave that one out.
-static void sidesOf(simd_float4x4 vp, simd_float4 out[5]) {
-    simd_float4x4 r = simd_transpose(vp);
-    simd_float4 raw[5] = {r.columns[3] + r.columns[0], r.columns[3] - r.columns[0], r.columns[3] + r.columns[1], r.columns[3] - r.columns[1], r.columns[2]};
-    for (int k = 0; k < 5; k++) out[k] = raw[k] / simd_length(raw[k].xyz);
-}
-static BOOL seen(const simd_float4 *sides, int n, simd_float3 at, float radius) {
-    for (int k = 0; k < n; k++)
-        if (simd_dot(sides[k].xyz, at) + sides[k].w < -radius) return NO;
-    return YES;
-}
-// Which cameras miss this instance: 1 for the viewer, 2 and 4 for the near and wide shadow maps.
-static float missing(const simd_float4 (*sides)[5], const Mesh *m, const Inst3 *i) {
-    simd_float4 p = simd_make_float4(m->bounds.xyz, 1);
-    simd_float3 x = simd_make_float3(i->r0.x, i->r1.x, i->r2.x), y = simd_make_float3(i->r0.y, i->r1.y, i->r2.y), z = simd_make_float3(i->r0.z, i->r1.z, i->r2.z);
-    float grow = simd_max(simd_length(x), simd_max(simd_length(y), simd_length(z)));
-    simd_float3 at = simd_make_float3(simd_dot(i->r0, p), simd_dot(i->r1, p), simd_dot(i->r2, p));
-    float r = m->bounds.w * grow * 1.1f;
-    return (seen(sides[0], 5, at, r) ? 0 : 1) + (seen(sides[1], 4, at, r) ? 0 : 2) + (seen(sides[2], 4, at, r) ? 0 : 4);
-}
-
-typedef struct { __unsafe_unretained id thing; float depth; Inst3 inst; BOOL panel; } Drawn;
-
-// Picks the shader for a shape's surface and gives it what only that shape has.
-- (void)surface:(Mesh *)m encoder:(id<MTLRenderCommandEncoder>)e {
-    [e setRenderPipelineState:m->skin ? _model : _mesh];
-    if (!m->skin) return;
-    [e setVertexBuffer:m->skin offset:0 atIndex:4];
-    [e setFragmentTexture:m->tex ?: _white atIndex:0];
+    return t;
 }
 
 - (id<MTLTexture>)scene:(const Commands *)c args:(const float *)a from:(size_t)i to:(size_t)end pw:(NSUInteger)pw ph:(NSUInteger)ph
-              resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb {
+              resources:(ViewResources *)res {
     if (pw < 8 || ph < 8) return nil;
-    pw = MIN(pw, 8192);
-    ph = MIN(ph, 8192);
-    // A panel samples a layer still being encoded on this command buffer.
-    // Composite that scene on Metal, where the layer is immediately available.
-    BOOL useBevy = _bevy != NULL;
-    for (size_t j = i; useBevy && j + 1 < end; j += 2 + (size_t)c->words[j + 1]) {
-        if ((int)c->words[j] == OP_PANEL) useBevy = NO;
-    }
     BevyStream stream = {c->words + i, end - i, c->text, c->textCount, res.directory.fileSystemRepresentation};
-    SceneTargets *t = useBevy ? nil : [self sceneTargets:pw h:ph resources:res];
-    NSMutableData *items = useBevy ? [NSMutableData dataWithCapacity:1024 * sizeof(BevyItem)] : nil;
-    const float *cam = a + 6, *sun = a + 17, *sky = a + 24, *fx = a + 34;
-    simd_float3 eye = vec3(cam), at = vec3(cam + 3), up = vec3(cam + 6);
-    float n = MAX(fx[4], 1e-3f), f = MAX(fx[5], n * 2);
-    Scene3 sc;
-    simd_float4x4 proj = perspective(cam[9], (float)pw / ph, n, f);
-    if (cam[10] != 0) { // slide the picture sideways or up without changing perspective
-        proj.columns[2].x = cam[10];
-    }
-    sc.view_proj = simd_mul(proj, look(eye, at, up));
-    sc.inv_view_proj = simd_inverse(sc.view_proj);
-    simd_float3 l = simd_normalize(vec3(sun));
-    simd_float3 focus = vec3(fx + 6);
-    float reach = MAX(fx[9], 0.1f), texel = 2 * reach / (useBevy ? kShadow : t->shadow.width);
-    simd_float4x4 sunView = look(focus + l * reach * 3, focus, fabsf(l.y) > 0.98f ? simd_make_float3(0, 0, 1) : simd_make_float3(0, 1, 0));
-    // Lock the shadow grid to whole texels so shadows do not shimmer while the focus moves.
-    sunView.columns[3].x = roundf(sunView.columns[3].x / texel) * texel;
-    sunView.columns[3].y = roundf(sunView.columns[3].y / texel) * texel;
-    sc.sun_proj = simd_mul(orthographic(reach, 0.01f, reach * 6), sunView);
-    simd_float4x4 farView = look(focus + l * reach * kWider * 3, focus, fabsf(l.y) > 0.98f ? simd_make_float3(0, 0, 1) : simd_make_float3(0, 1, 0));
-    float coarse = texel * kWider * 2;
-    farView.columns[3].x = roundf(farView.columns[3].x / coarse) * coarse;
-    farView.columns[3].y = roundf(farView.columns[3].y / coarse) * coarse;
-    sc.far_proj = simd_mul(orthographic(reach * kWider, 0.01f, reach * kWider * 6), farView);
-    sc.eye = simd_make_float4(eye, fx[16]);
-    sc.sun_dir = simd_make_float4(l, texel);
-    sc.sun_col = linear4(sun + 3, 0) * sun[6];
-    sc.sun_col.w = MAX(fx[10], 0);
-    sc.sky = linear4(sky, sky[9]);
-    sc.horizon = linear4(sky + 3, fx[0]);
-    sc.ground = linear4(sky + 6, 0);
-    sc.view_size = simd_make_float4(pw, ph, 1.0f / pw, 1.0f / ph);
-    sc.params = simd_make_float4(n, f, fx[11], fx[12]);
-    sc.lens = simd_make_float4(fx[14] * 0.5f * ph / CANVAS_H, MAX(fx[15], n), fx[17], 0);
-    BOOL clear = fx[3] > 0.5f;
-
-    NSMutableDictionary<NSValue *, NSMutableData *> *solid = [NSMutableDictionary new];
-    NSMutableArray *order = [NSMutableArray new], *keep = [NSMutableArray new];
-    NSMutableData *late = [NSMutableData new];
-    Light3 lights[16];
-    int nl = 0;
-    const float *grass = NULL;
-    simd_float4 sides[3][5];
-    sidesOf(sc.view_proj, sides[0]);
-    sidesOf(sc.sun_proj, sides[1]);
-    sidesOf(sc.far_proj, sides[2]);
-    const simd_float4(*sides_p)[5] = sides; // blocks cannot capture arrays
-    void (^add)(Mesh *, Inst3) = ^(Mesh *m, Inst3 inst) {
-        inst.more.w = missing(sides_p, m, &inst);
-        if (items) {
-            // Keep off-camera casters inside the shadow volumes. Hold the
-            // mesh until Rust finishes borrowing its vertex/index buffers.
-            if ((int)inst.more.w == 7 || (((int)inst.more.w & 1) && ((int)inst.mat.w & 1))) return;
-            if (!m->bevyID) m->bevyID = ++self->_meshSerial;
-            BevyItem item = {
-                .id = m->bevyID, .vertices = m->verts.contents,
-                .indices = m->index.contents, .vertexCount = m->verts.length / 24, .indexCount = m->count
-            };
-            static_assert(sizeof(BevyItem) - offsetof(BevyItem, rows) == sizeof(Inst3));
-            memcpy((uint8_t *)&item + offsetof(BevyItem, rows), &inst, sizeof inst);
-            [items appendBytes:&item length:sizeof item];
-            [keep addObject:m];
-            return;
-        }
-        if (inst.col.w < 0.999f) {
-            Drawn d = {.thing = m, .inst = inst};
-            d.depth = simd_length(simd_make_float3(inst.r0.w, inst.r1.w, inst.r2.w) - eye);
-            if (inst.col.w > 0.002f && !((int)inst.more.w & 1)) {
-                [late appendBytes:&d length:sizeof d];
-                [keep addObject:m]; // `late` does not hold on to it
-            }
-            return;
-        }
-        NSValue *key = [NSValue valueWithNonretainedObject:m];
-        if (!solid[key]) {
-            solid[key] = [NSMutableData new];
-            [order addObject:m];
-        }
-        [solid[key] appendBytes:&inst length:sizeof inst];
-    };
+    NSMutableData *items = [NSMutableData new], *panels = [NSMutableData new];
+    id<MTLCommandBuffer> convert = nil;
+    // A text cache eviction must not invalidate a buffer during the call.
+    __attribute__((objc_precise_lifetime)) NSMutableArray *keep = [NSMutableArray new];
     while (i + 1 < end) {
         int op = (int)c->words[i];
-        size_t nargs = (size_t)c->words[i + 1];
+        size_t n = (size_t)c->words[i + 1];
         const float *b = c->words + i + 2;
-        if (i + 2 + nargs > end) break;
-        i += 2 + nargs;
-        if (op == OP_MESHDATA) {
-            res.meshes[@((uint32_t)b[0])] = [self mesh:b];
-        } else if (op == OP_LIGHT && nl < 16) {
-            lights[nl].pos = simd_make_float4(b[0], b[1], b[2], b[3]);
-            lights[nl++].col = linear4(b + 4, 0) * b[7];
-        } else if (op == OP_MESH) {
-            Mesh *m = res.meshes[@((uint32_t)b[0])];
-            Inst3 inst = instance(b + 1, b + 13, b[16], b[17], b[18], b[19], b[20]);
-            inst.more = simd_make_float4(b[21], b[22], b[23], 0);
-            if (m) add(m, inst);
-        } else if (op == OP_MODEL && !useBevy) {
-            NSString *part = StageString(c, b[21], b[22]);
-            for (Mesh *m in [self model:StageString(c, b[19], b[20]) part:part resources:res]) {
-                float at[12];
-                memcpy(at, b, sizeof at);
-                if (part.length == 0) { // the whole file, each part where it stands
-                    simd_float4x4 w = {{simd_make_float4(vec3(b), 0), simd_make_float4(vec3(b + 3), 0), simd_make_float4(vec3(b + 6), 0), simd_make_float4(vec3(b + 9), 1)}};
-                    w = simd_mul(w, m->rest);
-                    for (int k = 0; k < 12; k++) at[k] = w.columns[k / 3][k % 3];
-                }
-                Inst3 inst = instance(at, b + 12, b[15], m->rough, m->metal, m->glow + b[18], b[16]);
-                inst.col *= m->color;
-                inst.more = simd_make_float4(0, b[17], m->coat, 0);
-                add(m, inst);
+        if (n > end - i - 2) break;
+        i += 2 + n;
+        Mesh *m = nil;
+        if (op == OP_MESHDATA && n >= 3) {
+            res.meshes[@((uint32_t)b[0])] = [self mesh:b count:n];
+        } else if (op == OP_PANEL && n == 15) {
+            uint32_t key = (uint32_t)b[12];
+            if (!convert) convert = [_queue commandBuffer];
+            id<MTLTexture> t = [self panel:@(key) resources:res buffer:convert];
+            if (t) {
+                BevyPanel panel = {key, (__bridge void *)t};
+                [panels appendBytes:&panel length:sizeof panel];
             }
-        } else if (op == OP_GRASS) {
-            grass = b;
-        } else if (op == OP_TEXT3) {
-            Mesh *m = [self text3:StageString(c, b[23], b[24]) font:StageString(c, b[25], b[26]) weight:b[21] depth:b[20] align:(int)b[22]];
-            if (!m) continue;
-            [keep addObject:m];
-            add(m, instance(b, b + 12, b[15], b[16], b[17], b[18], b[19]));
-        } else if (op == OP_PANEL) {
-            id<MTLTexture> tex = res.layers[@((uint32_t)b[12])];
-            float col[3] = {1, 1, 1};
-            if (!tex) continue;
-            Drawn d = {.thing = tex, .panel = YES, .inst = instance(b, col, b[13], 1, 0, b[14], 0)};
-            d.depth = simd_length(simd_make_float3(d.inst.r0.w, d.inst.r1.w, d.inst.r2.w) - eye);
-            [late appendBytes:&d length:sizeof d];
+        } else if (op == OP_MESH && n == 24) {
+            m = res.meshes[@((uint32_t)b[0])];
+            b++; // Skip the mesh id. The remaining fields match OP_TEXT3.
+        } else if (op == OP_TEXT3 && n == 27) {
+            m = [self text3:StageString(c, b[23], b[24]) font:StageString(c, b[25], b[26]) weight:b[21] depth:b[20] align:(int)b[22]];
         }
+        if (!m) continue;
+        [keep addObject:m];
+        BevyItem item = {
+            .id = m->serial, .vertices = m->vertices.bytes, .indices = m->indices.bytes,
+            .vertexCount = m->vertices.length / 24, .indexCount = m->indices.length / 4,
+        };
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 4; col++) item.rows[row][col] = b[col * 3 + row];
+        simd_float4 color = linear4(b + 12, b[15]);
+        memcpy(item.color, &color, sizeof color);
+        memcpy(item.material, b + 16, sizeof item.material);
+        if (op == OP_MESH) memcpy(item.extra, b + 20, 3 * sizeof(float));
+        [items appendBytes:&item length:sizeof item];
     }
-    if (useBevy) {
-        uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
-        return (__bridge id<MTLTexture>)_bevy(slot, (uint32_t)pw, (uint32_t)ph, a,
-            items.bytes, items.length / sizeof(BevyItem), &stream);
-    }
-    sc.ground.w = nl;
-
-    NSMutableData *all = [NSMutableData new];
-    NSMutableArray<NSNumber *> *starts = [NSMutableArray new];
-    for (Mesh *m in order) {
-        [starts addObject:@(all.length / sizeof(Inst3))];
-        [all appendData:solid[[NSValue valueWithNonretainedObject:m]]];
-    }
-    NSUInteger lateStart = all.length / sizeof(Inst3), lateCount = late.length / sizeof(Drawn);
-    Drawn *ld = late.mutableBytes;
-    qsort_b(ld, lateCount, sizeof(Drawn), ^int(const void *x, const void *y) {
-        float p = ((const Drawn *)x)->depth, q = ((const Drawn *)y)->depth;
-        return p < q ? 1 : p > q ? -1 : 0;
-    });
-    for (NSUInteger k = 0; k < lateCount; k++) [all appendBytes:&ld[k].inst length:sizeof(Inst3)];
-    id<MTLBuffer> ib = [_device newBufferWithLength:MAX(all.length, sizeof(Inst3)) options:0];
-    memcpy(ib.contents, all.bytes, all.length);
-
-    // Draws the solid shapes that `wanted` picks, as runs of neighbouring instances.
-    void (^solids)(id<MTLRenderCommandEncoder>, BOOL, BOOL (^)(const Inst3 *)) = ^(id<MTLRenderCommandEncoder> e, BOOL shaded, BOOL (^wanted)(const Inst3 *)) {
-        const Inst3 *insts = ib.contents;
-        for (NSUInteger k = 0; k < order.count; k++) {
-            Mesh *m = order[k];
-            NSUInteger p = starts[k].unsignedIntegerValue, stop = k + 1 < order.count ? starts[k + 1].unsignedIntegerValue : lateStart;
-            if (shaded) [self surface:m encoder:e];
-            [e setVertexBuffer:m->verts offset:0 atIndex:0];
-            while (p < stop) {
-                if (!wanted(insts + p)) { p++; continue; }
-                NSUInteger q = p;
-                while (q < stop && wanted(insts + q)) q++;
-                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m->count indexType:MTLIndexTypeUInt32 indexBuffer:m->index
-                       indexBufferOffset:0 instanceCount:q - p baseVertex:0 baseInstance:p];
-                p = q;
-            }
-        }
-    };
-    BOOL (^visible)(const Inst3 *) = ^BOOL(const Inst3 *x) { return !((int)x->more.w & 1); };
-    void (^depthPass)(id<MTLTexture>, id<MTLRenderPipelineState>, BOOL (^)(const Inst3 *)) = ^(id<MTLTexture> to, id<MTLRenderPipelineState> pipe, BOOL (^wanted)(const Inst3 *)) {
-        MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor new];
-        rp.depthAttachment.texture = to;
-        rp.depthAttachment.loadAction = MTLLoadActionClear;
-        rp.depthAttachment.storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-        [e setRenderPipelineState:pipe];
-        [e setDepthStencilState:self->_depthWrite];
-        if (to != t->depth) [e setDepthClipMode:MTLDepthClipModeClamp];
-        [e setVertexBuffer:ib offset:0 atIndex:1];
-        [e setVertexBytes:&sc length:sizeof sc atIndex:2];
-        solids(e, NO, wanted);
-        [e endEncoding];
-    };
-    depthPass(t->shadow, _shadowPipe, ^BOOL(const Inst3 *x) { return !((int)x->mat.w & 1) && !((int)x->more.w & 2); });
-    depthPass(t->wide, _farShadow, ^BOOL(const Inst3 *x) { return !((int)x->mat.w & 1) && !((int)x->more.w & 4); });
-
-    // What the camera sees, as depth alone. Creases are found in it before anything is lit.
-    BOOL creased = fx[12] > 0, blurred = sc.lens.x > 0.3f;
-    if (creased || blurred) depthPass(t->depth, _depth, visible);
-    id<MTLRenderCommandEncoder> e;
-    id<MTLTexture> ao = _white;
-    if (creased) {
-        e = [self pass:t->ao load:MTLLoadActionDontCare pipe:_ao buffer:cb];
-        [e setFragmentBytes:&sc length:sizeof sc atIndex:0];
-        [e setFragmentTexture:t->depth atIndex:0];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [e endEncoding];
-        e = [self pass:t->aoBlur load:MTLLoadActionDontCare pipe:_aoBlur buffer:cb];
-        [e setFragmentBytes:&sc length:sizeof sc atIndex:0];
-        [e setFragmentTexture:t->ao atIndex:0];
-        [e setFragmentTexture:t->depth atIndex:1];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [e endEncoding];
-        ao = t->aoBlur;
-    }
-
-    // Grass is too small to see from high up, so it shrinks away as the camera climbs.
-    float lush = grass ? 1 - simd_smoothstep(22.0f, 60.0f, eye.y - grass[0]) : 0;
-    const float zoom = simd_clamp(0.6f / cam[9], 0.8f, 3.0f), rings[4] = {0, 13 * zoom, 38 * zoom, 130 * zoom};
-    simd_float4 area = simd_make_float4(eye.x, eye.z, rings[3], 0);
-    if (lush > 0) {
-        MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor new];
-        rp.colorAttachments[0].texture = t->bare;
-        rp.colorAttachments[0].loadAction = MTLLoadActionClear;
-        rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-        e = [cb renderCommandEncoderWithDescriptor:rp];
-        [e setRenderPipelineState:_barePipe];
-        [e setVertexBuffer:ib offset:0 atIndex:1];
-        [e setVertexBytes:&area length:sizeof area atIndex:2];
-        solids(e, NO, ^BOOL(const Inst3 *x) { return ((int)x->mat.w & 8) != 0; });
-        [e endEncoding];
-    }
-
-    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor new];
-    rp.colorAttachments[0].texture = t->color;
-    rp.colorAttachments[0].resolveTexture = t->hdr;
-    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
-    rp.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-    rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-    rp.depthAttachment.texture = t->zbuf;
-    rp.depthAttachment.loadAction = MTLLoadActionClear;
-    rp.depthAttachment.storeAction = MTLStoreActionDontCare;
-    e = [cb renderCommandEncoderWithDescriptor:rp];
-    [e setVertexBuffer:ib offset:0 atIndex:1];
-    [e setVertexBytes:&sc length:sizeof sc atIndex:2];
-    [e setFragmentBuffer:ib offset:0 atIndex:1];
-    [e setFragmentBytes:&sc length:sizeof sc atIndex:2];
-    [e setFragmentBytes:lights length:sizeof lights atIndex:3];
-    [e setFragmentTexture:t->shadow atIndex:1];
-    [e setFragmentTexture:t->wide atIndex:2];
-    [e setFragmentTexture:ao atIndex:3];
-    [e setDepthStencilState:_depthWrite];
-    [e setFrontFacingWinding:MTLWindingCounterClockwise];
-    solids(e, YES, visible);
-    if (lush > 0) {
-        [e setRenderPipelineState:_grass];
-        [e setVertexTexture:t->shadow atIndex:1];
-        [e setVertexTexture:t->wide atIndex:2];
-        [e setVertexTexture:t->bare atIndex:3];
-        const float gaps[3] = {0.06f * zoom, 0.17f * zoom, 0.5f * zoom};
-        const int side = 32, rows[3] = {4, 3, 2};
-        Blades b = {.col = linear4(grass + 2, 0), .area = area};
-        for (int k = 0; k < 3; k++) {
-            float gap = gaps[k], tile = gap * side, out = rings[k + 1] / 0.8f; // each ring fades out while the next fades in
-            if (k == 2) out = rings[3];
-            b.shape = simd_make_float4(grass[1] * (1 + 0.25f * k), 0.011f * (1 + k), grass[0], fx[16]);
-            b.col.w = rows[k];
-            b.ring = simd_make_float4(k ? rings[k] / 0.8f : 0, out, 2 * tanf(cam[9] * 0.5f) / ph, lush);
-            int x0 = floorf((eye.x - out) / tile), x1 = ceilf((eye.x + out) / tile), z0 = floorf((eye.z - out) / tile), z1 = ceilf((eye.z + out) / tile);
-            for (int z = z0; z <= z1; z++)
-                for (int x = x0; x <= x1; x++) {
-                    simd_float2 mid = simd_make_float2(x * tile, z * tile);
-                    float away = simd_length(mid - simd_make_float2(eye.x, eye.z)), wide = tile * 0.75f + grass[1];
-                    if (away - wide > out || (k && away + wide < rings[k])) continue;
-                    if (!seen(sides[0], 5, simd_make_float3(mid.x, grass[0], mid.y), wide)) continue;
-                    b.middle = simd_make_float4(mid, gap, side);
-                    [e setVertexBytes:&b length:sizeof b atIndex:0];
-                    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:rows[k] * 2 - 1 instanceCount:side * side];
-                }
-        }
-    }
-    if (!clear) {
-        [e setDepthStencilState:_depthRead];
-        [e setRenderPipelineState:_sky];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-    }
-    [e setDepthStencilState:_depthRead];
-    for (NSUInteger k = 0; k < lateCount; k++) {
-        if (ld[k].panel) {
-            [e setRenderPipelineState:_panel];
-            [e setFragmentTexture:ld[k].thing atIndex:0];
-            [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:1 baseInstance:lateStart + k];
-        } else {
-            Mesh *m = ld[k].thing;
-            [self surface:m encoder:e];
-            [e setCullMode:MTLCullModeBack];
-            [e setVertexBuffer:m->verts offset:0 atIndex:0];
-            [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m->count indexType:MTLIndexTypeUInt32 indexBuffer:m->index
-                   indexBufferOffset:0 instanceCount:1 baseVertex:0 baseInstance:lateStart + k];
-            [e setCullMode:MTLCullModeNone];
-        }
-    }
-    [e endEncoding];
-
-    id<MTLTexture> lens = _black;
-    if (blurred) {
-        e = [self pass:t->lens load:MTLLoadActionDontCare pipe:_lens buffer:cb];
-        [e setFragmentBytes:&sc length:sizeof sc atIndex:0];
-        [e setFragmentTexture:t->hdr atIndex:0];
-        [e setFragmentTexture:t->depth atIndex:1];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [e endEncoding];
-        lens = t->lens;
-    }
-    id<MTLTexture> bloom = _black;
-    if (fx[2] > 0) {
-        for (int k = 0; k < kBloom; k++) {
-            e = [self pass:t->down[k] load:MTLLoadActionDontCare pipe:k ? _down : _bright buffer:cb];
-            [e setFragmentTexture:k ? t->down[k - 1] : t->hdr atIndex:0];
-            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-            [e endEncoding];
-        }
-        for (int k = kBloom - 1; k > 0; k--) {
-            e = [self pass:t->down[k - 1] load:MTLLoadActionLoad pipe:_up buffer:cb];
-            [e setFragmentTexture:t->down[k] atIndex:0];
-            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-            [e endEncoding];
-        }
-        bloom = t->down[0];
-    }
-    simd_float4 post = simd_make_float4(fx[1], fx[2], fx[13], 0);
-    e = [self pass:t->out load:MTLLoadActionDontCare pipe:_post buffer:cb];
-    [e setFragmentBytes:&post length:sizeof post atIndex:0];
-    [e setFragmentTexture:t->hdr atIndex:0];
-    [e setFragmentTexture:lens atIndex:1];
-    [e setFragmentTexture:bloom atIndex:2];
-    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-    [e endEncoding];
-    return t->out;
+    [convert commit];
+    stream.panels = panels.bytes;
+    stream.panelCount = panels.length / sizeof(BevyPanel);
+    uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
+    return (__bridge id<MTLTexture>)_bevy(slot, MIN(pw, 8192), MIN(ph, 8192), a,
+        items.bytes, items.length / sizeof(BevyItem), &stream);
 }
 @end

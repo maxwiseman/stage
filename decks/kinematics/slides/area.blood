@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn area_slide() -> stage.Slide<State> {
-    stage.Slide { key: "area", title: "Distance is an area", draw: area_words, ui: .Some(area_ui), scene: .Some(stage.Scene { tick: area_tick, shot: area_shot, set: area_set }), notes: """
+    stage.Slide { key: "area", title: "Distance is an area", draw: area_words, ui: .Some(area_ui), scene: .Some(stage.Scene { tick: area_tick, shot: area_shot, set: area_set, physics: .Some(area_physics) }), notes: """
         At a steady velocity, displacement is velocity times time. On the graph that is a rectangle, height times width.
 
         Now add acceleration. The extra is a triangle: base t, height at, and half of base times height. That is where the ½ comes from.
@@ -14,12 +14,19 @@ fn area_slide() -> stage.Slide<State> {
 @derive(Copy) @repr(C)
 pub struct Area { pub v0: f32 = 6.0, pub a: f32 = 2.0, pub t: f32 = 4.0 }
 
-fn area_tick(mut st: State, in: stage.Input, begin: bool) { if begin { st.area = Area {} } }
+fn area_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.area = Area {} }
+    let p = st.area
+    drive_line(mut st.area_body, in, "kinematics/area", p.t, Line { v0: p.v0, a: p.a })
+}
+
+fn area_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.area_body.submit(mut g, "kinematics/area")
+}
 fn area_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(5.0) + 34.0, 86.0, 0.62) }
 fn area_set(st: State, mut s: stage.Space) {
     let z0 = spot(5.0)
-    let p = st.area
-    let x = Line { v0: p.v0, a: p.a }.x(p.t)
+    let x = st.area_body.at.x
     ticks(mut s, 0.0, z0, z0 + 70.0, 10.0)
     car(mut s, 0.0, 0.0, z0 + x, 0.0, x, "red")
 }

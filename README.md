@@ -1,75 +1,156 @@
 # Stage
 
-Presentations that are programs. A deck is a small [Blood](https://github.com/anomalyco/blood) package that draws every frame itself, so a slide can be a picture, a simulation, or a whole game. There is no editor: AI writes the slides, and edits appear while you present.
+Stage lets you build interactive presentations in [Blood](https://github.com/anomalyco/blood) and run them on macOS or in a browser. Each deck is a program that draws every frame. A slide can be a live experiment, a game, or a calculation you can rewind.
+
+Try the [Inertia deck](decks/inertia). Ask the room what will happen to the duck when the truck stops, then press **Brake**. If someone asks whether a rubber mat would help, you can [add that experiment mid-talk](#slides-from-a-live-agent).
+
+![Stage on macOS showing the braking experiment, presenter notes, the next slide and a proposed experiment with more friction](docs/media/presenter.webp)
+
+**[Watch the live slide demo](docs/media/live-slide.mp4)** · 33 seconds · MP4 · 5.8 MB
+
+A scripted agent offers a follow-up experiment, “What if the truck speeds up?” The presenter accepts and runs it. This clip from an earlier build fast-forwards through the wait.
+
+[Run on macOS](#run-it-on-macos) · [Browse the decks](#example-decks) · [Run in a browser](#run-a-deck-in-a-browser) · [Write a deck](#how-a-deck-works)
 
 ## Run it on macOS
 
-You need an Apple silicon Mac with macOS 26 or later, Xcode's command line tools, and Blood 0.0.19. Inertia also needs Rust and Cargo to build its shared Avian physics engine on the first launch.
+You need an Apple silicon Mac with macOS 26 or later, Xcode Command Line Tools, Blood 0.0.19, and Rust with Cargo. Run this command from the repository root.
 
 ```sh
 ./stage present decks/inertia
 ```
 
-For [Behind a black hole](decks/lensing/README.md), run `./stage present decks/lensing`. Aim a light ray, line up a star to make an Einstein ring, and tilt a disk of glowing gas to see its far side.
+The first launch builds the Bevy renderer and Avian physics engine. Later launches reuse the build. Press **Space** to reach the braking experiment on slide 2. On slide 4, drag the time slider to watch the same turn from two cameras.
 
-With a second screen, the slides go full screen there and the presenter view stays with you.
+Press **⌘P** for the presenter window shown above. With a second display, Stage puts the audience view there full screen and keeps your notes, timer, previews and suggestions on your Mac.
 
 | Key | What it does |
 | --- | --- |
-| Space, Return, Page Down, → | Next slide |
-| Page Up, Delete, ← | Previous slide |
-| Return, in the presenter window | Accepts a waiting suggestion |
-| Esc | Cancels a waiting suggestion, or leaves full screen |
+| Space, Return, Page Down, →, ↓ | Next slide |
+| Page Up, Delete, ←, ↑ | Previous slide |
+| Return / Esc in the focused presenter window | Accept / cancel a waiting suggestion |
+| Esc in full screen | Leave full screen |
+| A / D in Inertia’s driving game | Steer left / right |
 
-The arrow keys always change slides. Games use other keys: the driving game steers with A and D.
+## Example decks
 
-3D scenes get a little coarser when the graphics chip cannot keep up with the screen, so a talk stays smooth. Words and controls stay sharp.
+Pass any [deck folder](decks) to `./stage present` or `./stage web`. For example, `./stage present decks/lensing` opens *Behind a black hole*. Select a screenshot to see it at full size.
 
-## Try Inertia with Bevy
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/media/lensing.webp"><img src="docs/media/lensing.webp" alt="Light from the blue far side of a disk curves above and below a black hole"></a>
+      <br><a href="decks/lensing"><strong>Behind a black hole</strong></a> · Slide&nbsp;7<br>
+      Tilt the disk. Press B to see where the blue arch goes when light travels straight.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/media/inertia.webp"><img src="docs/media/inertia.webp" alt="Two synchronized views show the truck turning while the duck continues straight ahead"></a>
+      <br><a href="decks/inertia"><strong>Inertia</strong></a> · Slide&nbsp;4<br>
+      Add sides to the truck and replay the turn. Does the duck still go straight?
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <a href="docs/media/circular.webp"><img src="docs/media/circular.webp" alt="A Ferris wheel beside a lap timer and a slider for seconds per revolution"></a>
+      <br><a href="decks/circular"><strong>Circular motion</strong></a> · Slide&nbsp;2<br>
+      Halve the lap time. How fast does each cabin move now?
+    </td>
+    <td valign="top">
+      <a href="docs/media/kinematics.webp"><img src="docs/media/kinematics.webp" alt="A ball arcs toward a target 30 meters away with controls for launch speed and angle"></a>
+      <br><a href="decks/kinematics"><strong>Kinematics</strong></a> · Slide&nbsp;13<br>
+      Pick a speed and angle to hit a target 30 meters away.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <a href="docs/media/calculus-forge.webp"><img src="docs/media/calculus-forge.webp" alt="Two points on a distance graph define a red line with a slope of 7.4 meters per second"></a>
+      <br><a href="decks/calculus_forge"><strong>Calculus in motion (red)</strong></a> · Slide&nbsp;4<br>
+      Shrink the time gap to turn the secant line into a tangent.
+    </td>
+    <td valign="top">
+      <a href="docs/media/calculus.webp"><img src="docs/media/calculus.webp" alt="A four-step derivation of the derivative of t squared with matching terms crossed out"></a>
+      <br><a href="decks/calculus"><strong>Calculus in motion</strong></a> · Slide&nbsp;5<br>
+      Rewind the calculation to see which terms cancel.
+    </td>
+  </tr>
+</table>
 
-With Rust and Cargo installed on the same Mac, run the experimental 3D renderer with the existing deck.
+## How a deck works
 
-```sh
-./stage-bevy present decks/inertia
-./stage-bevy shot decks/inertia /tmp/bevy.png "go stop, wait 2, use brake, wait 1"
-./tools/check-bevy.sh
-```
+Write slides in source files, by hand or with a coding agent. Stage calls `deck_frame` with the latest input and the deck’s state. The deck decides what to draw and how to move between slides. For example, [Inertia](decks/inertia) treats slides as places in one 3D world.
 
-The first build compiles Bevy. The check saves frames from all eight slides in a fresh folder under `.stage/`. Set `STAGE_BEVY_STATS=1` when presenting to log the audience frame rate and the resolution scale of the 3D scene. Run `./stage` for the original renderer.
+1. [`deck.blood`](decks/inertia/deck.blood) keeps the current slide, camera and experiments in memory between frames.
+2. [`order.blood`](decks/inertia/order.blood) puts the braking experiment second in the talk.
+3. [`slides/stop.blood`](decks/inertia/slides/stop.blood) defines the **Brake** button, the truck’s motion, the camera shot and the presenter notes.
+4. [`direct.blood`](decks/inertia/direct.blood) moves the camera between scenes, even if you press Next halfway through a flight.
 
-On macOS Bevy renders each 3D view into a texture on the same Metal queue as Stage. AppKit handles the windows, presenter view and native controls. A scene containing a slide panel uses Metal to read the layer as it is drawn.
+**Edit while presenting.** Add a file under `slides/` and its function call in `order.blood`. Both players rebuild in the background. Keep existing slide keys stable and append new fields to the end of the state struct so the talk and simulation can continue where they were. An incompatible layout resets the simulation. A failed build leaves the last working version on screen.
+
+See the [deck authoring guide](AGENTS.md) for the package layout and [Stage SDK](sdk) for drawing, input, motion and physics.
 
 ## Run a deck in a browser
 
-The browser runs the deck and engine locally. Build on a machine with Blood 0.0.19, its pinned packages, wasm-ld, Python 3.9+, Rust and Cargo. The first build compiles Bevy and can take several minutes. The CLI version must match the pinned wasm-bindgen crate.
+The web player runs the audience view locally in a WebGL 2 browser. The two-window presenter, suggestion review and native Liquid Glass controls are available on macOS.
+
+To build the web player, install Blood 0.0.19, `wasm-ld`, Python 3.9+, Rust and Cargo. Fetch the [pinned packages](package.lock) and install the matching WebAssembly tools once.
 
 ```sh
+blood pkg fetch
 rustup target add wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130 --bin wasm-bindgen
+```
+
+Start the server from the repository root. The first build compiles Bevy and can take several minutes.
+
+```sh
 ./stage web decks/inertia
 ```
 
 Open [the local player](http://127.0.0.1:8764/) in a WebGL 2 browser. Use the arrow keys, Space or the on-screen arrows. Press Ctrl-C in the terminal to stop the server. Use `--port 8766` for another talk.
 
-**Add a slide while presenting.** Save its function in `slides/` and add its call in `order.blood`. Keep the existing slide keys and append any new fields to the end of the state struct. The server watches the deck, SDK and assets, compiles in a clean directory and publishes each successful build. The browser tries the new module with the latest state and switches without reloading the page. The new slide becomes available in the running order. You decide when to advance. Check the terminal for build errors and the browser console for rejected updates. Incompatible state layouts start fresh. Changes to the engine or player itself require restarting the server and refreshing the page.
+The server watches the deck, SDK and assets. It builds each change in a clean directory and the browser applies successful updates without reloading the page. Check the terminal for build errors and the browser console for rejected updates. Restart the server and refresh the page after changing the engine or player itself.
 
-**Export a snapshot.** The result is a static directory. Serve it over HTTP or HTTPS with the `.wasm` MIME type `application/wasm`. Use compression for the engine. The browser skips the engine binary for ordinary 2D decks. Use `--out path` for a different directory. A snapshot includes the compiled deck (including notes) and supported assets under its directory, even unused ones. Review them before sharing. TIFF conversion needs macOS sips or ImageMagick.
+### Export a snapshot
+
+Build a static copy and serve it at [localhost on port 8080](http://127.0.0.1:8080/).
 
 ```sh
 ./stage export decks/inertia --web
-node tools/check-web.mjs
 python3 -m http.server 8080 --bind 127.0.0.1 --directory .stage/web-inertia
 ```
 
-The optional Node check drives all eight Inertia slides through both WebAssembly modules. It checks playback speed at impact, heading and arrow alignment, a reversible two-camera replay, a module swap mid-push, and two drives with different outcomes. See [the command comparison](tools/portability/README.md) for the native parity test.
+**Review the export before sharing.** It includes presenter notes and supported assets from the deck directory, even unused ones. Use `--out path` to choose another output folder. TIFF conversion requires macOS `sips` or ImageMagick.
 
-### What the players share
+Serve the directory over HTTP or HTTPS with the MIME type `application/wasm` for `.wasm` files. Enable compression for the engine. The browser skips the engine binary for ordinary 2D decks.
 
-- Blood owns the running order, transitions, state and drawing commands. The browser uses Canvas 2D and HTML controls over a Bevy canvas. The web player is the audience view. The two-window presenter, suggestion review and native Liquid Glass remain on macOS.
-- Bevy on both platforms shares cameras, scene entities, lighting, materials, procedural scenery and the GLB loader. The loader supports triangle geometry, named root parts, vertex colors and material factors. Use the original Metal renderer for embedded texture maps. The browser uses flat world-space text, simplified symbols and glass, and omits depth of field and bloom. Font metrics can vary.
-- All eight Inertia slides use the same [Avian physics plugin](bevy/src/physics.rs) on the web and in both Mac players. The deck supplies routes, controls and cameras. Avian handles moving surfaces, friction, collisions, gravity, applied forces and impulses at 120 Hz. The two-camera slider replays positions recorded by the solver. Presenter thumbnails use still poses.
-- For a deck that needs Avian in the original Mac player, add a line containing `// stage: avian` to its `package.blood`. Use [`g.simulation` and `g.body`](sdk/physics.blood) to give each experiment a clock and stable keys. Read the previous pose via `g.in.motion`. Inertia's [director](decks/inertia/direct.blood) calls each active scene's optional `physics` function after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
-- Use the SDK's `shade` signature and common scalar/vector math for portable effects. The [web adapter](web/shader.js) translates this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Arbitrary Metal code and platform-specific functions require a port. Test effects in both players.
+<details>
+<summary>What the players share and how rendering differs</summary>
+
+- **macOS.** AppKit handles windows and native controls. Stage composites text, 2D graphics and custom shaders on the same Metal queue as Bevy. Bevy samples slide panels directly on the GPU. Stage can lower 3D resolution to keep up with the display while keeping text and controls sharp.
+- **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D and HTML controls over a Bevy canvas. Text in 3D is flat, symbols and glass are simplified, and depth of field and bloom are disabled. Font metrics can vary.
+- **3D scenes.** Both players share Bevy cameras, entities, lighting, materials, procedural scenery and the GLB loader. The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB.
+- **Physics.** All six decks use [Avian](bevy/src/physics.rs) through the [Stage physics API](sdk/physics.blood). Worlds step at 120 Hz, or 1920 Hz for the coaster rail. Inertia records contact and motion for its two-camera replay. Circular uses motors, collisions and orbital gravity. Kinematics and both Calculus decks use seekable trajectories. Lensing uses Avian to advance markers along the light paths calculated by the deck. Presenter thumbnails use still poses.
+- **Simulation state.** Give each experiment a clock and stable keys with [`g.simulation` and `g.body`](sdk/physics.blood). Read the previous pose via `g.in.motion`. Run each active scene’s optional `physics` callback after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
+- **Shaders.** Use the SDK’s `shade` signature and common scalar and vector math. The [web adapter](web/shader.js) translates this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Other Metal code may need a port. Test effects in both players.
+
+</details>
+
+## Slides from a live agent
+
+Try the [scripted demo](tools/demo-agent/agent.py) on macOS with Python 3. It presents a scratch copy of Inertia so the original deck stays intact.
+
+```sh
+tools/demo-agent/run.sh
+```
+
+- **Preview a finished slide.** Go to slide 2 and press **⌘P**. The demo proposes repeating the stop with a rubber mat. Choose **Accept** and advance to compare the two experiments. Later, the mass experiment offers a lighter gold duck.
+- **Request a new slide.** On *Two ways to see it*, the demo offers to show what happens if the duck is glued down. Accept to show progress while the agent works. The new slide replaces the placeholder when ready. If you press **→** to move on, Stage offers the finished slide again later.
+
+The presenter card shows where a suggestion fits in the running order. If you pass every suggested position, Stage offers to put it next. Accepting a finished slide writes it to the deck. To remove it, delete its entry in `order.blood` and its file in `slides/`.
+
+Agents can [use a recipe or write a custom slide](docs/agent-protocol.md#choosing-how-to-build-a-slide). Inertia’s [recipes](decks/inertia/agent.json) expose braking speed, roof friction and duck mass. The demo script works without a microphone or AI service. Stage doesn’t include a listening agent. A paid realtime API may charge while it listens.
+
+**Only connect agents you trust.** Stage runs proposed code on your Mac to generate a preview before you accept it.
 
 ## Animated LaTeX
 
@@ -90,39 +171,27 @@ g.latex(960.0, 540.0, eq_factored(), size: 90.0, color: stage.BLACK,
 
 The equation is centred on the given point by default. Animate a term's `x`, `y`, `scale`, `alpha`, `color` or `cancel` from the slide's own state. For ordinary text, use `g.group` or `g.fade` around `g.text` and `g.cancel` to strike through a rectangle. See [the derivative slide](decks/calculus/slides/rule.blood) and [the SDK](sdk/latex.blood).
 
-## Slides from a live agent
+## Check the player
 
-An agent can connect while you present. It has two ways to add a slide:
-
-- **When it is done.** The agent makes a slide quietly. Once it runs, the presenter view shows it live, with Accept and Cancel.
-- **While you wait.** Someone asks something, and the agent offers to answer with a slide it has not made yet. Accept, and a placeholder comes up with its steps and a progress bar. The slide takes over when it is ready. Press → to carry on instead, and it is suggested again once it is finished.
-
-The agent says which slides its slide could follow. The card says where that puts it, such as "Goes next" or "Goes after slide 4", and this moves along as you do. Past the last of those places, it goes next.
-
-Decks can expose [shortcuts and reusable helpers](docs/agent-protocol.md#choosing-how-to-build-a-slide). Inertia lets the agent suggest a different braking speed, roof friction or duck mass in one message. Stage turns it into a new slide and compiles it in the background. An agent can also combine the deck's Blood helpers or write an entirely new slide with Stage.
-
-The connection is ready, but no listening agent is included. A voice agent built on a paid realtime API will cost money while it listens.
-
-To try both ways with a pretend agent:
+Use `check` to compile a deck and `shot` to render a specific moment without opening a window. This example saves the frame one second after pressing **Brake**.
 
 ```sh
-tools/demo-agent/run.sh
+./stage check decks/inertia
+./stage shot decks/inertia /tmp/brake.png "go stop, wait 2, use brake, wait 1"
 ```
 
-It presents a scratch copy, so your deck stays as it is. Go to slide two to try a grippier roof. Accept and advance to compare the two experiments. “Two ways to see it” offers a custom scene with Duck glued to the truck. “Heavy things are stubborn” suggests a lighter gold duck.
+Open the PNG and check the log for `slide trapped`. A trapped slide can still save the last good frame and exit successfully. Screenshots use the same Bevy renderer as the live player, with simplified controls and glass. Check native controls in `./stage present`.
 
-To take an accepted slide out of a real deck, delete its line in `order.blood` and its file in `slides/`.
-
-Suggested slides are compiled code. The preview runs that code on this Mac before you accept it, so only connect agents you trust.
+- **macOS.** Run `./tools/check-bevy.sh` to capture all eight Inertia slides, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`. Set `STAGE_BEVY_STATS=1` when presenting to log the audience frame rate and 3D resolution scale.
+- **Web and physics.** Run `./tools/check-physics.sh` to export all six decks and exercise the compiled WebAssembly modules. It checks Inertia’s eight slides, including arrow alignment and a reload mid-push, plus the other decks’ trajectories, controls, loop crossings and orbits. See the [native and web comparison](tools/portability/README.md) for the command parity check.
 
 ## Where things are
 
-- `sdk/`: what slides are written with, covering 2D, 3D, motion, input, and native controls
-- `decks/`: the presentations
-- `decks/inertia/models/`: the truck, Duck, trees and houses, and the Blender script that makes them
-- `host/`: the app, the presenter view, and the agent connection
-- `host/native/`: the Metal renderer and AppKit windows
-- `bevy/src/`: shared Rust scenes, geometry, simulation and the native and browser adapters
-- `web/` and `tools/web.py`: the browser player, static export and live rebuild server
-- [AGENTS.md](AGENTS.md): how to write a deck
-- [docs/agent-protocol.md](docs/agent-protocol.md): how a live agent talks to the app
+| Path | Contents |
+| --- | --- |
+| [`decks/`](decks) | Example presentations, including [Inertia’s models and Blender script](decks/inertia/models) |
+| [`sdk/`](sdk) | Drawing, motion, input, controls and physics for [deck authors](AGENTS.md) |
+| [`host/`](host) | macOS player, presenter view and [agent protocol](docs/agent-protocol.md) |
+| [`host/native/`](host/native) | AppKit windows, 2D compositing and the Bevy bridge |
+| [`bevy/src/`](bevy/src) | Shared Rust renderer, simulation and platform adapters |
+| [`web/`](web) and [`tools/web.py`](tools/web.py) | Browser player, static export and live rebuild server |

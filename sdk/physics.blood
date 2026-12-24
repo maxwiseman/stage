@@ -9,14 +9,22 @@ pub struct Motion {
     pub rotation: math.Quat = math.Quat.IDENTITY
 }
 
+/// Free is the constant-acceleration particle used by Trajectory. It has no collider.
 @derive(Copy)
-pub enum Kind { Dynamic, Fixed, Kinematic, Driven }
+pub enum Kind { Dynamic, Fixed, Kinematic, Driven, Free }
 
 pub struct Body {
     pub kind: Kind = .Dynamic
     /// A positive radius selects a sphere. Otherwise use a box with these full dimensions.
     pub radius: f32 = 0.0
     pub size: math.Vec3 = math.Vec3.ONE
+    /// A positive height and radius select a cylinder along +Y.
+    pub height: f32 = 0.0
+    /// Kinematic angular velocity about +Y in radians per second.
+    pub spin: f32 = 0.0
+    /// Gravitational parameter GM for inverse-square attraction to the origin.
+    /// Replaces force. Set gravity to zero to disable uniform gravity.
+    pub attraction: f32 = 0.0
     /// Initial velocity. Kinematic bodies read it every frame.
     pub velocity: math.Vec3 = math.Vec3.ZERO
     /// Initial orientation around +Y. Driven bodies read position and yaw as
@@ -75,8 +83,8 @@ pub fn Gfx.simulation(mut g: Gfx, key: str, dt: f32, p: Simulation = Simulation 
 
 /// Declare once per simulation step, outside camera passes. A missing key retires that
 /// body. Up to 32 distinct keys. The returned pose is from the previous step.
-/// Previews and hosts without physics return the initial pose. The original
-/// Mac launcher loads Avian for decks with a `// stage: avian` package line.
+/// Previews and hosts without physics return the initial pose. Stage includes
+/// Avian for every deck on both macOS and the web.
 pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Motion {
     let id = stage.wire.id(key).to_f32()
     let first = Motion { id, at: start, velocity: p.velocity, rotation: math.Quat.from_rotation_y(p.yaw) }
@@ -84,11 +92,90 @@ pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Mo
     let v = p.velocity
     let k = p.impulse
     let f = p.force
-    let kind: f32 = match p.kind { .Dynamic => 0.0, .Fixed => 1.0, .Kinematic => 2.0, .Driven => 3.0 }
-    let shape: f32 = (if p.radius > 0.0 { 1.0f32 } else { 0.0f32 }) + (if p.lock_rotation { 2.0f32 } else { 0.0f32 })
-    emit(mut g, stage.wire.BODY, [id, kind, shape,
-        if p.radius > 0.0 { p.radius } else { p.size.x }, p.size.y, p.size.z,
+    let kind: f32 = match p.kind { .Dynamic => 0.0, .Fixed => 1.0, .Kinematic => 2.0, .Driven => 3.0, .Free => 4.0 }
+    let shape: f32 = (if p.radius > 0.0 { 1.0f32 } else { 0.0f32 }) + (if p.lock_rotation { 2.0f32 } else { 0.0f32 }) + (if p.height > 0.0 && p.radius > 0.0 { 4.0f32 } else { 0.0f32 })
+    let args: [f32; 26] = [id, kind, shape,
+        if p.radius > 0.0 { p.radius } else { p.size.x }, if p.height > 0.0 && p.radius > 0.0 { p.height } else { p.size.y }, p.size.z,
         start.x, start.y, start.z, v.x, v.y, v.z, p.mass, p.friction, p.bounce, p.gravity,
-        if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw])
+        if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw, p.spin, p.attraction]
+    // Keep existing presentations compatible with a running player during reload.
+    if p.spin == 0.0 && p.attraction == 0.0 {
+        emit(mut g, stage.wire.BODY, args[0..24])
+    } else {
+        emit(mut g, stage.wire.BODY, args)
+    }
     if p.reset { first } else { g.in.motion(key) ?? first }
+}
+
+/// One fixed, frictionless surface per simulation. Supply 2 to 2048 edge points
+/// in the XY plane, in order from right to left for a floor. Extends to z = ±1.
+pub fn Gfx.rail(mut g: Gfx, points: [math.Vec2]) {
+    if g.in.physics == 0 || g.in.preview() || points.len() < 2 || points.len() > 2048 { return }
+    g.words.push(stage.wire.RAIL)
+    g.words.push((points.len() * 2).to_f32())
+    for p in points {
+        g.words.push(p.x)
+        g.words.push(p.y)
+    }
+}
+
+/// Rotation of a motor around its upright axle, in radians from 0 to 2π.
+pub fn Motion.yaw(p: Motion) -> f32 {
+    let facing = p.rotation.mul_vec3(math.Vec3.Z)
+    std.f32.rem_euclid(std.f32.atan2(facing.x, facing.z), stage.TAU)
+}
+
+/// A seekable, unconstrained Avian particle. Keep one per independent clock in
+/// deck state. Call sample during tick, then submit once outside camera passes.
+/// For contact, impulses or variable forces, use simulation and body directly.
+@derive(Copy) @repr(C)
+pub struct Trajectory {
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    pub time: f32 = 0.0
+    pub dt: f32 = -1.0
+    pub start: math.Vec3 = math.Vec3.ZERO
+    pub initial: math.Vec3 = math.Vec3.ZERO
+    pub acceleration: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Time is absolute within this stretch of constant acceleration. Re-seed
+/// directly on jumps or a change of initial conditions. During playback only
+/// predict the display fraction since the last committed pose, never feed it
+/// back into the solver.
+pub fn Trajectory.sample(mut p: Trajectory, in: Input, key: str, t: f32, start: math.Vec3, initial: math.Vec3, acceleration: math.Vec3) {
+    let dt = t - p.time
+    let from = start
+    let v = initial
+    let ahead = t
+    p.dt = -1.0
+    if !in.preview() && in.physics != 0 && dt >= 0.0 && dt <= 0.1 && start == p.start && initial == p.initial && acceleration == p.acceleration {
+        if in.motion(key) is .Some(last) {
+            from = last.at
+            v = last.velocity
+            ahead = dt
+            p.dt = dt
+        }
+    }
+    p.at = from.add(v.scale(ahead)).add(acceleration.scale(0.5 * ahead * ahead))
+    p.velocity = v.add(acceleration.scale(ahead))
+    p.start = start
+    p.initial = initial
+    p.acceleration = acceleration
+    p.time = t
+}
+
+pub fn Trajectory.submit(p: Trajectory, mut g: Gfx, key: str) {
+    g.simulation(key, std.f32.max(0.0, p.dt))
+    let _ = g.body(key, p.at, kind: .Free, velocity: p.velocity, force: p.acceleration, gravity: 0.0, reset: p.dt < 0.0)
+}
+
+test "a playing trajectory uses Avian samples and a seek ignores stale poses" {
+    let p = Trajectory {}
+    let input = Input { physics: 1, n_body: 1 }
+    input.bodies[0] = Motion { id: stage.wire.id("probe").to_f32(), at: v3(7.0, 0.0, 0.0), velocity: math.Vec3.X }
+    p.sample(input, "probe", 0.05, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
+    assert p.at.x == 7.05 && p.dt == 0.05
+    p.sample(input, "probe", 0.0, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
+    assert p.at.x == 0.0 && p.dt < 0.0
 }

@@ -7,6 +7,13 @@ fn drive_slide() -> stage.Slide<State> {
         Press Reset and then Play. The car stays on a straight road. The curve records its distance from the start. Click 1, 2 and 3 seconds. The car travels 1, then 3, then 5 more meters in those equal intervals. What does that tell you about its speed?
         """ }
 }
+// The graph remains the exact s(t) = t². The car is a 1 kg body under
+// a continuous 2 N force, with the same time control as the graph.
+fn car_at(mut s: State, in: stage.Input, t: f32) -> f32 {
+    s.car.sample(in, "calculus/car", t, math.Vec3.ZERO, math.Vec3.ZERO, stage.v3(2.0, 0.0, 0.0))
+    s.car.at.x
+}
+
 priv fn drive(mut s: State, mut g: stage.Gfx) {
     if s.running {
         s.time = std.f32.min(s.time + g.dt,6.0)
@@ -24,11 +31,11 @@ priv fn drive(mut s: State, mut g: stage.Gfx) {
     guide(mut g,p,t,GOLD)
     curve(mut g,p)
     mark(mut g,p.point(t),GOLD)
-    road(mut g,0.0,t,GOLD)
+    road(mut g,0.0,t,car_at(mut s, g.in, t),GOLD)
 }
 
-fn road(mut g: stage.Gfx, start: f32, t: f32, c: stage.Color) {
-    let x = 221.0 + 1478.0 * distance(t) / 36.0
+fn road(mut g: stage.Gfx, start: f32, t: f32, position: f32, c: stage.Color) {
+    let x = 221.0 + 1478.0 * position / 36.0
     let a = 221.0 + 1478.0 * distance(start) / 36.0
     g.rect(stage.rect(0.0,903.0,1920.0,177.0),fill: NIGHT.fade(0.68))
     g.line(0.0,904.0,1920.0,904.0,2.0,MIST.fade(0.4))

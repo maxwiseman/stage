@@ -2,7 +2,7 @@
 namespace circular
 
 fn cost_slide() -> stage.Slide<State> {
-    stage.Slide { key: "cost", title: "What does the turn cost?", draw: cost_words, ui: .Some(cost_ui), scene: .Some(stage.Scene { tick: cost_tick, shot: cost_shot, set: cost_set }), notes: """
+    stage.Slide { key: "cost", title: "What does the turn cost?", draw: cost_words, ui: .Some(cost_ui), scene: .Some(stage.Scene { tick: cost_tick, shot: cost_shot, set: cost_set, physics: .Some(cost_physics) }), notes: """
         A suitcase on wheels, held in its circle by a rope. The bill shows how hard the rope must pull.
 
         Newton's second law with the inward acceleration: F = ma = mv² ÷ r. Start with 10 kg, 3 m/s and 2 m: 9 ÷ 2 = 4.5 m/s², times 10 kg is 45 N.
@@ -15,7 +15,10 @@ pub struct Cost { pub mass: f32 = 10.0, pub speed: f32 = 3.0, pub radius: f32 = 
 fn cost_of(p: Cost) -> f32 { p.mass * pull_of(p.speed, p.radius) }
 fn cost_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.cost = Cost {} }
-    if !in.preview() { st.cost.angle = std.f32.rem_euclid(st.cost.angle + in.dt * st.cost.speed / st.cost.radius, stage.TAU) }
+    st.cost.angle = axle(in, "circular/cost", st.cost.angle, begin)
+}
+fn cost_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    motor(mut g, "circular/cost", st.cost.angle, st.cost.speed / st.cost.radius, reset)
 }
 fn cost_shot(st: State, g: stage.Gfx) -> stage.Shot { view(8.0, 0.0, 1.65, 0.0, 28.0, 0.0, 0.55, -0.32) }
 fn cost_set(st: State, mut s: stage.Space) {

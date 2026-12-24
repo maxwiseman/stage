@@ -1,5 +1,5 @@
-/// The physics: motion with constant acceleration, worked out exactly from the time, so every slide can be
-/// scrubbed both ways. Air resistance is left out everywhere.
+/// Reference equations for plots, marked positions, landing times and seeks.
+/// Live bodies advance in Avian. Coordinates here are along the track and up.
 namespace kinematics
 
 pub const GRAVITY: f32 = 9.8
@@ -72,4 +72,14 @@ test "a clip stops at its end and starts over" {
     assert c.t == 3.0 && !c.on
     c.press(3.0)
     assert c.t == 0.0 && c.on
+}
+
+/// Every run has its own local clock. Follow the last solved pose while
+/// playing. The initial conditions also define the reference curve on a seek.
+fn drive_line(mut body: stage.Trajectory, in: stage.Input, key: str, t: f32, line: Line) {
+    body.sample(in, key, t, stage.v3(line.x0, 0.0, 0.0), stage.v3(line.v0, 0.0, 0.0), stage.v3(line.a, 0.0, 0.0))
+}
+
+fn fly_ball(mut body: stage.Trajectory, in: stage.Input, key: str, t: f32, shot: Throw) {
+    body.sample(in, key, t, math.Vec3.ZERO, stage.v3(shot.along().v0, shot.up().v0, 0.0), stage.v3(0.0, 0.0 - GRAVITY, 0.0))
 }

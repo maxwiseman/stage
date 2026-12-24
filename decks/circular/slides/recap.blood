@@ -2,14 +2,21 @@
 namespace circular
 
 fn recap_slide() -> stage.Slide<State> {
-    stage.Slide { key: "recap", title: "What to pack", draw: recap_words, scene: .Some(stage.Scene { tick: start_tick, shot: recap_shot, set: recap_set }), notes: """
+    stage.Slide { key: "recap", title: "What to pack", draw: recap_words, scene: .Some(stage.Scene { tick: recap_tick, shot: recap_shot, set: recap_set, physics: .Some(recap_physics) }), notes: """
         Go back to the first question: is anything on this carousel accelerating? Everyone should be able to say yes, and which way.
 
         Then ask for one sentence per line of the list. For the last one: name the real force first, then set it equal to mv² ÷ r.
         """ }
 }
+fn recap_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.recap_angle = 0.35 }
+    st.recap_angle = axle(in, "circular/recap", st.recap_angle, begin)
+}
+fn recap_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    motor(mut g, "circular/recap", st.recap_angle, stage.TAU / 16.0, reset)
+}
 fn recap_shot(st: State, g: stage.Gfx) -> stage.Shot { view(12.0, 0.0, 2.75, 0.0, 30.0, 0.35, 0.26, -0.46) }
-fn recap_set(st: State, mut s: stage.Space) { s.group(x: stop(12.0)) { mut s => carousel(mut s, st.start) } }
+fn recap_set(st: State, mut s: stage.Space) { s.group(x: stop(12.0)) { mut s => carousel(mut s, st.recap_angle) } }
 fn recap_words(mut st: State, mut g: stage.Gfx) {
     let r = stage.rect(wide(g) - LEFT - 900.0, 104.0, 900.0, 872.0)
     card(mut g, r, 40.0)

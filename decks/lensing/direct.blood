@@ -98,6 +98,23 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     place.at = s.shown
     picture(mut s, all[place.index(all)], mut g)
     controls(mut s, all[i], mut g)
+    // Avian advances the tracer along the path coordinate. Its geometry
+    // comes from the light equation, not Newtonian gravity on a massive body.
+    if s.shown == stage.wire.id("ray") { tracer(mut g, "ray/pulse", 235.0, 356.0) }
+    if s.shown == stage.wire.id("paths") { tracer(mut g, "paths/pulse", 0.19, 1.0) }
+}
+
+fn phase(in: stage.Input, key: str) -> f32 {
+    if in.preview() { return 0.0 }
+    if in.motion(key) is .Some(pulse) { return pulse.at.x }
+    0.0
+}
+
+priv fn tracer(mut g: stage.Gfx, key: str, speed: f32, period: f32) {
+    let x = phase(g.in, key)
+    let wrap = if x >= period { 0.0 - period } else { 0.0 }
+    g.simulation(key, g.dt, shift: stage.v3(wrap, 0.0, 0.0))
+    let _ = g.body(key, math.Vec3.ZERO, kind: .Kinematic, velocity: stage.v3(speed, 0.0, 0.0))
 }
 
 priv fn step_demo(mut s: State, dt: f32, hits: u32) {

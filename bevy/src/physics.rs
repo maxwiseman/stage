@@ -9,17 +9,54 @@ use std::{
 
 const BODY: usize = 60;
 const SIMULATION: usize = 61;
+const RAIL: usize = 62;
+const BODY_WORDS: usize = 26;
+type BodyCommand = [f32; BODY_WORDS];
 const LIMIT: usize = 32;
 const STRIDE: usize = 11;
+// A point source at the local origin. Re-evaluate at every physics tick,
+// including when several ticks run during a single display frame.
+#[derive(Component)]
+struct Attraction(f32);
+
+fn attract(
+    clock: Res<Time<Fixed>>,
+    substeps: Res<SubstepCount>,
+    mut bodies: Query<(&Attraction, &Position, &LinearVelocity, &mut ConstantForce)>,
+) {
+    for (field, position, velocity, mut force) in &mut bodies {
+        // Average the positions at the starts of the semi-implicit substeps.
+        // Using the end or geometric midpoint adds a small torque every tick.
+        let phase = 0.5 - 0.5 / substeps.0 as f32;
+        let mid = position.0 + velocity.0 * (clock.delta_secs() * phase);
+        force.0 = -field.0 * mid.normalize_or_zero() / mid.length_squared().max(1e-8);
+    }
+}
+
+// Unconstrained particle with constant acceleration. Preserve the initial
+// velocity so the readout can account for Avian's semi-implicit substeps.
+#[derive(Component)]
+struct FreeFlight {
+    initial: Vec3,
+    acceleration: Vec3,
+}
+
 struct Simulation {
     app: App,
     bodies: HashMap<u32, (Entity, [f32; 5])>,
+    rail: Option<(Vec<f32>, Entity)>,
     targets: HashMap<u32, (Vec3, Quat)>,
 }
 impl Simulation {
     fn new() -> Self {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin, PhysicsPlugins::default()))
+            .add_systems(
+                FixedPostUpdate,
+                attract
+                    .before(PhysicsSystems::StepSimulation)
+                    .after(PhysicsSystems::Prepare),
+            )
             .insert_resource(Time::<Fixed>::from_hz(120.))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
         app.finish();
@@ -28,7 +65,49 @@ impl Simulation {
         Self {
             app,
             bodies: default(),
+            rail: None,
             targets: default(),
+        }
+    }
+    // Extrude an XY profile across Z. A single continuous surface avoids
+    // impact impulses at the joins between individual box colliders.
+    fn set_rail(&mut self, profile: &[f32]) {
+        if self
+            .rail
+            .as_ref()
+            .map_or(profile.is_empty(), |(old, _)| old == profile)
+        {
+            return;
+        }
+        let world = self.app.world_mut();
+        // Narrow curved contacts need fresh normals more often than flat floors.
+        world
+            .resource_mut::<Time<Fixed>>()
+            .set_timestep_hz(if profile.is_empty() { 120. } else { 1920. });
+        if let Some((_, entity)) = self.rail.take() {
+            world.despawn(entity);
+        }
+        if profile.len() < 4 {
+            return;
+        }
+        let mut vertices = Vec::with_capacity(profile.len());
+        let mut faces = Vec::new();
+        for pair in profile.as_chunks::<2>().0 {
+            let i = vertices.len() as u32;
+            for z in [-1., 1.] {
+                vertices.push(Vec3::new(pair[0], pair[1], z));
+            }
+            if i >= 2 {
+                faces.extend([[i - 2, i, i - 1], [i - 1, i, i + 1]]);
+            }
+        }
+        if let Ok(shape) =
+            Collider::try_trimesh_with_config(vertices, faces, TrimeshFlags::FIX_INTERNAL_EDGES)
+        {
+            let entity = world
+                .spawn((RigidBody::Static, shape, Friction::ZERO, Restitution::ZERO))
+                .id();
+            self.rail = Some((profile.to_vec(), entity));
         }
     }
     // Move the coordinate origin between steps without rebuilding the world.
@@ -45,11 +124,17 @@ impl Simulation {
             *target += delta;
         }
     }
-    fn update(&mut self, dt: f32, commands: &[[f32; 24]], out: &mut [f32]) -> usize {
+    fn update(&mut self, dt: f32, commands: &[BodyCommand], out: &mut [f32]) -> usize {
         let world = self.app.world_mut();
         // Only complete fixed steps move a driven surface. At high display
         // rates (or in slow motion) a frame can contain no fixed step.
         let duration = Duration::from_secs_f32(dt.clamp(0., 0.1));
+        // A seek starts a new time origin, including its fractional tick.
+        if commands.len() == 1 && commands[0][1] == 4. && commands[0][16] != 0. {
+            let mut fixed = world.resource_mut::<Time<Fixed>>();
+            let rest = fixed.overstep();
+            fixed.discard_overstep(rest);
+        }
         let clock = world.resource::<Time<Fixed>>();
         let steps = (clock.overstep() + duration).as_nanos() / clock.timestep().as_nanos();
         let elapsed = steps as f32 * clock.timestep().as_secs_f32();
@@ -86,21 +171,38 @@ impl Simulation {
                     _ => RigidBody::Dynamic,
                 };
                 let size = Vec3::from_slice(&a[3..]).max(Vec3::splat(0.001));
-                let collider = if a[2] as u32 & 1 == 1 {
-                    Collider::sphere(size.x)
-                } else {
-                    Collider::cuboid(size.x, size.y, size.z)
-                };
+                let flags = a[2] as u32;
                 let e = world
                     .spawn((
                         body,
-                        collider,
                         Transform::from_translation(target).with_rotation(orientation),
                         LinearVelocity(velocity),
                         SleepingDisabled,
                     ))
                     .id();
-                if a[2] >= 2. {
+                if a[1] == 4. {
+                    // A particle has no collider to supply mass properties.
+                    // Give Avian a finite inertia and prevent all rotation.
+                    let gravity = world.resource::<Gravity>().0 * a[15];
+                    world.entity_mut(e).insert((
+                        AngularInertia::new(Vec3::splat(mass / 6.)),
+                        LockedAxes::ROTATION_LOCKED,
+                        FreeFlight {
+                            initial: velocity,
+                            acceleration: Vec3::from_slice(&a[20..]) / mass + gravity,
+                        },
+                    ));
+                } else {
+                    let collider = if flags & 4 != 0 {
+                        Collider::cylinder(size.x, size.y)
+                    } else if flags & 1 != 0 {
+                        Collider::sphere(size.x)
+                    } else {
+                        Collider::cuboid(size.x, size.y, size.z)
+                    };
+                    world.entity_mut(e).insert(collider);
+                }
+                if flags & 2 != 0 {
                     world.entity_mut(e).insert(LockedAxes::ROTATION_LOCKED);
                 }
                 (e, shape)
@@ -114,7 +216,12 @@ impl Simulation {
                 ConstantForce(Vec3::from_slice(&a[20..])),
             ));
             if a[1] == 2. {
-                e.insert(LinearVelocity(velocity));
+                e.insert((LinearVelocity(velocity), AngularVelocity(Vec3::Y * a[24])));
+            }
+            if a[25] > 0. {
+                e.insert(Attraction(a[25] * mass));
+            } else if e.contains::<Attraction>() {
+                e.remove::<Attraction>();
             }
             if a[1] == 3. {
                 let (from, rotation) = self
@@ -149,19 +256,34 @@ impl Simulation {
         // Stable wire order matters to consumers, including recordings.
         let mut ids: Vec<_> = self.bodies.keys().copied().collect();
         ids.sort_unstable();
-        for (row, id) in out.chunks_exact_mut(STRIDE).zip(ids) {
+        for (row, id) in out.as_chunks_mut::<STRIDE>().0.iter_mut().zip(ids) {
             let entity = self.bodies[&id].0;
             let e = world.entity(entity);
             let tr = e.get::<Transform>().unwrap();
             row[0] = id as f32;
             // Extrapolate the unused fraction for display only. Contacts and
             // integration always use the unmodified fixed-step pose.
-            let velocity = e.get::<LinearVelocity>().unwrap().0;
-            let pose = tr.translation
-                + velocity * world.resource::<Time<Fixed>>().overstep().as_secs_f32();
+            let clock = world.resource::<Time<Fixed>>();
+            let rest = clock.overstep().as_secs_f32();
+            let mut velocity = e.get::<LinearVelocity>().unwrap().0;
+            let mut pose = tr.translation + velocity * rest;
+            if let Some(free) = e.get::<FreeFlight>() {
+                // Avian advances position using the end velocity of each substep.
+                // For constant acceleration the bias is exactly half a substep
+                // times the change in velocity. Correct only the display pose.
+                let h = clock.timestep().as_secs_f32() / world.resource::<SubstepCount>().0 as f32;
+                pose -= (velocity - free.initial) * (0.5 * h);
+                pose += free.acceleration * (0.5 * rest * rest);
+                velocity += free.acceleration * rest;
+            }
             row[1..4].copy_from_slice(&pose.to_array());
             row[4..7].copy_from_slice(&velocity.to_array());
-            row[7..11].copy_from_slice(&tr.rotation.to_array());
+            let rotation = if self.bodies[&id].1[0] == 2. {
+                Quat::from_scaled_axis(e.get::<AngularVelocity>().unwrap().0 * rest) * tr.rotation
+            } else {
+                tr.rotation
+            };
+            row[7..11].copy_from_slice(&rotation.to_array());
         }
         self.bodies.len()
     }
@@ -178,7 +300,8 @@ struct Step {
     shift: Vec3,
     record: u32,
     sample: u32,
-    commands: Vec<[f32; 24]>,
+    commands: Vec<BodyCommand>,
+    rail: Vec<f32>,
 }
 impl Step {
     fn submit(
@@ -198,11 +321,13 @@ impl Step {
         if self.shift != Vec3::ZERO {
             sim.shift(self.shift);
         }
+        sim.set_rail(&self.rail);
+        self.rail.clear();
         let mut poses = [0.; LIMIT * STRIDE];
         let n = sim.update(self.dt, &self.commands, &mut poses);
         self.commands.clear();
         let mut used = 0;
-        for row in poses[..n * STRIDE].chunks_exact(STRIDE) {
+        for row in poses.as_chunks::<STRIDE>().0.iter().take(n) {
             if used + STRIDE > out.len() {
                 break;
             }
@@ -252,10 +377,14 @@ pub fn simulate(dt: f32, mut words: &[f32], out: &mut [f32]) -> usize {
                         Vec3::ZERO
                     };
                 }
-                (BODY, 23 | 24)
+                (RAIL, 4..=4096) if n.is_multiple_of(2) && args.iter().all(|x| x.is_finite()) => {
+                    step.rail.clear();
+                    step.rail.extend_from_slice(args);
+                }
+                (BODY, 23 | 24 | BODY_WORDS)
                     if step.commands.len() < LIMIT && args.iter().all(|x| x.is_finite()) =>
                 {
-                    let mut command = [0.; 24];
+                    let mut command = [0.; BODY_WORDS];
                     command[..n].copy_from_slice(args);
                     step.commands.push(command);
                 }
@@ -284,8 +413,31 @@ unsafe extern "C" fn stage_simulate(dt: f32, words: *const f32, n: usize, out: *
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn platform(grip: f32) -> [f32; 24] {
-        let mut base = [0.; 24];
+    #[test]
+    fn free_flight_includes_fractional_time_and_discards_it_on_seek() {
+        let mut sim = Simulation::new();
+        let mut particle = [0.; BODY_WORDS];
+        particle[0] = 5.;
+        particle[1] = 4.;
+        particle[9] = 12.;
+        particle[10] = 19.6;
+        particle[12] = 2.;
+        particle[21] = -19.6;
+        let mut out = [0.; STRIDE];
+        for _ in 0..289 {
+            sim.update(1. / 144., &[particle], &mut out);
+        }
+        let t = 289. / 144.;
+        assert!((out[1] - 12. * t).abs() < 0.003);
+        assert!((out[2] - (19.6 - 4.9 * t) * t).abs() < 0.003);
+        assert!((out[5] - (19.6 - 9.8 * t)).abs() < 0.003);
+        particle[16] = 1.;
+        sim.update(0., &[particle], &mut out);
+        assert_eq!(&out[1..7], &particle[6..12]);
+    }
+
+    fn platform(grip: f32) -> BodyCommand {
+        let mut base = [0.; BODY_WORDS];
         base[0] = 2.;
         base[1] = 3.;
         base[3..6].copy_from_slice(&[2., 0.2, 2.]);
@@ -293,8 +445,8 @@ mod tests {
         base[13] = grip;
         base
     }
-    fn rider(grip: f32) -> [f32; 24] {
-        let mut ball = [0.; 24];
+    fn rider(grip: f32) -> BodyCommand {
+        let mut ball = [0.; BODY_WORDS];
         ball[0] = 1.;
         ball[2] = 3.;
         ball[3] = 0.35;
@@ -387,14 +539,14 @@ mod tests {
     #[test]
     fn drop_collide_reset_and_impulse() {
         let mut sim = Simulation::new();
-        let mut ball = [0.; 24];
+        let mut ball = [0.; BODY_WORDS];
         ball[0] = 1.;
         ball[2] = 1.;
         ball[3] = 0.5;
         ball[7] = 3.;
         ball[12] = 2.;
         ball[15] = 1.;
-        let mut floor = [0.; 24];
+        let mut floor = [0.; BODY_WORDS];
         floor[0] = 2.;
         floor[1] = 1.;
         floor[3..6].copy_from_slice(&[20., 1., 20.]);

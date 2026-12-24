@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn angle_slide() -> stage.Slide<State> {
-    stage.Slide { key: "angle", title: "Which angle goes farthest?", draw: angle_words, ui: .Some(angle_ui), scene: .Some(stage.Scene { tick: angle_tick, shot: angle_shot, set: angle_set }), notes: """
+    stage.Slide { key: "angle", title: "Which angle goes farthest?", draw: angle_words, ui: .Some(angle_ui), scene: .Some(stage.Scene { tick: angle_tick, shot: angle_shot, set: angle_set, physics: .Some(angle_physics) }), notes: """
         Every ball leaves at 20 m/s. Ask for a prediction, then try 30° and 60°. They land in the same place. Then try 45°.
 
         A low throw is fast sideways but lands soon. A high throw stays up longer but hardly moves sideways. 45° is the best trade.
@@ -39,6 +39,12 @@ fn angle_tick(mut st: State, in: stage.Input, begin: bool) {
         st.angle.clip.play(in.dt, shot_at(st.angle.flying).time())
         if !st.angle.clip.on { keep(mut st.angle, st.angle.flying) }
     }
+    fly_ball(mut st.angle_body, in, "kinematics/angle", st.angle.clip.t, shot_at(st.angle.flying))
+}
+
+fn angle_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    if !st.angle.clip.on { return }
+    st.angle_body.submit(mut g, "kinematics/angle")
 }
 fn angle_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(11.0) + 20.0, 70.0, 0.56) }
 fn angle_color(angle: f32) -> stage.Color { if angle == 45.0 { POS } else { stage.WHITE } }
@@ -54,7 +60,7 @@ fn angle_set(st: State, mut s: stage.Space) {
     }
     let q = shot_at(p.flying)
     if p.clip.on {
-        let at = q.at(p.clip.t)
+        let at = st.angle_body.at
         trail(mut s, q, z0, p.clip.t, 0.08, angle_color(p.flying))
         ball(mut s, 0.0, at.y, z0 + at.x)
     }

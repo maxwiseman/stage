@@ -24,6 +24,7 @@ pub struct State {
     pub start_quiet: f32 = 0.0
     pub phase: f32 = 0.0
     pub start_phase: f32 = 0.0
+    pub car: stage.Trajectory = stage.Trajectory {}
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

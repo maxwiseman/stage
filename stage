@@ -5,14 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 export STAGE_ROOT="$here"
 case "${1:-}" in
     web|export) exec python3 "$here/tools/web.py" "$@" ;;
-esac
-# Decks can opt into the same Avian library without changing the Mac renderer.
-case "${1:-}" in
     present|shot)
-        if [ -z "${STAGE_BEVY_LIB:-}" ] && grep -qs '^// stage: avian$' "${2:-}/package.blood"; then
-            cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
-            export STAGE_PHYSICS_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
-        fi ;;
+        cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
+        export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib" ;;
 esac
 # Blood loads every workspace member before building host.main. Keep unfinished
 # decks out of the player build. The player builds the selected deck separately.

@@ -24,6 +24,22 @@ pub struct State {
     pub angle: Angle = Angle {}
     pub target: Target = Target {}
     pub leap: Clip = Clip {}
+    // Independent bodies for overlapping slides during camera flights.
+    pub start_body: stage.Trajectory = stage.Trajectory {}
+    pub where_body: stage.Trajectory = stage.Trajectory {}
+    pub velocity_body: stage.Trajectory = stage.Trajectory {}
+    pub acceleration_body: stage.Trajectory = stage.Trajectory {}
+    pub area_body: stage.Trajectory = stage.Trajectory {}
+    pub graphs_body: stage.Trajectory = stage.Trajectory {}
+    pub slow_body: stage.Trajectory = stage.Trajectory {}
+    pub fast_body: stage.Trajectory = stage.Trajectory {}
+    pub fall_body: stage.Trajectory = stage.Trajectory {}
+    pub dropped_body: stage.Trajectory = stage.Trajectory {}
+    pub fired_body: stage.Trajectory = stage.Trajectory {}
+    pub split_body: stage.Trajectory = stage.Trajectory {}
+    pub angle_body: stage.Trajectory = stage.Trajectory {}
+    pub target_body: stage.Trajectory = stage.Trajectory {}
+    pub finish_body: stage.Trajectory = stage.Trajectory {}
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

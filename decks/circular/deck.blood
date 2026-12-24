@@ -22,6 +22,11 @@ pub struct State {
     pub grip: Grip = Grip {}
     pub ride: Ride = Ride {}
     pub orbit: Orbit = Orbit {}
+    pub launch_pending: bool = false
+    pub reload_bags: bool = false
+    pub recap_angle: f32 = 0.35
+    pub free_plane: stage.Trajectory = stage.Trajectory {}
+    pub lap_changed: bool = false
 }
 
 /// Something going round: its angle, its seconds per lap, and whether it is moving.

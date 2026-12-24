@@ -20,7 +20,7 @@ priv fn theorem(mut s: State, mut g: stage.Gfx) {
     mark(mut g,p.point(2.0),WHITE)
     mark(mut g,p.point(t),WHITE)
     if t >= 3.9 { center(mut g,p.x_at((t+2.0)*0.5),p.y_at(2.0),"${number(change(2.0,t))} m",34.0) }
-    track(mut g,2.0,t)
+    track(mut g,2.0,car_at(mut s, g.in, t))
     integral(mut g,115.0,"2",number(t),"v(t) dt")
     amount(mut g,115.0,"${number(change(2.0,t))} m")
     if s.print || g.in.preview() { detail(mut g,115.0,"s(${number(t)}) − s(2)") }

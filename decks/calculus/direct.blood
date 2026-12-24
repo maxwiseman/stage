@@ -62,6 +62,9 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     place.at = s.visible
     frame_art(mut s, all[place.index(all)], mut g)
     controls(mut s, all[s.nav.index(all)], mut g)
+    if s.visible == stage.wire.id("drive") || s.visible == stage.wire.id("theorem") || s.visible == stage.wire.id("coast") {
+        s.car.submit(mut g, "calculus/car")
+    }
 }
 
 test "a second press carries the active fade and a reversal lands on the right page" {

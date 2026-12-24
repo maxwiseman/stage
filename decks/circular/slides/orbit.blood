@@ -2,7 +2,7 @@
 namespace circular
 
 fn orbit_slide() -> stage.Slide<State> {
-    stage.Slide { key: "orbit", title: "Send it into orbit", draw: orbit_words, ui: .Some(orbit_ui), scene: .Some(stage.Scene { tick: orbit_tick, shot: orbit_shot, set: orbit_set }), notes: """
+    stage.Slide { key: "orbit", title: "Send it into orbit", draw: orbit_words, ui: .Some(orbit_ui), scene: .Some(stage.Scene { tick: orbit_tick, shot: orbit_shot, set: orbit_set, physics: .Some(orbit_physics) }), notes: """
         The suitcase is launched sideways, 500 km up, with no air in the way. Gravity is the only force on it all the way round. Start at 6 km/s and go up a little at a time. Earlier tries stay on the picture.
 
         Below about 7.5 it falls to the ground. At 7.6 it falls just as fast as the ground curves away, and the path is a circle: GMm ÷ r² = mv² ÷ r, so v = √(GM ÷ r). Above that the orbit stretches out, and from 10.8 it never comes back.
@@ -26,16 +26,10 @@ fn away(v: f32, a: f32) -> f32 {
     let low = 1.0 + e * cos(a)
     if low < 0.02 { 1000000.0 } else { LAUNCH * (1.0 + e) / low }
 }
-fn orbit_step(mut p: Orbit, h: f32) {
-    if p.state != 1 { return }
-    p.far = away(p.shot, p.turned)
-    p.turned += LAUNCH * p.shot / (p.far * p.far) * h
-    p.far = away(p.shot, p.turned)
-    if p.far <= EARTH {
-        p.far = EARTH
-        p.state = 2
-    }
-}
+// One display second represents HASTE seconds. Scale distance and time
+// together so the orbit is well conditioned at the shared 120 Hz tick.
+const KM: f32 = 0.001
+const SATELLITE: str = "orbit/case"
 fn launch(mut p: Orbit) {
     if p.state > 0 {
         let seen = false
@@ -60,11 +54,33 @@ fn orbit_tick(mut st: State, in: stage.Input, begin: bool) {
         if in.preview() {
             st.orbit = Orbit { speed: 7.6, past: [6.0f32, 7.0, 8.4, 0.0], count: 3 }
             launch(mut st.orbit)
-            for _ in 0..700 { orbit_step(mut st.orbit, HASTE * 0.006) }
+            st.orbit.turned = 4.4
+            st.orbit.far = away(7.6, 4.4)
+        }
+        return
+    }
+    let p = st.orbit
+    if in.preview() || p.state != 1 { return }
+    if in.motion(SATELLITE) is .Some(body) {
+        let at = body.at
+        let angle = std.f32.atan2(at.x, at.y)
+        p.turned += std.f32.rem_euclid(angle - p.turned + stage.TAU * 0.5, stage.TAU) - stage.TAU * 0.5
+        p.far = at.length() / KM
+        if p.far <= EARTH {
+            p.far = EARTH
+            p.state = 2
         }
     }
-    if in.preview() { return }
-    for _ in 0..10 { orbit_step(mut st.orbit, in.dt * HASTE * 0.1) }
+    st.orbit = p
+}
+fn orbit_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    let p = st.orbit
+    if p.state != 1 { return }
+    let fresh = reset || st.launch_pending
+    st.launch_pending = false
+    g.simulation("orbit", g.dt, reset: fresh)
+    let _ = g.body(SATELLITE, stage.v3(0.0, LAUNCH * KM, 0.0), radius: 0.02, gravity: 0.0,
+        velocity: stage.v3(p.shot * KM * HASTE, 0.0, 0.0), attraction: GM * KM * KM * KM * HASTE * HASTE)
 }
 const GLOBE: f32 = 2.0
 /// High enough that long orbits stay clear of the table.
@@ -126,17 +142,13 @@ fn orbit_words(mut st: State, mut g: stage.Gfx) {
 fn orbit_ui(mut st: State, mut g: stage.Gfx) {
     let r = bar_at(g, 1260.0)
     st.orbit.speed = std.f32.round(g.slider("launch-speed", slot(r, 300.0, 620.0), st.orbit.speed, 5.0, 11.5, "Launch speed", CORAL) * 10.0) / 10.0
-    if g.main_button("launch", act(r, 260.0), "Launch", symbol: "paperplane.fill", tint: DEEP) { launch(mut st.orbit) }
+    if g.main_button("launch", act(r, 260.0), "Launch", symbol: "paperplane.fill", tint: DEEP) {
+        launch(mut st.orbit)
+        st.launch_pending = true
+    }
 }
-priv fn flown(speed: f32) -> Orbit {
-    let p = Orbit { speed }
-    launch(mut p)
-    for _ in 0..4000 { orbit_step(mut p, 5.0) }
-    p
-}
-test "slow falls, 7.6 is a circle, and 10.8 escapes" {
-    assert flown(6.0).state == 2 && flown(7.4).state == 2 && flown(7.5).state == 1
-    let c = flown(7.6)
-    assert c.state == 1 && c.turned > stage.TAU && std.f32.abs(stretch(7.6)) < 0.01
-    assert stretch(10.7) < 1.0 && stretch(10.8) >= 1.0 && flown(10.8).turned < 3.2
+test "the predicted orbits distinguish impact, orbit and escape" {
+    assert away(7.4, stage.TAU * 0.5) < EARTH && away(7.5, stage.TAU * 0.5) > EARTH
+    assert std.f32.abs(stretch(7.6)) < 0.01
+    assert stretch(10.7) < 1.0 && stretch(10.8) >= 1.0
 }

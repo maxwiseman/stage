@@ -14,10 +14,12 @@ bevy = { version = "=0.18.1", default-features = false, features = [
     "bevy_core_pipeline", "bevy_shader", "bevy_log", "bevy_post_process"
 ] }
 avian3d = { version = "=0.6.0", default-features = false, features = ["3d","f32","parry-f32","xpbd_joints"] }
-gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extensions", "KHR_materials_emissive_strength"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 foreign-types = "0.5"
+metal = { version = "0.32", default-features = false }
 bevy = { version = "=0.18.1", default-features = false, features = ["multi_threaded"] }
 wgpu = { version = "27", default-features = false, features = ["metal"] }
 

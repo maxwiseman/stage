@@ -31,9 +31,12 @@ pub const CONTROL: f32 = 50.0
 pub const GLASS: f32 = 51.0
 pub const GLASS_END: f32 = 52.0
 
+/// 24 body fields followed by yaw speed and gravitational parameter.
 pub const BODY: f32 = 60.0
 /// World, dt, reset, record, sample, then optional origin shift (x, y, z).
 pub const SIMULATION: f32 = 61.0
+/// Static track, pairs of XY coordinates in metres.
+pub const RAIL: f32 = 62.0
 
 /// Ids travel as `f32`, which is exact up to 24 bits.
 pub fn id(s: str) -> u32 {

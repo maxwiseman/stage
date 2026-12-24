@@ -9,7 +9,7 @@ Package {
     ffi: Ffi {
         symbols: ["sg_*"]
         macos: Link {
-            c_sources: ["native/host.m", "native/render.m", "native/model.m", "native/glyphs.m", "native/agent.m"]
+            c_sources: ["native/host.m", "native/render.m", "native/glyphs.m", "native/agent.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc", "-std=gnu23", "-O2"]
             frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "Foundation", "CoreGraphics"]

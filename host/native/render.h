@@ -7,8 +7,8 @@
 @interface ViewResources : NSObject
 @property(nonatomic) NSString *directory;
 @property(nonatomic) NSMutableDictionary<NSNumber *, id> *meshes;
-@property(nonatomic) NSMutableArray *targets;
 @property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *layers;
+@property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *panels;
 @property(nonatomic) NSUInteger nextTarget;
 @property(nonatomic) uint32_t viewID;
 @end
@@ -29,7 +29,6 @@ typedef struct {
 @end
 
 @interface Renderer : NSObject
-@property(nonatomic, readonly) BOOL usesBevy;
 @property(nonatomic, readonly) id<MTLDevice> device;
 @property(nonatomic, readonly) id<MTLCommandQueue> queue;
 // Textures that OP_VIEW can show: other decks' most recent frames.
@@ -40,7 +39,7 @@ typedef struct {
 @property(nonatomic) NSArray<GlassGhost *> *ghosts;
 // How finely 3D scenes are drawn, as a fraction of the pixels across. Text and controls are always sharp.
 @property(nonatomic) float detail;
-- (instancetype)init;
+- (instancetype)initWithEngine:(void *)engine;
 - (void)beginFrame;
 // Draws `cmds` into `base`. With `overlay`, content placed on native glass goes there instead;
 // without it, glass and native controls are drawn as flat stand-ins so previews stay complete.

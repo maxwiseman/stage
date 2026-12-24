@@ -119,3 +119,23 @@ pub fn show_ui<S>(mut s: S, slide: Slide<S>, ready: bool, mut g: Gfx) {
     let .Some(ui) = slide.ui else { return }
     ui(mut s, mut g)
 }
+
+/// Submit both visible scenes after controls. A reversal keeps the existing
+/// world, and a shared site has only one active set of bodies.
+pub fn step_physics<S>(mut state: S, slides: Vec<Slide<S>>, old: Option<u64>, current: u64, fresh: bool, mut g: Gfx) {
+    if g.in.preview() { return }
+    let next = slides[current].scene
+    let reset = fresh
+    if old is .Some(i) {
+        if i == current { reset = false } else if slides[i].scene is .Some(previous) {
+            let shared = false
+            if next is .Some(scene) { shared = scene.site != 0 && scene.site == previous.site }
+            if !shared {
+                if previous.physics is .Some(step) { step(mut state, mut g, false) }
+            }
+        }
+    }
+    if next is .Some(scene) {
+        if scene.physics is .Some(step) { step(mut state, mut g, reset) }
+    }
+}

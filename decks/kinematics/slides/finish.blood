@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn finish_slide() -> stage.Slide<State> {
-    stage.Slide { key: "finish", title: "Two dimensions, one clock", draw: finish_words, scene: .Some(stage.Scene { tick: finish_tick, shot: finish_shot, set: finish_set }), notes: """
+    stage.Slide { key: "finish", title: "Two dimensions, one clock", draw: finish_words, scene: .Some(stage.Scene { tick: finish_tick, shot: finish_shot, set: finish_set, physics: .Some(finish_physics) }), notes: """
         Sum up with the jump. Position, velocity and acceleration describe any motion. In two dimensions you do it twice, once along the ground and once up and down, with the same time in both.
 
         In the air this car is just another ball. The dots show every quarter second: evenly spaced along the ground, and free fall up and down.
@@ -39,10 +39,19 @@ const LEAP_FROM: f32 = -2.6
 const LEAP_TO: f32 = 4.6
 fn finish_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.leap = Clip { t: if in.preview() { 1.1 } else { LEAP_FROM }, on: true } }
-    if in.preview() { return }
+    if in.preview() {
+        fly_ball(mut st.finish_body, in, "kinematics/finish", st.leap.t, leap())
+        return
+    }
     let slow: f32 = if st.leap.t > 0.0 && st.leap.t < leap().time() { 0.45 } else { 1.0 }
     st.leap.t += in.dt * slow
     if st.leap.t > LEAP_TO { st.leap.t = LEAP_FROM }
+    fly_ball(mut st.finish_body, in, "kinematics/finish", st.leap.t, leap())
+}
+
+fn finish_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    if st.leap.t < 0.0 || st.leap.t > leap().time() { return }
+    st.finish_body.submit(mut g, "kinematics/finish")
 }
 fn finish_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(13.0) + leap().range() * 0.5, 62.0, 0.58, 3.4) }
 fn finish_set(st: State, mut s: stage.Space) {
@@ -59,7 +68,10 @@ fn finish_set(st: State, mut s: stage.Space) {
             s.ball(stage.v3(0.0, q.y + 0.7, z0 + q.z), 0.22, stage.Mat { color: POS, rough: 0.6, glow: 0.4, casts: false })
         }
     }
-    let q = leap_at(t)
+    let q = if t >= 0.0 && t <= leap().time() {
+        let body = st.finish_body
+        Car { y: RISE + body.at.y, z: body.at.x, pitch: 0.0 - std.f32.atan2(body.velocity.y, body.velocity.x) }
+    } else { leap_at(t) }
     if t < 0.0 || t > leap().time() { dust(mut s, 0.0, z0 + q.z, leap().along().v0, z0) }
     car(mut s, 0.0, q.y, z0 + q.z, q.pitch, q.z, "red")
 }

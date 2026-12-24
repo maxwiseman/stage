@@ -102,6 +102,7 @@ def layout(header):
     declarations = dict(re.findall(r"typedef struct (\w+) \{([^}]+)\}", header))
     sizes = {k: int(v) for k, v in re.findall(r"sizeof\((\w+)\) == (\d+)", header)}
     align = {k: int(v) for k, v in re.findall(r"alignof\((\w+)\) == (\d+)", header)}
+    assert sizes["stage_Motion"] == 44, "Update physics pose stride in the web player and engine"
     assert sizes["stage_Input"] == 5392, (
         "Update the web input layout to match the Stage SDK"
     )

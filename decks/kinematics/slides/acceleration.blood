@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn acceleration_slide() -> stage.Slide<State> {
-    stage.Slide { key: "acceleration", title: "Acceleration", draw: acceleration_words, ui: .Some(acceleration_ui), scene: .Some(stage.Scene { tick: acceleration_tick, shot: acceleration_shot, set: acceleration_set }), notes: """
+    stage.Slide { key: "acceleration", title: "Acceleration", draw: acceleration_words, ui: .Some(acceleration_ui), scene: .Some(stage.Scene { tick: acceleration_tick, shot: acceleration_shot, set: acceleration_set, physics: .Some(acceleration_physics) }), notes: """
         Same rule: one flag a second. Press Go and ask what the gaps are doing.
 
         The number over each flag is the velocity there. It grows by 4 m/s every second, so the acceleration is 4 m/s per second, or 4 m/s².
@@ -19,17 +19,22 @@ fn gain_line(pick: u32) -> Line { if pick == 0 { Line { a: 4.0 } } else { Line {
 fn acceleration_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.gain = Gain { clip: Clip { t: if in.preview() { GAIN_END } else { 0.0 } } } }
     st.gain.clip.play(in.dt, GAIN_END)
+    drive_line(mut st.acceleration_body, in, "kinematics/acceleration", st.gain.clip.t, gain_line(st.gain.pick))
+}
+
+fn acceleration_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.acceleration_body.submit(mut g, "kinematics/acceleration")
 }
 fn acceleration_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(3.0) + 25.0, 66.0, 0.48) }
 fn acceleration_set(st: State, mut s: stage.Space) {
     let z0 = spot(3.0)
     let l = gain_line(st.gain.pick)
     let t = st.gain.clip.t
-    let z = z0 + l.x(t)
+    let z = z0 + st.acceleration_body.at.x
     ticks(mut s, 0.0, z0, z0 + 50.0, 10.0)
     for i in 0..=5 { if i.to_f32() <= t + 0.001 { flag(mut s, z0 + l.x(i.to_f32())) } }
-    if l.v(t) > 6.0 && st.gain.clip.on { dust(mut s, 0.0, z, l.v(t), z0) }
-    car(mut s, 0.0, 0.0, z, 0.0, l.x(t), "red")
+    if st.acceleration_body.velocity.x > 6.0 && st.gain.clip.on { dust(mut s, 0.0, z, st.acceleration_body.velocity.x, z0) }
+    car(mut s, 0.0, 0.0, z, 0.0, st.acceleration_body.at.x, "red")
 }
 fn acceleration_words(mut st: State, mut g: stage.Gfx) {
     let l = gain_line(st.gain.pick)
@@ -45,7 +50,7 @@ fn acceleration_words(mut st: State, mut g: stage.Gfx) {
     piece(mut g, mut x, 362.0, "${num(l.a)} m/s²", 76.0, ACC)
     let right = wide(g) - LEFT
     readout(mut g, right - 380.0, 70.0, "Time", "${num1(t)} s", stage.WHITE)
-    readout(mut g, right, 70.0, "Velocity", "${num1(l.v(t))} m/s", VEL)
+    readout(mut g, right, 70.0, "Velocity", "${num1(st.acceleration_body.velocity.x)} m/s", VEL)
     let z0 = spot(3.0)
     let last: math.Vec3 = math.Vec3.ZERO
     for i in 0..=5 {

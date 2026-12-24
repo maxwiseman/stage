@@ -1,15 +1,61 @@
 //! One camera and reusable entity pool per independently composited scene.
-use crate::scenery;
+use crate::{grass::Grass, scenery};
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::post_process::{bloom::Bloom, dof::DepthOfField};
 use bevy::{
-    camera::{Exposure, SubCameraView, visibility::RenderLayers},
+    camera::{
+        Exposure, SubCameraView,
+        primitives::Frustum,
+        visibility::{RenderLayers, VisibilitySystems},
+    },
     core_pipeline::tonemapping::Tonemapping,
-    light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    light::{CascadeShadowConfigBuilder, NotShadowCaster, SimulationLightSystems},
     mesh::VertexAttributeValues,
     prelude::*,
 };
 use std::collections::HashMap;
+
+pub struct StageCameraPlugin;
+
+impl Plugin for StageCameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            update_stage_frusta
+                .after(VisibilitySystems::UpdateFrusta)
+                .before(VisibilitySystems::CheckVisibility)
+                .before(SimulationLightSystems::UpdateDirectionalLightCascades),
+        );
+    }
+}
+
+// Bevy 0.18 renders SubCameraView offsets but builds the visibility frustum
+// from the centered projection. Use the matrix actually sent to the GPU.
+fn update_stage_frusta(
+    mut views: Query<(&Camera, &GlobalTransform, &mut Projection, &mut Frustum), With<Camera3d>>,
+) {
+    for (camera, transform, mut projection, mut frustum) in &mut views {
+        let Some(view) = camera.sub_camera_view.as_ref() else {
+            continue;
+        };
+        if !camera.is_active || view.offset.x == 0.0 {
+            continue;
+        }
+        let clip = camera.clip_from_view();
+        *frustum = Frustum::from_clip_from_world_custom_far(
+            &(clip * transform.affine().inverse()),
+            &transform.translation(),
+            &transform.back(),
+            projection.far(),
+        );
+        // Shadow cascades still read symmetric corners from Projection. Cover
+        // the wider side there. SubCameraView computes its own aspect from size.
+        if let Projection::Perspective(p) = &mut *projection {
+            p.aspect_ratio =
+                view.full_size.x as f32 / view.full_size.y as f32 * (1.0 + clip.z_axis.x.abs());
+        }
+    }
+}
 
 pub trait Draw {
     fn id(&self) -> u64;
@@ -26,6 +72,7 @@ pub struct Paint {
     pub rows: [[f32; 4]; 3],
     pub color: [f32; 4],
     pub material: [f32; 4],
+    // Mottle, diffuse transmission, clearcoat and alpha cutoff (-1 blends).
     pub extra: [f32; 4],
 }
 impl Paint {
@@ -73,10 +120,15 @@ impl Paint {
             },
             perceptual_roughness: rough.clamp(0.089, 1.0),
             metallic: metal,
+            clearcoat: self.extra[2].clamp(0., 1.),
+            clearcoat_perceptual_roughness: 0.18,
+            diffuse_transmission: self.extra[1].clamp(0., 1.),
             emissive: LinearRgba::rgb(r, g, b) * glow,
             unlit: bits & 2 != 0,
             fog_enabled: bits & 4 == 0,
-            alpha_mode: if a < 0.999 {
+            alpha_mode: if self.extra[3] > 0. {
+                AlphaMode::Mask(self.extra[3])
+            } else if self.extra[3] < 0. || a < 0.999 {
                 AlphaMode::Blend
             } else {
                 AlphaMode::Opaque
@@ -86,10 +138,24 @@ impl Paint {
             ..default()
         }
     }
-    fn material_key(&self) -> [u32; 9] {
+    fn material_key(&self) -> [u32; 12] {
         let [r, g, b, a] = self.color;
         let [rough, metal, glow, flags] = self.material;
-        [r, g, b, a, rough, metal, glow, flags, self.extra[0]].map(f32::to_bits)
+        [
+            r,
+            g,
+            b,
+            a,
+            rough,
+            metal,
+            glow,
+            flags,
+            self.extra[0],
+            self.extra[1],
+            self.extra[2],
+            self.extra[3],
+        ]
+        .map(f32::to_bits)
     }
 }
 
@@ -100,7 +166,16 @@ struct Pool {
     last_frame: u64,
 }
 
+#[derive(Default)]
+pub struct Environment {
+    pub lights: Vec<[f32; 8]>,
+    pub grass: Option<[f32; 5]>,
+}
+
+type MaterialKey = ([u32; 12], Option<AssetId<Image>>);
+
 pub struct Scene {
+    blades: Grass,
     layer: RenderLayers,
     pub camera: Entity,
     sun: Entity,
@@ -109,7 +184,7 @@ pub struct Scene {
     mottle: Handle<Image>,
     lamps: Vec<Entity>,
     pools: HashMap<u64, Pool>,
-    materials: HashMap<([u32; 9], Option<AssetId<Image>>), (Handle<StandardMaterial>, u64)>,
+    materials: HashMap<MaterialKey, (Handle<StandardMaterial>, u64)>,
     pub frame: u64,
 }
 
@@ -133,7 +208,6 @@ impl Scene {
                 } else {
                     Msaa::Sample4
                 },
-                Exposure { ev100: 10.0 },
             ))
             .id();
         let sun = world
@@ -150,6 +224,7 @@ impl Scene {
             ))
             .id();
         Self {
+            blades: default(),
             layer,
             camera,
             sun,
@@ -169,7 +244,7 @@ impl Scene {
         size: UVec2,
         a: &[f32; 52],
         items: impl IntoIterator<Item = &'a dyn Draw>,
-        lamps: &[[f32; 8]],
+        environment: &Environment,
     ) {
         self.frame += 1;
         let point = |k: usize| Vec3::from_slice(&a[k..]);
@@ -208,6 +283,9 @@ impl Scene {
         ));
         camera.insert((
             projection,
+            Exposure {
+                ev100: 10. - a[35].max(0.001).log2(),
+            },
             Transform::from_translation(eye).looking_at(point(9), point(12)),
             AmbientLight {
                 color: Color::srgb(0.90, 0.95, 1.0),
@@ -231,6 +309,7 @@ impl Scene {
             },
             Transform::default().looking_to(-point(17), Vec3::Y),
         ));
+        let lamps = &environment.lights;
         while self.lamps.len() > lamps.len() {
             world.despawn(self.lamps.pop().unwrap());
         }
@@ -254,10 +333,14 @@ impl Scene {
         for pool in self.pools.values_mut() {
             pool.used = 0;
         }
+        let mut bare = vec![];
         for draw in items {
             let item = draw.paint();
             if item.color[3] < 0.002 {
                 continue;
+            }
+            if item.material[3] as u32 & 8 != 0 {
+                bare.push(draw);
             }
             let pool = self.pools.entry(draw.id()).or_insert_with(|| Pool {
                 mesh: world
@@ -268,14 +351,15 @@ impl Scene {
                 last_frame: self.frame,
             });
             pool.last_frame = self.frame;
+            let texture = draw.texture();
             let (material, seen) = self
                 .materials
-                .entry((item.material_key(), draw.texture().map(|h| h.id())))
+                .entry((item.material_key(), texture.as_ref().map(Handle::id)))
                 .or_insert_with(|| {
                     (
                         world.resource_mut::<Assets<StandardMaterial>>().add({
                             let mut m = item.surface(&self.lawn, &self.mottle);
-                            if let Some(tex) = draw.texture() {
+                            if let Some(tex) = texture {
                                 m.base_color_texture = Some(tex);
                             }
                             m
@@ -315,6 +399,8 @@ impl Scene {
                 }
             }
         }
+        self.blades
+            .sync(world, &self.layer, self.frame, a, environment.grass, &bare);
         for pool in self.pools.values() {
             for &id in &pool.entities[pool.used..] {
                 world
@@ -333,8 +419,13 @@ impl Scene {
                 }
                 false
             });
-            self.materials
-                .retain(|_, (_, seen)| self.frame - *seen < 240);
+        }
+        // A live resize can generate a full-resolution panel every frame.
+        // Release obsolete texture bindings promptly, keeping ordinary paints warm.
+        if self.frame.is_multiple_of(8) {
+            self.materials.retain(|(_, texture), (_, seen)| {
+                self.frame - *seen < if texture.is_some() { 8 } else { 240 }
+            });
         }
     }
 }
@@ -348,5 +439,60 @@ impl Scene {
             }
         }
         self.materials.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::{CameraProjectionPlugin, primitives::Sphere};
+
+    #[test]
+    fn visibility_tracks_shifted_camera_edges_and_far_plane() {
+        let mut app = App::new();
+        app.add_plugins((CameraProjectionPlugin, StageCameraPlugin));
+        let camera = app.world_mut().spawn(Camera3d::default()).id();
+        let transform =
+            GlobalTransform::from(Transform::from_xyz(3., 4., 5.).looking_at(Vec3::ZERO, Vec3::Y));
+        for size in [UVec2::new(1920, 1080), UVec2::new(480, 640)] {
+            for shift in [0.25, -0.25, 0.] {
+                let view = SubCameraView {
+                    full_size: size,
+                    size,
+                    offset: Vec2::new(shift * size.x as f32 * 0.5, 0.),
+                };
+                let projection = Projection::Perspective(PerspectiveProjection {
+                    aspect_ratio: size.x as f32 / size.y as f32,
+                    far: 50.,
+                    ..default()
+                });
+                let clip = projection.get_clip_from_view_for_sub(&view);
+                let mut settings = Camera::default();
+                settings.computed.clip_from_view = clip;
+                settings.sub_camera_view = Some(view);
+                app.world_mut()
+                    .entity_mut(camera)
+                    .insert((settings, projection, transform));
+                app.update();
+
+                let frustum = app.world().get::<Frustum>(camera).unwrap();
+                let visible = |x, y, z| {
+                    let local = clip.inverse().project_point3(Vec3::new(x, y, z));
+                    frustum.intersects_sphere(
+                        &Sphere {
+                            center: transform.transform_point(local).into(),
+                            radius: 0.001,
+                        },
+                        true,
+                    )
+                };
+                for side in [-1., 1.] {
+                    assert!(visible(0.99 * side, 0.99, 0.01));
+                    assert!(!visible(1.01 * side, 0., 0.01));
+                    assert!(!visible(0., 1.01 * side, 0.01));
+                }
+                assert!(!visible(0., 0., 0.001)); // 100 m away
+            }
+        }
     }
 }

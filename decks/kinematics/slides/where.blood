@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn where_slide() -> stage.Slide<State> {
-    stage.Slide { key: "where", title: "Position, displacement, distance", draw: where_words, ui: .Some(where_ui), scene: .Some(stage.Scene { tick: where_tick, shot: where_shot, set: where_set }), notes: """
+    stage.Slide { key: "where", title: "Position, displacement, distance", draw: where_words, ui: .Some(where_ui), scene: .Some(stage.Scene { tick: where_tick, shot: where_shot, set: where_set, physics: .Some(where_physics) }), notes: """
         Position is where the car is on the number line. Displacement is the change in position, from start to finish, and it has a sign. Distance is everything the odometer counted.
 
         Press Drive. The car goes from 10 m out to 50 m, then back to 20 m. Ask for all three numbers before it stops.
@@ -17,8 +17,18 @@ pub struct Whereabouts { pub x: f32 = 10.0, pub gone: f32 = 0.0, pub trip: Clip 
 
 const TRIP: f32 = 7.0
 /// Where the trip is at time `t`: out, a stop to turn round, and back.
-fn trip_x(t: f32) -> f32 { 10.0 + 40.0 * glide(stage.span(t, 0.0, 3.6)) - 30.0 * glide(stage.span(t, 4.2, 2.8)) }
-priv fn glide(u: f32) -> f32 { u * u * (3.0 - 2.0 * u) }
+fn trip_part(t: f32) -> (Line, f32) {
+    if t >= 3.6 && t < 4.2 { return (Line { x0: 50.0 }, t - 3.6) }
+    let back = t >= 4.2
+    let start: f32 = if back { 50.0 } else { 10.0 }
+    let distance: f32 = if back { -30.0 } else { 40.0 }
+    let half: f32 = if back { 1.4 } else { 1.8 }
+    let u = if back { t - 4.2 } else { t }
+    let a = distance / (half * half)
+    if u < half { (Line { x0: start, a }, u) } else {
+        (Line { x0: start + distance * 0.5, v0: a * half, a: 0.0 - a }, u - half)
+    }
+}
 
 fn where_tick(mut st: State, in: stage.Input, begin: bool) {
     let p = st.place
@@ -26,7 +36,9 @@ fn where_tick(mut st: State, in: stage.Input, begin: bool) {
     let was = p.x
     if p.trip.on {
         p.trip.play(in.dt, TRIP)
-        p.x = trip_x(p.trip.t)
+        let (line, t) = trip_part(p.trip.t)
+        drive_line(mut st.where_body, in, "kinematics/where", t, line)
+        p.x = st.where_body.at.x
     } else if st.nav.from == 0 && !in.preview() {
         p.x += in.steer() * 14.0 * in.dt
         // Pick the car up with the pointer and slide it along the track.
@@ -44,6 +56,11 @@ fn where_tick(mut st: State, in: stage.Input, begin: bool) {
     }
     if !begin { p.gone += std.f32.abs(p.x - was) }
     st.place = p
+}
+
+fn where_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    if !st.place.trip.on { return }
+    st.where_body.submit(mut g, "kinematics/where")
 }
 fn where_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(1.0) + 30.0, 70.0, 0.48) }
 fn where_set(st: State, mut s: stage.Space) {

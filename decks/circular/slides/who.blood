@@ -2,7 +2,7 @@
 namespace circular
 
 fn who_slide() -> stage.Slide<State> {
-    stage.Slide { key: "who", title: "Who is moving faster?", draw: who_words, ui: .Some(who_ui), scene: .Some(stage.Scene { tick: who_tick, shot: who_shot, set: who_set }), notes: """
+    stage.Slide { key: "who", title: "Who is moving faster?", draw: who_words, ui: .Some(who_ui), scene: .Some(stage.Scene { tick: who_tick, shot: who_shot, set: who_set, physics: .Some(who_physics) }), notes: """
         Get a vote before pressing an answer. "They tie" is popular, because they always finish the lap together.
 
         They share a period, 6 seconds. The balloon has a bigger circle to cover in that time, so it moves faster. The teal bands show how far each one went in the last two seconds.
@@ -15,7 +15,10 @@ const NEAR_R: f32 = 1.2
 const FAR_R: f32 = 2.8
 fn who_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.who = Vote { pick: if in.preview() { 2 } else { 0 }, angle: 0.9 } }
-    if !in.preview() { st.who.angle = std.f32.rem_euclid(st.who.angle + in.dt * stage.TAU / WHO_T, stage.TAU) }
+    st.who.angle = axle(in, "circular/who", st.who.angle, begin)
+}
+fn who_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    motor(mut g, "circular/who", st.who.angle, stage.TAU / WHO_T, reset)
 }
 fn who_shot(st: State, g: stage.Gfx) -> stage.Shot { view(2.0, 0.0, 0.8, 0.0, 27.0, 0.0, 0.72, 0.36) }
 fn who_set(st: State, mut s: stage.Space) {

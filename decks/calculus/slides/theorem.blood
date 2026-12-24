@@ -22,7 +22,7 @@ priv fn theorem(mut s: State, mut g: stage.Gfx) {
     curve(mut g,p)
     mark(mut g,p.point(2.0),SEA)
     mark(mut g,p.point(t),SEA)
-    road(mut g,2.0,t,SEA)
+    road(mut g,2.0,t,car_at(mut s, g.in, t),SEA)
     if t >= 3.9 {
         center(mut g,p.x_at((t+2.0)*0.5),p.y_at(2.3),"${number(change(2.0,t))} m",44.0)
     }

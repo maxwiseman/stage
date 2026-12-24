@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn drop_slide() -> stage.Slide<State> {
-    stage.Slide { key: "drop", title: "Dropped or fired: which lands first?", draw: drop_words, ui: .Some(drop_ui), scene: .Some(stage.Scene { tick: drop_tick, shot: drop_shot, set: drop_set }), notes: """
+    stage.Slide { key: "drop", title: "Dropped or fired: which lands first?", draw: drop_words, ui: .Some(drop_ui), scene: .Some(stage.Scene { tick: drop_tick, shot: drop_shot, set: drop_set, physics: .Some(drop_physics) }), notes: """
         This is where one dimension becomes two. Take a vote. The blue ball is let go. The orange ball is fired sideways at 14 m/s at the same instant.
 
         It plays at half speed. The lines join the two balls every 0.4 s. They are always level.
@@ -24,6 +24,15 @@ const BLUE: stage.Color = stage.Color { r: 0.12, g: 0.44, b: 0.92 }
 fn drop_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.drop = if in.preview() { Vote { pick: 3, clip: Clip { t: DROP_END } } } else { Vote {} } }
     st.drop.clip.play(in.dt * 0.5, DROP_END)
+    let gravity = stage.v3(0.0, 0.0 - GRAVITY, 0.0)
+    let t = st.drop.clip.t
+    st.dropped_body.sample(in, "kinematics/dropped", t, stage.v3(LET_GO, TOWER, 0.0), math.Vec3.ZERO, gravity)
+    st.fired_body.sample(in, "kinematics/fired", t, stage.v3(MUZZLE, TOWER, 0.0), stage.v3(SIDEWAYS, 0.0, 0.0), gravity)
+}
+
+fn drop_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.dropped_body.submit(mut g, "kinematics/dropped")
+    st.fired_body.submit(mut g, "kinematics/fired")
 }
 fn drop_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(9.0), 64.0, 0.62) }
 fn drop_set(st: State, mut s: stage.Space) {
@@ -47,9 +56,10 @@ fn drop_set(st: State, mut s: stage.Space) {
             s.rod(stage.v3(0.0, y + BALL, z0 + LET_GO), stage.v3(0.0, y + BALL, to), 0.06, stage.Mat { color: stage.WHITE, glow: 0.5, casts: false })
         }
     }
-    let y = drop_line().x(t)
-    s.ball(stage.v3(0.0, y + BALL, z0 + LET_GO), BALL, stage.Mat { color: BLUE, rough: 0.3, coat: 1.0 })
-    ball(mut s, 0.0, y, z0 + MUZZLE + SIDEWAYS * t)
+    let dropped = st.dropped_body.at
+    let fired = st.fired_body.at
+    s.ball(stage.v3(0.0, dropped.y + BALL, z0 + dropped.x), BALL, stage.Mat { color: BLUE, rough: 0.3, coat: 1.0 })
+    ball(mut s, 0.0, fired.y, z0 + fired.x)
 }
 fn drop_words(mut st: State, mut g: stage.Gfx) {
     let t = st.drop.clip.t

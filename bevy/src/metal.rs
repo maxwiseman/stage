@@ -1,19 +1,21 @@
 //! The AppKit bridge borrows native buffers only for a single draw.
 use crate::assets::{Library, Piece, geometry, light, model_names};
-use crate::scene::{Draw, Paint, Scene};
+use crate::scene::{Draw, Environment, Paint, Scene};
+use ::metal::{MTLTextureType, TextureRef};
 use bevy::{
     camera::{ManualTextureViewHandle, RenderTarget},
     prelude::*,
     render::{
-        RenderPlugin,
+        RenderApp, RenderPlugin,
         pipelined_rendering::PipelinedRenderingPlugin,
+        render_asset::RenderAssets,
         render_resource::Texture,
         renderer::{RenderDevice, RenderQueue},
-        texture::{ManualTextureView, ManualTextureViews},
+        texture::{GpuImage, ManualTextureView, ManualTextureViews},
     },
     window::ExitCondition,
 };
-use foreign_types::ForeignType;
+use foreign_types::{ForeignType, ForeignTypeRef};
 use std::{collections::HashMap, ffi::c_void, ptr, slice};
 use std::{
     ffi::{CStr, c_char},
@@ -40,7 +42,7 @@ impl Draw for Item {
         &self.paint
     }
     fn mesh(&self) -> Mesh {
-        // SAFETY: Stage hands us immutable, CPU-visible Metal buffers with
+        // SAFETY: Stage hands us immutable, CPU-visible geometry buffers with
         // counts computed from the backing allocations, valid for this call.
         let vertices = unsafe { slice::from_raw_parts(self.vertices, self.vertex_count) };
         let indices = unsafe { slice::from_raw_parts(self.indices, self.index_count) };
@@ -111,24 +113,108 @@ struct Stream {
     text: *const u8,
     text_count: usize,
     directory: *const c_char,
+    panels: *const Panel,
+    panel_count: usize,
+}
+
+#[repr(C)]
+struct Panel {
+    key: u32,
+    texture: *mut c_void,
+}
+
+// The compositor submits the straight-alpha layer and its mips before
+// stage_bevy_draw on the same queue. Wrap that allocation once, then sample
+// the latest pixels in place. A resize supplies a new allocation and handle.
+impl Panel {
+    unsafe fn import(&self, app: &mut App) -> Handle<Image> {
+        // SAFETY: the host owns a live BGRA8Unorm_sRGB texture from Bevy's
+        // Metal device throughout this call. Retain a separate reference for
+        // wgpu, including when the host replaces its layer on resize.
+        let raw = unsafe { TextureRef::from_ptr(self.texture.cast()) }.to_owned();
+        let size = wgpu::Extent3d {
+            width: raw.width() as u32,
+            height: raw.height() as u32,
+            depth_or_array_layers: 1,
+        };
+        let mip_level_count = raw.mipmap_level_count() as u32;
+        let format = TextureFormat::Bgra8UnormSrgb;
+        let device = app.world().resource::<RenderDevice>();
+        // SAFETY: the descriptor matches the initialized layer in render.m.
+        // Only the host writes it and only Bevy samples this view.
+        let texture: Texture = unsafe {
+            let native = wgpu::hal::metal::Device::texture_from_raw(
+                raw,
+                format,
+                MTLTextureType::D2,
+                1,
+                mip_level_count,
+                size.into(),
+            );
+            device
+                .wgpu_device()
+                .create_texture_from_hal::<Metal>(
+                    native,
+                    &wgpu::TextureDescriptor {
+                        label: Some("Stage slide panel"),
+                        size,
+                        mip_level_count,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    },
+                )
+                .into()
+        };
+        let image = GpuImage {
+            texture_view: texture.create_view(&default()),
+            texture,
+            texture_format: format,
+            texture_view_format: None,
+            size,
+            mip_level_count,
+            had_data: false,
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                min_filter: wgpu::FilterMode::Linear,
+                mag_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::FilterMode::Linear,
+                anisotropy_clamp: 8,
+                ..default()
+            }),
+        };
+        let handle = app.world().resource::<Assets<Image>>().reserve_handle();
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .resource_mut::<RenderAssets<GpuImage>>()
+            .insert(handle.id(), image);
+        handle
+    }
 }
 
 // A changed model replaces the old geometry only after a successful decode.
 #[derive(Default)]
 struct Models {
     library: Library,
+    panels: HashMap<usize, (Handle<Image>, u64)>,
     checked: HashMap<PathBuf, (u64, Option<SystemTime>)>,
 }
 impl Models {
     fn read(
         &mut self,
+        app: &mut App,
         frame: u64,
+        panels: &[Panel],
         directory: &Path,
         mut words: &[f32],
         text: &[u8],
-    ) -> (Vec<Piece>, Vec<[f32; 8]>) {
+    ) -> (Vec<Piece>, Environment) {
+        if !self.panels.is_empty() {
+            self.panels.retain(|_, (_, seen)| frame - *seen < 8);
+        }
         let mut items = Vec::new();
-        let mut lights = Vec::new();
+        let mut env = Environment::default();
         while words.len() >= 2 {
             let (op, n) = (words[0] as u32, words[1] as usize);
             words = &words[2..];
@@ -138,7 +224,24 @@ impl Models {
             let a = &words[..n];
             words = &words[n..];
             match op {
-                32 if n == 8 && lights.len() < 16 => lights.push(light(a)),
+                32 if n == 8 && env.lights.len() < 16 => env.lights.push(light(a)),
+                38 => env.grass = a.try_into().ok(),
+                35 if n == 15 => {
+                    if let Some(panel) = panels
+                        .iter()
+                        .find(|p| p.key == a[12] as u32 && !p.texture.is_null())
+                    {
+                        let (handle, seen) = self
+                            .panels
+                            .entry(panel.texture as usize)
+                            .or_insert_with(|| {
+                                // SAFETY: draw borrows the live layer set from the compositor.
+                                (unsafe { panel.import(app) }, frame)
+                            });
+                        *seen = frame;
+                        items.push(self.library.panel(a, handle.clone()));
+                    }
+                }
                 37 if n == 24 => {
                     let (path, name) = model_names(a, text);
                     let file = directory.join(path);
@@ -151,17 +254,23 @@ impl Models {
                                 .map_err(|e| e.to_string())
                                 .and_then(|bytes| self.library.model(key.to_string(), &bytes));
                             if let Err(e) = result {
-                                eprintln!("stage-bevy: {key}: {e}")
+                                eprintln!("stage: Bevy {key}: {e}")
                             }
                         }
                         self.checked.insert(file.clone(), (frame, modified));
                     }
-                    self.library.place(&key, name, a, &mut items);
+                    self.library.place(
+                        &mut app.world_mut().resource_mut::<Assets<Image>>(),
+                        &key,
+                        name,
+                        a,
+                        &mut items,
+                    );
                 }
                 _ => {}
             }
         }
-        (items, lights)
+        (items, env)
     }
 }
 
@@ -188,6 +297,7 @@ impl Renderer {
                 })
                 .disable::<PipelinedRenderingPlugin>(),
         );
+        app.add_plugins(crate::scene::StageCameraPlugin);
         while app.plugins_state() != bevy::app::PluginsState::Ready {
             bevy::tasks::tick_global_task_pools_on_main_thread();
         }
@@ -216,7 +326,7 @@ impl Renderer {
         a: &[f32; 52],
         items: &[Item],
         models: &[Piece],
-        lamps: &[[f32; 8]],
+        env: &Environment,
     ) -> *mut c_void {
         let world = self.app.world_mut();
         let handle = ManualTextureViewHandle(slot);
@@ -230,7 +340,7 @@ impl Renderer {
             .iter()
             .map(|x| x as &dyn Draw)
             .chain(models.iter().map(|x| x as &dyn Draw));
-        self.scene.sync(world, size, a, all, lamps);
+        self.scene.sync(world, size, a, all, env);
         self.app.update();
         if self.scene.frame == 1 {
             // Settle initial asset extraction before the first frame or one-shot PNG.
@@ -238,7 +348,7 @@ impl Renderer {
                 self.app.update();
             }
             eprintln!(
-                "stage-bevy: rendered {} instances ({} meshes) at {}x{}",
+                "stage: Bevy rendered {} instances ({} meshes) at {}x{}",
                 items.len() + models.len(),
                 self.scene.mesh_count(),
                 size.x,
@@ -281,6 +391,11 @@ unsafe extern "C" fn stage_bevy_draw(
         unsafe { slice::from_raw_parts(items, count) }
     };
     let stream = unsafe { &*stream };
+    let panels = if stream.panel_count == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(stream.panels, stream.panel_count) }
+    };
     let words = unsafe { slice::from_raw_parts(stream.words, stream.count) };
     let text = if stream.text_count == 0 {
         &[]
@@ -295,17 +410,21 @@ unsafe extern "C" fn stage_bevy_draw(
             .unwrap_or("")
     };
     ENGINE.with_borrow_mut(|engine| {
-        let (models, lights) =
-            engine
-                .models
-                .read(engine.scene.frame, Path::new(directory), words, text);
+        let (models, env) = engine.models.read(
+            &mut engine.app,
+            engine.scene.frame,
+            panels,
+            Path::new(directory),
+            words,
+            text,
+        );
         engine.render(
             slot,
             UVec2::new(w, h),
             unsafe { &*settings },
             items,
             &models,
-            &lights,
+            &env,
         )
     })
 }

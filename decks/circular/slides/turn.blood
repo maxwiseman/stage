@@ -2,7 +2,7 @@
 namespace circular
 
 fn turn_slide() -> stage.Slide<State> {
-    stage.Slide { key: "turn", title: "Same speed, new direction", draw: turn_words, ui: .Some(turn_ui), scene: .Some(stage.Scene { tick: turn_tick, shot: turn_shot, set: turn_set }), notes: """
+    stage.Slide { key: "turn", title: "Same speed, new direction", draw: turn_words, ui: .Some(turn_ui), scene: .Some(stage.Scene { tick: turn_tick, shot: turn_shot, set: turn_set, physics: .Some(turn_physics) }), notes: """
         The speedometer never moves. Is the velocity constant? Velocity has a direction, and the arrow keeps swinging round.
 
         Pause it, or drag the slider, and ask which way the car is heading at that instant. It is always along the edge of the circle, at a right angle to the radius.
@@ -14,7 +14,11 @@ const ROAD_R: f32 = 4.0
 const CAR_V: f32 = 6.0
 fn turn_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.turn = Lap { angle: if in.preview() { 0.7 } else { 0.0 }, period: stage.TAU * ROAD_R / CAR_V } }
-    if st.turn.on && !in.preview() { st.turn.angle = std.f32.rem_euclid(st.turn.angle + in.dt * CAR_V / ROAD_R, stage.TAU) }
+    if st.turn.on { st.turn.angle = axle(in, "circular/turn", st.turn.angle, begin) }
+}
+fn turn_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    motor(mut g, "circular/turn", st.turn.angle, if st.turn.on { CAR_V / ROAD_R } else { 0.0 }, reset || st.lap_changed)
+    st.lap_changed = false
 }
 fn turn_shot(st: State, g: stage.Gfx) -> stage.Shot { view(3.0, 0.0, 0.3, 0.3, 37.0, 0.0, 0.80, 0.36) }
 fn turn_set(st: State, mut s: stage.Space) {
@@ -46,6 +50,7 @@ fn turn_ui(mut st: State, mut g: stage.Gfx) {
     let r = bar_at(g, 1120.0)
     let at = g.slider("lap", slot(r, 300.0, 540.0), st.turn.angle, 0.0, stage.TAU, "Place on the lap", CORAL)
     if at != st.turn.angle {
+        st.lap_changed = true
         st.turn.angle = at
         st.turn.on = false
     }

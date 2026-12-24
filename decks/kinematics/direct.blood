@@ -52,6 +52,7 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     let k = fit(g)
     let on = ready && !s.nav.waiting
     g.group(y: g.h * (1.0 - k), scale: k) { mut g => stage.show_ui(mut s, all[i], on, mut g) }
+    stage.step_physics(mut s, all, old, i, s.nav.fresh(), mut g)
 }
 fn advance(mut s: State, slide: stage.Slide<State>, in: stage.Input, begin: bool) {
     let .Some(h) = slide.scene else { return }

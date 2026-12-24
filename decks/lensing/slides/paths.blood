@@ -37,8 +37,9 @@ priv fn route(mut g: stage.Gfx, theta: f32, name: str, trace: f32) {
         g.line(x0, prev, x, y, 3.5, WARM)
         prev = y
     }
+    let distance = phase(g.in, "paths/pulse")
     for i in 0..4 {
-        let t = std.f32.rem_euclid(g.t * 0.19 + 0.25 * i.to_f32(), 1.0)
+        let t = std.f32.rem_euclid(distance + 0.25 * i.to_f32(), 1.0)
         glow(mut g, stage.mix(SX, EYE, t), path_y(t, theta), 8.0, WARM)
     }
     if trace <= 0.0 { return }

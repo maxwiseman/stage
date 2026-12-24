@@ -21,7 +21,7 @@ priv fn orbit(mut g: stage.Gfx, impact: f32) -> bool {
     let x = CX - 900.0
     let y = CY - impact * UNIT
     let dist: f32 = 0.0
-    let phase = std.f32.rem_euclid(g.t * 235.0, 356.0)
+    let distance = phase(g.in, "ray/pulse")
     let started = false
     for j in 1..1650 {
         let angle = j.to_f32() * h
@@ -35,7 +35,7 @@ priv fn orbit(mut g: stage.Gfx, impact: f32) -> bool {
         let ny = CY - std.f32.sin(angle) * r
         if started {
             let len = std.f32.hypot(nx - x, ny - y)
-            let pulse = std.f32.rem_euclid(phase - dist, 356.0)
+            let pulse = std.f32.rem_euclid(distance - dist, 356.0)
             let ink = stage.span(x, 688.0, 78.0)
             if ink > 0.0 {
                 g.line(x, y, nx, ny, 13.0, COOL.fade(0.073 * ink))

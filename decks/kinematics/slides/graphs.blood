@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn graphs_slide() -> stage.Slide<State> {
-    stage.Slide { key: "graphs", title: "One ride, three graphs", draw: graphs_words, ui: .Some(graphs_ui), scene: .Some(stage.Scene { tick: graphs_tick, shot: graphs_shot, set: graphs_set }), notes: """
+    stage.Slide { key: "graphs", title: "One ride, three graphs", draw: graphs_words, ui: .Some(graphs_ui), scene: .Some(stage.Scene { tick: graphs_tick, shot: graphs_shot, set: graphs_set, physics: .Some(graphs_physics) }), notes: """
         Play the ride once without talking. Then drag the slider and stop in each part.
 
         0 to 3 s: speeding up. The position curve bends upwards, velocity climbs, acceleration is a flat 4.
@@ -26,20 +26,24 @@ fn ride_x(t: f32) -> f32 {
 fn graphs_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.graphs = Clip { t: if in.preview() { 5.0 } else { 0.0 } } }
     st.graphs.play(in.dt, RIDE_END)
+    let (_, line, u) = ride_part(st.graphs.t)
+    drive_line(mut st.graphs_body, in, "kinematics/graphs", u, line)
+}
+
+fn graphs_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.graphs_body.submit(mut g, "kinematics/graphs")
 }
 fn graphs_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(4.0) + 33.0, 84.0, 0.62) }
 fn graphs_set(st: State, mut s: stage.Space) {
     let z0 = spot(4.0)
-    let t = st.graphs.t
-    let x = ride_x(t)
-    let (_, l, u) = ride_part(t)
+    let x = st.graphs_body.at.x
     ticks(mut s, 0.0, z0, z0 + 70.0, 10.0)
-    if l.v(u) > 5.0 && st.graphs.on { dust(mut s, 0.0, z0 + x, l.v(u), z0) }
+    if st.graphs_body.velocity.x > 5.0 && st.graphs.on { dust(mut s, 0.0, z0 + x, st.graphs_body.velocity.x, z0) }
     car(mut s, 0.0, 0.0, z0 + x, 0.0, x, "red")
 }
 fn graphs_words(mut st: State, mut g: stage.Gfx) {
     let t = st.graphs.t
-    let (part, l, u) = ride_part(t)
+    let (part, l, _) = ride_part(t)
     headline(mut g, "One ride,\nthree graphs.")
     let say = if part == 0 { "Speeding up" } else if part == 1 { "Steady velocity" } else if t < RIDE_END { "Braking" } else { "Stopped" }
     g.text(LEFT, 318.0, say, size: 52.0, weight: 700.0)
@@ -68,12 +72,12 @@ fn graphs_words(mut st: State, mut g: stage.Gfx) {
         seg(mut g, rows[1].at(a, m.v(q)), rows[1].at(b, m.v(q + 0.1)), VEL.fade(k))
         seg(mut g, rows[2].at(a, m.a), rows[2].at(b, m.a), ACC.fade(k))
     }
-    dot(mut g, rows[0].at(t, l.x(u)), POS)
-    dot(mut g, rows[1].at(t, l.v(u)), VEL)
+    dot(mut g, rows[0].at(t, st.graphs_body.at.x), POS)
+    dot(mut g, rows[1].at(t, st.graphs_body.velocity.x), VEL)
     dot(mut g, rows[2].at(t, l.a), ACC)
     let end = wide(g) - 160.0
-    value_row(mut g, end, rows[0], num1(l.x(u)), POS)
-    value_row(mut g, end, rows[1], num1(l.v(u)), VEL)
+    value_row(mut g, end, rows[0], num1(st.graphs_body.at.x), POS)
+    value_row(mut g, end, rows[1], num1(st.graphs_body.velocity.x), VEL)
     value_row(mut g, end, rows[2], num1(l.a), ACC)
 }
 priv fn seg(mut g: stage.Gfx, a: math.Vec2, b: math.Vec2, color: stage.Color) { g.line(a.x, a.y, b.x, b.y, 6.0, color) }

@@ -12,7 +12,7 @@ Every frame, the app calls `deck_frame(state, input)` and the deck draws the who
 
 - State is one `@derive(Copy) @repr(C)` struct of plain numbers, bools and fixed arrays. No `str`, `Vec` or pointers.
 - The deck owns its place in the talk (`stage.Nav`) and draws its own transitions, so a change between slides can be anything, including a 3D flight. See `decks/inertia/direct.blood`.
-- Move things with `g.dt`, never by counting frames. Use Avian for rigid bodies. The shared engine steps at 120 Hz.
+- Move things with `g.dt`, never by counting frames. Use Avian for rigid bodies. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
 - New state goes at the end of the struct. Then a rebuilt deck carries on where it was; any other change to the struct starts every slide afresh.
 - When `g.in.preview()` is true, the slide is in a presenter thumbnail. Show its most telling moment.
 
@@ -42,7 +42,7 @@ stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .So
 
 - `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
 - `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
-- Inertia calls the optional `scene.physics` after controls. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. Use `// stage: avian` in `package.blood` for the original Mac player.
+- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. All decks use Avian through `./stage` on macOS and the web. Run `./tools/check-physics.sh` to check all six.
 - A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
 - Give a scene its own spot, away from its neighbours in the running order.
 

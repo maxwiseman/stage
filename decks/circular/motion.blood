@@ -1,0 +1,15 @@
+/// Ideal axles have a prescribed angular speed. One Avian motor drives
+/// every passenger and arrow on that axle, even across multiple views.
+namespace circular
+
+fn axle(in: stage.Input, key: str, angle: f32, begin: bool) -> f32 {
+    if !begin && !in.preview() {
+        if in.motion(key) is .Some(motor) { return motor.yaw() }
+    }
+    angle
+}
+
+fn motor(mut g: stage.Gfx, key: str, angle: f32, spin: f32, reset: bool) {
+    g.simulation(key, g.dt, reset: reset)
+    let _ = g.body(key, math.Vec3.ZERO, kind: .Kinematic, yaw: angle, spin: spin)
+}

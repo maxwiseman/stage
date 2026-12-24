@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn start_slide() -> stage.Slide<State> {
-    stage.Slide { key: "start", title: "Kinematics", draw: start_words, scene: .Some(stage.Scene { tick: start_tick, shot: start_shot, set: start_set }), notes: """
+    stage.Slide { key: "start", title: "Kinematics", draw: start_words, scene: .Some(stage.Scene { tick: start_tick, shot: start_shot, set: start_set, physics: .Some(start_physics) }), notes: """
         Kinematics describes motion. It does not ask what causes it. That is dynamics, which comes later.
 
         Ask: a car goes by. What would you have to tell a friend so they could picture exactly how it moved? Collect answers. Most of them turn out to be position, velocity or acceleration.
@@ -14,20 +14,23 @@ const START_LINE: Line = Line { x0: -70.0, v0: 30.0 }
 
 fn start_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.start = Clip { t: if in.preview() { 2.6 } else { 0.6 }, on: true } }
-    if in.preview() { return }
-    // It starts over only while the car is out of sight.
-    st.start.t = std.f32.rem_euclid(st.start.t + in.dt, PASS)
+    if !in.preview() { st.start.t = std.f32.rem_euclid(st.start.t + in.dt, PASS) }
+    drive_line(mut st.start_body, in, "kinematics/start", st.start.t, START_LINE)
+}
+
+fn start_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.start_body.submit(mut g, "kinematics/start")
 }
 fn start_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(0.0), 46.0, 0.52, 3.4) }
 fn start_set(st: State, mut s: stage.Space) {
     let z0 = spot(0.0)
-    let z = z0 + START_LINE.x(st.start.t)
+    let z = z0 + st.start_body.at.x
     s.group(x: 12.0, z: z0, yaw: 0.0 - stage.TAU * 0.25) { mut s =>
         s.text(stage.v3(0.0, 0.0, 0.0), "KINEMATICS", stage.Mat { color: stage.WHITE, rough: 0.45, coat: 0.4 }, size: 9.0, depth: 0.16, weight: 800.0, font: face())
     }
     ticks(mut s, 0.0, z0 - 100.0, z0 + 100.0, 10.0)
     dust(mut s, 0.0, z, START_LINE.v0, z0)
-    car(mut s, 0.0, 0.0, z, 0.0, START_LINE.v0 * st.start.t, "red")
+    car(mut s, 0.0, 0.0, z, 0.0, st.start_body.at.x - START_LINE.x0, "red")
 }
 /// Salt thrown up behind the car. It stays where it was thrown, so it is the same however time runs.
 fn dust(mut s: stage.Space, x: f32, z: f32, v: f32, seed: f32) {

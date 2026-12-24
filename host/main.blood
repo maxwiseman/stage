@@ -5,6 +5,8 @@ const HELP: str = """
     stage present DECK                     show a deck, with the presenter view
     stage check DECK                       compile a deck and say what is wrong
     stage shot DECK OUT.png [ACTIONS]      draw a slide to a picture without opening a window
+    stage web DECK [--port PORT]           serve a live browser player
+    stage export DECK --web [--out DIR]    build a static browser player
     stage propose DECK ID FOLDER [TITLE] [WHY] [SLIDE] [AFTER]
                                            suggest the files in FOLDER to a running presentation;
                                            AFTER lists the slides it could follow, like stop,push

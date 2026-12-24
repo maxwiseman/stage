@@ -1,0 +1,37 @@
+/// A live panel beside a textured GLB. Run through tools/check-bevy.sh.
+namespace render_probe
+
+@derive(Copy) @repr(C)
+pub struct State { pub nav: stage.Nav = stage.Nav {}, pub shift: f32 = 0.0 }
+
+fn picture(mut s: State, mut g: stage.Gfx) {
+    if g.in.hit(.Digit(1)) { s.shift = 0.25 }
+    if g.in.hit(.Digit(2)) { s.shift = -0.25 }
+    if g.in.hit(.Digit(3)) { s.shift = 0.0 }
+    let color = if g.t < 0.5 || s.shift > 0.0 { stage.rgb(0xff0000) } else { stage.rgb(0x00ff00) }
+    let size: f32 = if g.t < 1.0 || s.shift < 0.0 { 256.0 } else { 512.0 }
+    g.layer("board", size, size) { mut layer =>
+        layer.rect(stage.rect(0.0, 0.0, size, size * 0.5), fill: color)
+        layer.rect(stage.rect(0.0, size * 0.5, size, size * 0.5), fill: stage.rgb(0x0000ff).fade(0.5))
+    }
+    let cam = stage.Camera { eye: stage.v3(0.0, 0.0, 6.0), at: stage.v3(0.0, 0.0, 0.0), fov: 45.0, shift: s.shift }
+    let world = stage.World { sky: stage.BLACK, horizon: stage.BLACK, bloom: 0.0 }
+    g.scene(g.full(), cam, world) { mut scene =>
+        scene.panel("board", stage.v3(-1.5, 0.0, 0.0), 2.0, 2.0)
+        scene.model("map.glb", "swatch")
+        // Each marker is outside the centered view but inside one shifted view.
+        let white = stage.Mat { color: stage.WHITE, shaded: false, casts: false, fogged: false }
+        scene.block(stage.v3(-5.2, 0.0, 0.0), stage.v3(0.22, 0.32, 0.1), 0.0, white)
+        scene.block(stage.v3(5.2, 0.0, 0.0), stage.v3(0.22, 0.32, 0.1), 0.0, white)
+    }
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides: Vec<stage.Slide<State>> = [stage.Slide { key: "probe", title: "Bevy panel and texture", draw: picture }]
+    s.nav.step(slides, mut g)
+    picture(mut s, mut g)
+    g.finish(mut words, mut text, mut out)
+}

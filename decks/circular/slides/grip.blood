@@ -2,7 +2,7 @@
 namespace circular
 
 fn grip_slide() -> stage.Slide<State> {
-    stage.Slide { key: "grip", title: "Which bag slides first?", draw: grip_words, ui: .Some(grip_ui), scene: .Some(stage.Scene { tick: grip_tick, shot: grip_shot, set: grip_set }), notes: """
+    stage.Slide { key: "grip", title: "Which bag slides first?", draw: grip_words, ui: .Some(grip_ui), scene: .Some(stage.Scene { tick: grip_tick, shot: grip_shot, set: grip_set, physics: .Some(grip_physics) }), notes: """
         Take a vote: inner, middle or outer? Then drag slowly to the right.
 
         All three share a period, so the outer bag moves fastest and needs the most inward pull. Each bar shows the pull a bag needs per kilogram. Friction can give at most 4.9 N on each kilogram here (μ = 0.5). When a bar reaches the line, that bag goes.
@@ -31,65 +31,71 @@ fn load_up(rpm: f32) -> Grip {
     }
     p
 }
-fn slow(mut b: Bag, ux: f32, uz: f32, mu: f32, h: f32) -> bool {
-    let dx = b.vx - ux
-    let dz = b.vz - uz
-    let rel = std.f32.hypot(dx, dz)
-    let most = mu * G * h
-    if rel <= most {
-        b.vx = ux
-        b.vz = uz
-        return true
+const HUB: str = "grip/belt"
+const BAG_HALF: f32 = 0.17
+const EDGE_R: f32 = 3.24
+
+fn grip_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.grip = load_up(if in.preview() { 14.0 } else { 6.0 })
+        if in.preview() {
+            st.grip.bags[2] = Bag { x: 3.7, z: 1.5, y: 0.0, state: 2 }
+        }
+        return
     }
-    b.vx -= dx / rel * most
-    b.vz -= dz / rel * most
-    false
+    if in.preview() { return }
+    let p = st.grip
+    if in.motion(HUB) is .Some(hub) { p.angle = hub.yaw() }
+    for i in 0..3 {
+        if in.motion("grip/$i") is .Some(body) {
+            let b = p.bags[i]
+            b.x = body.at.x
+            b.y = body.at.y - BAG_HALF
+            b.z = body.at.z
+            b.vx = body.velocity.x
+            b.vy = body.velocity.y
+            b.vz = body.velocity.z
+            let radius = std.f32.hypot(b.x, b.z)
+            if radius > EDGE_R { b.state = 2 }
+            if b.state == 0 { b.yaw = bag_a(i) + p.angle }
+            p.bags[i] = b
+        }
+    }
+    st.grip = p
 }
-fn grip_step(mut p: Grip, h: f32) {
-    stage.chase(mut p.spin, omega(p.rpm), 1.2, h)
-    p.angle = std.f32.rem_euclid(p.angle + p.spin * h, stage.TAU)
+
+fn grip_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    let p = st.grip
+    let fresh = reset || st.reload_bags || g.in.motion(HUB).is_none()
+    // Keep spin-up gentle enough that the measured limit is primarily radial.
+    let change = std.f32.clamp(omega(p.rpm) - p.spin, -0.45 * g.dt, 0.45 * g.dt)
+    p.spin += change
+    st.reload_bags = false
+    g.simulation("grip", if fresh { 0.0 } else { g.dt }, reset: fresh)
+    let _ = g.body(HUB, stage.v3(0.0, 0.3, 0.0), kind: .Kinematic, radius: EDGE_R, height: 0.6,
+        yaw: p.angle, spin: p.spin, friction: SLIDE)
+    let _ = g.body("grip/floor", stage.v3(0.0, -0.5, 0.0), kind: .Fixed, size: stage.v3(80.0, 1.0, 80.0), friction: HOLD)
     for i in 0..3 {
         let b = p.bags[i]
-        let r = std.f32.hypot(b.x, b.z)
-        if b.state == 0 {
-            if p.spin * p.spin * r > HOLD * G { b.state = 1 } else {
-                let a = std.f32.atan2(b.x, b.z) + p.spin * h
-                b.x = sin(a) * r
-                b.z = cos(a) * r
-                b.yaw += p.spin * h
-            }
+        // Avian 0.6 uses the sliding coefficient at contacts. Until static
+        // friction runs out, the no-slip constraint is a point on the motor.
+        // On release, hand its tangent velocity to a free dynamic body.
+        let r = bag_r(i)
+        if b.state == 0 && p.spin * p.spin * r > HOLD * G {
+            b.state = 1
             b.vx = p.spin * b.z
             b.vz = 0.0 - p.spin * b.x
+        }
+        if b.state == 0 {
+            let angle = p.angle + bag_a(i) + (if fresh { 0.0 } else { p.spin * g.dt })
+            let _ = g.body("grip/$i", around(angle, r, 0.6 + BAG_HALF), kind: .Driven, radius: BAG_HALF, yaw: angle)
         } else {
-            if b.state == 1 {
-                let caught = slow(mut b, p.spin * b.z, 0.0 - p.spin * b.x, SLIDE, h)
-                if caught && p.spin * p.spin * r < SLIDE * G { b.state = 0 }
-                b.yaw += p.spin * h * 0.6
-                if r > 3.24 { b.state = 2 }
-            } else if b.y > 0.0 {
-                b.vy -= G * h
-                b.y = std.f32.max(b.y + b.vy * h, 0.0)
-            } else { let _ = slow(mut b, 0.0, 0.0, HOLD, h) }
-            b.x += b.vx * h
-            b.z += b.vz * h
+            let _ = g.body("grip/$i", stage.v3(b.x, b.y + BAG_HALF, b.z), radius: BAG_HALF,
+                velocity: stage.v3(b.vx, b.vy, b.vz), gravity: G / 9.81, lock_rotation: true, friction: SLIDE)
         }
         p.bags[i] = b
     }
-}
-fn grip_tick(mut st: State, in: stage.Input, begin: bool) {
-    if begin {
-        st.grip = load_up(6.0)
-        if in.preview() {
-            st.grip.rpm = 14.0
-            for _ in 0..720 { grip_step(mut st.grip, 1.0 / 240.0) }
-        }
-    }
-    if in.preview() { return }
-    st.grip.left += in.dt
-    while st.grip.left >= 1.0 / 240.0 {
-        grip_step(mut st.grip, 1.0 / 240.0)
-        st.grip.left -= 1.0 / 240.0
-    }
+    st.grip = p
 }
 fn grip_shot(st: State, g: stage.Gfx) -> stage.Shot { view(9.0, 0.0, 0.2, 0.2, 33.0, 0.0, 0.66, 0.42) }
 fn grip_set(st: State, mut s: stage.Space) {
@@ -100,7 +106,7 @@ fn grip_set(st: State, mut s: stage.Space) {
         for i in 0..3 {
             let b = st.grip.bags[i]
             // Lying on its back, with its middle over the point that slides.
-            s.group(x: b.x, y: b.y + 0.17, z: b.z, yaw: b.yaw + stage.TAU * 0.25, pitch: stage.TAU * -0.25, scale: 0.74) { mut s => s.group(y: -0.66) { mut s => s.model(ICONS, paint[i].clone()) } }
+            s.group(x: b.x, y: b.y + BAG_HALF, z: b.z, yaw: b.yaw + stage.TAU * 0.25, pitch: stage.TAU * -0.25, scale: 0.74) { mut s => s.group(y: -0.66) { mut s => s.model(ICONS, paint[i].clone()) } }
         }
     }
 }
@@ -132,20 +138,15 @@ fn grip_words(mut st: State, mut g: stage.Gfx) {
 fn grip_ui(mut st: State, mut g: stage.Gfx) {
     let r = bar_at(g, 1240.0)
     st.grip.rpm = std.f32.round(g.slider("spin", slot(r, 300.0, 640.0), st.grip.rpm, 4.0, 26.0, "Laps per minute", CORAL))
-    if g.main_button("reload", act(r, 240.0), "Reload", symbol: "arrow.counterclockwise", tint: DEEP) { st.grip = load_up(6.0) }
+    if g.main_button("reload", act(r, 240.0), "Reload", symbol: "arrow.counterclockwise", tint: DEEP) {
+        st.grip = load_up(6.0)
+        st.reload_bags = true
+    }
 }
-priv fn spun(rpm: f32) -> Grip {
-    let p = load_up(6.0)
-    p.rpm = rpm
-    for _ in 0..2400 { grip_step(mut p, 1.0 / 240.0) }
-    p
-}
-test "bags leave from the outside in, at the speeds in the notes" {
-    let a = spun(13.0)
-    assert a.bags[2].state == 0
-    let b = spun(14.0)
-    assert b.bags[2].state == 2 && b.bags[1].state == 0 && b.bags[2].y == 0.0 && b.bags[2].vx == 0.0
-    let c = spun(17.0)
-    assert c.bags[1].state == 2 && c.bags[0].state == 0
-    assert spun(22.0).bags[0].state == 2
+test "the friction limit is reached from the outside in" {
+    for i in 0..3 {
+        let rpm: f32 = if i == 0 { 22.0 } else if i == 1 { 16.0 } else { 14.0 }
+        assert omega(rpm - 1.0) * omega(rpm - 1.0) * bag_r(i) < HOLD * G
+        assert omega(rpm) * omega(rpm) * bag_r(i) > HOLD * G
+    }
 }

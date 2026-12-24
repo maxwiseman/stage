@@ -2,7 +2,7 @@
 namespace kinematics
 
 fn fall_slide() -> stage.Slide<State> {
-    stage.Slide { key: "fall", title: "Free fall", draw: fall_words, ui: .Some(fall_ui), scene: .Some(stage.Scene { tick: fall_tick, shot: fall_shot, set: fall_set }), notes: """
+    stage.Slide { key: "fall", title: "Free fall", draw: fall_words, ui: .Some(fall_ui), scene: .Some(stage.Scene { tick: fall_tick, shot: fall_shot, set: fall_set, physics: .Some(fall_physics) }), notes: """
         Ask before you launch: at the very top, what is the ball's acceleration? Many people say zero.
 
         Launch it. Time slows down near the top. The velocity arrow shrinks to nothing and flips. The acceleration arrow never changes.
@@ -22,6 +22,11 @@ fn fall_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.fall = Clip { t: if in.preview() { 2.0 } else { 0.0 } } }
     let slow = 0.25 + 0.75 * stage.span(std.f32.abs(st.fall.t - 2.0), 0.05, 0.5)
     st.fall.play(in.dt * slow, TOSS_END)
+    fly_ball(mut st.fall_body, in, "kinematics/fall", st.fall.t, TOSS)
+}
+
+fn fall_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    st.fall_body.submit(mut g, "kinematics/fall")
 }
 fn fall_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(8.0), 58.0, 0.60) }
 fn fall_set(st: State, mut s: stage.Space) {
@@ -32,19 +37,19 @@ fn fall_set(st: State, mut s: stage.Space) {
         let k = i.to_f32() * 0.5
         if k <= t { ghost(mut s, 0.0, TOSS.at(k).y, z, stage.WHITE) }
     }
-    let y = TOSS.at(t).y
+    let y = st.fall_body.at.y
     ball(mut s, 0.0, y, z)
     if t > 0.0 && t < TOSS_END {
-        vector(mut s, -0.2, y, z - 1.4, 0.0, TOSS.up().v(t) * 0.35, VEL)
+        vector(mut s, -0.2, y, z - 1.4, 0.0, st.fall_body.velocity.y * 0.35, VEL)
         vector(mut s, -0.2, y, z + 1.4, 0.0, 0.0 - GRAVITY * 0.35, ACC)
     }
 }
 fn fall_words(mut st: State, mut g: stage.Gfx) {
     let t = st.fall.t
-    let v = TOSS.up().v(t)
+    let v = st.fall_body.velocity.y
     if t < 2.0 { headline(mut g, "At the very top,\nwhat is the acceleration?") } else { headline(mut g, "Still 9.8 m/s² down.\nOnly the velocity was zero.") }
     if t > 0.0 {
-        numbers_row(mut g, 400.0, "Height", "${num1(TOSS.at(t).y)} m", stage.WHITE)
+        numbers_row(mut g, 400.0, "Height", "${num1(st.fall_body.at.y)} m", stage.WHITE)
         numbers_row(mut g, 486.0, "Velocity", "${num1(v)} m/s", VEL)
         numbers_row(mut g, 572.0, "Acceleration", "−9.8 m/s²", ACC)
     }

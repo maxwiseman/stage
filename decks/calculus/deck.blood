@@ -23,6 +23,7 @@ pub struct State {
     pub travel: f32 = 0.0
     pub algebra: f32 = 0.0
     pub simplifying: bool = false
+    pub car: stage.Trajectory = stage.Trajectory {}
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

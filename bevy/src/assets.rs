@@ -4,10 +4,13 @@
 use crate::scene::{Draw, Paint};
 use bevy::{
     asset::RenderAssetUsages,
+    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-use std::{collections::HashMap, sync::Arc};
+use gltf::texture::{MagFilter, MinFilter, WrappingMode};
+use std::{collections::HashMap, io::Cursor, sync::Arc};
+use wgpu::{Extent3d, TextureDimension, TextureFormat};
 
 #[derive(Clone)]
 pub struct Piece {
@@ -35,11 +38,20 @@ struct Part {
     rest: Mat4,
     local: Mat4,
     piece: Piece,
+    map: Option<usize>,
 }
+struct Model {
+    parts: Vec<Part>,
+    // Browser assets can arrive before Bevy creates the world. Upload on
+    // first placement, once per GLB texture, sharing handles across parts.
+    maps: HashMap<usize, Image>,
+}
+
 #[derive(Default)]
 pub struct Library {
     serial: u64,
-    models: HashMap<String, Vec<Part>>,
+    models: HashMap<String, Model>,
+    panel: Option<Piece>,
     #[cfg(target_arch = "wasm32")]
     shapes: HashMap<u32, Piece>,
 }
@@ -99,6 +111,82 @@ pub fn geometry(pos: Vec<[f32; 3]>, norm: Option<Vec<[f32; 3]>>, ix: Vec<u32>) -
     }
     mesh
 }
+fn base_color_map(texture: gltf::Texture, bin: &[u8]) -> Result<Image, String> {
+    let gltf::image::Source::View { view, mime_type } = texture.source().source() else {
+        return Err("embed the base color map in the GLB".into());
+    };
+    let format = match mime_type {
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        _ => return Err(format!("unsupported base color map: {mime_type}")),
+    };
+    let bytes = bin
+        .get(view.offset()..view.offset().saturating_add(view.length()))
+        .ok_or("truncated GLB image")?;
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    reader.limits(limits);
+    let mut pixels = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let (width, height) = pixels.dimensions();
+    let mut map = Image::new_uninit(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    let sampler = texture.sampler();
+    let address = |mode| match mode {
+        WrappingMode::Repeat => ImageAddressMode::Repeat,
+        WrappingMode::MirroredRepeat => ImageAddressMode::MirrorRepeat,
+        WrappingMode::ClampToEdge => ImageAddressMode::ClampToEdge,
+    };
+    let mut settings = ImageSamplerDescriptor::linear();
+    settings.address_mode_u = address(sampler.wrap_s());
+    settings.address_mode_v = address(sampler.wrap_t());
+    if sampler.mag_filter() == Some(MagFilter::Nearest) {
+        settings.mag_filter = ImageFilterMode::Nearest;
+    }
+    use MinFilter::*;
+    if matches!(
+        sampler.min_filter(),
+        Some(Nearest | NearestMipmapLinear | NearestMipmapNearest)
+    ) {
+        settings.min_filter = ImageFilterMode::Nearest;
+    }
+    if matches!(
+        sampler.min_filter(),
+        Some(NearestMipmapNearest | LinearMipmapNearest)
+    ) {
+        settings.mipmap_filter = ImageFilterMode::Nearest;
+    }
+    map.sampler = ImageSampler::Descriptor(settings);
+    let mut data = Vec::new();
+    if !matches!(sampler.min_filter(), Some(Nearest | Linear)) {
+        while pixels.width() > 1 || pixels.height() > 1 {
+            data.extend_from_slice(&pixels);
+            pixels = image::imageops::thumbnail(
+                &pixels,
+                (pixels.width() / 2).max(1),
+                (pixels.height() / 2).max(1),
+            );
+            map.texture_descriptor.mip_level_count += 1;
+        }
+    }
+    map.data = Some(if data.is_empty() {
+        pixels.into_raw()
+    } else {
+        data.extend_from_slice(&pixels);
+        data
+    });
+    Ok(map)
+}
+
 impl Library {
     fn add(&mut self, mesh: Mesh) -> Piece {
         self.serial += 1;
@@ -127,6 +215,7 @@ impl Library {
             .or_else(|| file.scenes().next())
             .ok_or("missing GLB scene")?;
         let mut parts = vec![];
+        let mut maps = HashMap::new();
         for root in scene.nodes() {
             let name = root.name().unwrap_or("").to_owned();
             let rest = Mat4::from_cols_array_2d(&root.transform().matrix());
@@ -144,15 +233,18 @@ impl Library {
                     if prim.mode() != gltf::mesh::Mode::Triangles {
                         continue;
                     }
-                    let reader = prim.reader(|_| Some(bin));
+                    let reader = prim.reader(|buffer| (buffer.index() == 0).then_some(bin));
                     let pos: Vec<_> = reader
                         .read_positions()
                         .ok_or("missing positions")?
                         .collect();
-                    let ix = reader
+                    let ix: Vec<u32> = reader
                         .read_indices()
                         .map(|v| v.into_u32().collect())
                         .unwrap_or_else(|| (0..pos.len() as u32).collect());
+                    if ix.iter().any(|i| *i as usize >= pos.len()) {
+                        return Err("GLB vertex index out of bounds".into());
+                    }
                     let mut geo = geometry(pos, reader.read_normals().map(Iterator::collect), ix);
                     if let Some(c) = reader.read_colors(0) {
                         geo.insert_attribute(
@@ -162,10 +254,38 @@ impl Library {
                     }
                     let mat = prim.material();
                     let pbr = mat.pbr_metallic_roughness();
+                    let map = if let Some(info) = pbr.base_color_texture() {
+                        let uv = reader
+                            .read_tex_coords(info.tex_coord())
+                            .ok_or("missing texture coordinates")?
+                            .into_f32()
+                            .collect::<Vec<_>>();
+                        if uv.len() != geo.count_vertices() {
+                            return Err("incomplete GLB texture coordinates".into());
+                        }
+                        geo.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+                        let index = info.texture().index();
+                        if let std::collections::hash_map::Entry::Vacant(entry) = maps.entry(index)
+                        {
+                            entry.insert(base_color_map(info.texture(), bin)?);
+                        }
+                        Some(index)
+                    } else {
+                        None
+                    };
                     let mut piece = self.add(geo);
+                    piece.paint.extra[2] = mat
+                        .extension_value("KHR_materials_clearcoat")
+                        .and_then(|ext| ext.get("clearcoatFactor"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or_default() as f32;
                     piece.paint.color = pbr.base_color_factor();
-                    if mat.alpha_mode() != gltf::material::AlphaMode::Blend {
-                        piece.paint.color[3] = 1.
+                    match mat.alpha_mode() {
+                        gltf::material::AlphaMode::Opaque => piece.paint.color[3] = 1.,
+                        gltf::material::AlphaMode::Blend => piece.paint.extra[3] = -1.,
+                        gltf::material::AlphaMode::Mask => {
+                            piece.paint.extra[3] = mat.alpha_cutoff().unwrap_or(0.5)
+                        }
                     }
                     let glow = Vec3::from_array(mat.emissive_factor()).max_element()
                         * mat.emissive_strength().unwrap_or(1.);
@@ -176,6 +296,7 @@ impl Library {
                         rest,
                         local,
                         piece,
+                        map,
                     });
                 }
             }
@@ -183,16 +304,37 @@ impl Library {
         if parts.is_empty() {
             return Err(format!("{path}: empty model"));
         }
-        self.models.insert(path, parts);
+        self.models.insert(path, Model { parts, maps });
         Ok(())
     }
-    pub fn place(&self, path: &str, name: &str, a: &[f32], out: &mut Vec<Piece>) {
-        let Some(parts) = self.models.get(path) else {
+    pub fn place(
+        &mut self,
+        images: &mut Assets<Image>,
+        path: &str,
+        name: &str,
+        a: &[f32],
+        out: &mut Vec<Piece>,
+    ) {
+        let Some(model) = self.models.get_mut(path) else {
             return;
         };
+        if !model.maps.is_empty() {
+            let handles: HashMap<_, _> = model
+                .maps
+                .drain()
+                .map(|(id, map)| (id, images.add(map)))
+                .collect();
+            for part in &mut model.parts {
+                part.piece.texture = part.map.map(|id| handles[&id].clone());
+            }
+        }
         let base = matrix(a);
         let tint = linear(&a[12..]);
-        for part in parts.iter().filter(|p| name.is_empty() || name == p.name) {
+        for part in model
+            .parts
+            .iter()
+            .filter(|p| name.is_empty() || name == p.name)
+        {
             let mut piece = part.piece.clone();
             let m = if name.is_empty() {
                 base * part.rest
@@ -240,15 +382,18 @@ impl Library {
         };
         Some(p)
     }
+}
+impl Library {
     pub fn panel(&mut self, a: &[f32], texture: Handle<Image>) -> Piece {
-        let mut p = self.shapes.get(&0).cloned().unwrap_or_else(|| {
+        let mut p = self.panel.clone().unwrap_or_else(|| {
             let p = self.add(Mesh::from(Rectangle::new(1., 1.)));
-            self.shapes.insert(0, p.clone());
+            self.panel = Some(p.clone());
             p
         });
         p.paint.rows = rows(matrix(a));
         p.paint.material[3] = 7.;
-        p.paint.color[3] = a[13].min(0.998);
+        p.paint.color = [a[14], a[14], a[14], a[13]];
+        p.paint.extra[3] = -1.; // The layer itself may have transparent pixels.
         p.texture = Some(texture);
         p
     }

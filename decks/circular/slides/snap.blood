@@ -2,7 +2,7 @@
 namespace circular
 
 fn snap_slide() -> stage.Slide<State> {
-    stage.Slide { key: "snap", title: "The string breaks", draw: snap_words, ui: .Some(snap_ui), scene: .Some(stage.Scene { tick: snap_tick, shot: snap_shot, set: snap_set }), notes: """
+    stage.Slide { key: "snap", title: "The string breaks", draw: snap_words, ui: .Some(snap_ui), scene: .Some(stage.Scene { tick: snap_tick, shot: snap_shot, set: snap_set, physics: .Some(snap_physics) }), notes: """
         The string will break when the plane reaches the front of its circle. Everyone picks A, B or C. Press an answer and the string goes the next time around.
 
         It flies straight on, along B. Nothing throws it outward. Without a pull there is nothing left to turn it, so it keeps the velocity it had at that instant. That is Newton's first law.
@@ -22,17 +22,24 @@ fn snap_tick(mut st: State, in: stage.Input, begin: bool) {
         p = Snap {}
         if in.preview() { p = Snap { angle: 0.0, pick: 2, free: 0.75 } }
     }
-    if !in.preview() {
-        if p.free >= 0.0 { p.free = std.f32.min(p.free + in.dt, 30.0) } else {
-            p.angle += FLY_V / FLY_R * in.dt
-            if p.angle >= stage.TAU {
-                p.angle -= stage.TAU
-                // It breaks between two frames, so the plane has already gone a little way.
-                if p.pick > 0 { p.free = p.angle * FLY_R / FLY_V }
-            }
+    if p.free < 0.0 {
+        let before = p.angle
+        p.angle = axle(in, "tether", before, begin)
+        if p.pick > 0 && p.angle < before && before > stage.TAU * 0.5 {
+            // Preserve the part of this step after the tether crossed zero.
+            p.free = p.angle * FLY_R / FLY_V
         }
+    } else if !in.preview() {
+        p.free = std.f32.min(p.free + in.dt, 30.0)
+    }
+    if p.free >= 0.0 {
+        st.free_plane.sample(in, "plane", p.free, stage.v3(0.0, FLY_Y, FLY_R), stage.v3(FLY_V, 0.0, 0.0), math.Vec3.ZERO)
     }
     st.snap = p
+}
+fn snap_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    if st.snap.free < 0.0 { motor(mut g, "tether", st.snap.angle, FLY_V / FLY_R, reset) }
+    else { st.free_plane.submit(mut g, "plane") }
 }
 fn snap_shot(st: State, g: stage.Gfx) -> stage.Shot { view(6.0, 1.6, 0.0, 1.0, 41.0, 0.0, 0.86, 0.16) }
 /// The three guesses, from the front of the circle. `u` runs from 0 to 1.
@@ -59,7 +66,7 @@ fn snap_set(st: State, mut s: stage.Space) {
             string(mut s, hub, at)
             plane(mut s, at, heading(p.angle), 0.22)
         } else {
-            let at = stage.v3(p.free * FLY_V, FLY_Y, FLY_R)
+            let at = st.free_plane.at
             string(mut s, hub, stage.v3(0.05, FLY_Y - 1.1, 0.35))
             string(mut s, at, at.sub(stage.v3(1.9, 0.15, 0.15)))
             plane(mut s, at, stage.TAU * 0.25, 0.22 * (1.0 - stage.span(p.free, 0.0, 0.5)))

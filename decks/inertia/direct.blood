@@ -57,21 +57,9 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
         say(mut s, all[i], mut g)
     }
     stage.show_ui(mut s, all[i], ready && !s.nav.waiting, mut g)
-    if g.in.preview() { return }
-    // Keep the departure alive while it is visible, but never submit a
-    // shared site twice, even on a reversal or a change between variants.
-    let reset = s.nav.fresh()
-    if old is .Some(o) {
-        if i == o { reset = false }
-        if i != o && !same_site(all[o], all[i]) { simulate(mut s, all[o], false, mut g) }
-    }
-    simulate(mut s, all[i], reset, mut g)
+    stage.step_physics(mut s, all, old, i, s.nav.fresh(), mut g)
 }
 
-priv fn simulate(mut s: State, slide: stage.Slide<State>, reset: bool, mut g: stage.Gfx) {
-    let .Some(scene) = slide.scene else { return }
-    if scene.physics is .Some(step) { step(mut s, mut g, reset) }
-}
 priv fn site_of(slide: stage.Slide<State>) -> u32 {
     if slide.scene is .Some(scene) { return scene.site }
     0

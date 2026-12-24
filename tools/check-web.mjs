@@ -1,17 +1,10 @@
 // Run against the actual exported modules. No npm packages or browser globals.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import { player, field } from "./web-test.mjs";
 
-const base = pathToFileURL(
-  resolve(process.argv[2] ?? ".stage/web-inertia") + "/",
+const { manifest, accepts, make, input, advance } = await player(
+  process.argv[2] ?? ".stage/web-inertia",
 );
-const { Deck, accepts } = await import(new URL("deck.js", base));
-const engine = await import(new URL("engine.js", base));
-const bytes = (name) => readFile(new URL(name, base));
-await engine.default({ module_or_path: await bytes("engine_bg.wasm") });
-const manifest = JSON.parse(await bytes("deck.json"));
 assert.equal(manifest.name, "inertia");
 assert(
   accepts(manifest.layout, [
@@ -20,56 +13,13 @@ assert(
   ]),
 );
 assert(!accepts(manifest.layout, manifest.layout.slice(1)));
-for (const [path, file] of Object.entries(manifest.assets)) {
-  if (file.endsWith(".glb")) engine.model(path, await bytes(file));
-}
-const code = await WebAssembly.compile(await bytes(manifest.wasm));
-const make = async () =>
-  new Deck(await WebAssembly.instantiate(code, {}), manifest);
 let deck = await make();
-const input = { ptr: [0, 0, 0, 0, 0], events: new Map() };
-function frame(hits = 0, dt = 1 / 30) {
-  const result = deck.frame(dt, { ...input, hits }, (a) => [100, a[1]]);
-  input.events.clear();
-  for (const [op, a] of result.ops)
-    if (op === 33) {
-      engine.mesh(a);
-      deck.meshes.add(a[0]);
-    }
-  deck.count = engine.simulate(dt, result.words, deck.bodies);
-  return result;
-}
+const val = (path) => field(deck, path);
+const frame = (hits = 0, dt = 1 / 30) => advance(deck, hits, dt);
 function control({ ops, str }, label) {
   const found = ops.find(([op, a]) => op === 50 && str(a, 9) === label);
   assert(found, "Missing control " + label);
   return found[1][0];
-}
-// Read scalar fields using the same C layout that guards hot reload.
-// Inertia's nested structs have 4-byte alignment and may end in bools.
-function val(path) {
-  let fields = manifest.layout,
-    offset = 0;
-  for (const name of path.split(".")) {
-    const [type, , end, nested] = fields.find(
-      (field) => field[1] === name + ";",
-    );
-    if (nested) {
-      offset += end - Math.ceil(nested.at(-1)[2] / 4) * 4;
-      fields = nested;
-      continue;
-    }
-    const bytes = deck.bytes();
-    const view = new DataView(
-      bytes.buffer,
-      bytes.byteOffset + offset,
-      bytes.byteLength - offset,
-    );
-    if (type === "bool") return !!view.getUint8(end - 1);
-    if (type === "uint32_t") return view.getUint32(end - 4, true);
-    assert.equal(type, "float");
-    return view.getFloat32(end - 4, true);
-  }
-  throw Error("Expected scalar: " + path);
 }
 function checkHook() {
   let wraps = 0,

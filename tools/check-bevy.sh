@@ -13,14 +13,14 @@ steps="$steps, tap right, wait 2, use heavy 8, snap $out/push.png, use push, wai
 steps="$steps, go space, wait 3, snap $out/space.png"
 steps="$steps, go game, wait 3, hold d, wait 0.3, free d, snap $out/game.png, go belt, wait 2.2"
 
-if ! ./stage-bevy shot decks/inertia "$out/belt.png" "$steps" >"$out/run.log" 2>&1; then
+if ! ./stage shot decks/inertia "$out/belt.png" "$steps" >"$out/run.log" 2>&1; then
     cat "$out/run.log" >&2
     exit 1
 fi
 cat "$out/run.log"
 # Stage can save the previous frame and exit successfully if a slide traps.
 if grep -q 'slide trapped' "$out/run.log" ||
-   ! grep -q '^stage-bevy: rendered ' "$out/run.log" ||
+   ! grep -q '^stage: Bevy rendered ' "$out/run.log" ||
    ! grep -q 'slide 8 of 8' "$out/run.log"; then
     echo "The Bevy run did not complete the deck cleanly." >&2
     exit 1
@@ -28,3 +28,4 @@ fi
 for frame in hook stop braking landing guess turn flight above sides push pushing space game belt; do
     test -s "$out/$frame.png" || { echo "Missing frame $frame" >&2; exit 1; }
 done
+python3 tools/renderer/check.py "$out"

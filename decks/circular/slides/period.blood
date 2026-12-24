@@ -2,7 +2,7 @@
 namespace circular
 
 fn period_slide() -> stage.Slide<State> {
-    stage.Slide { key: "period", title: "One lap takes one period", draw: period_words, ui: .Some(period_ui), scene: .Some(stage.Scene { tick: period_tick, shot: period_shot, set: period_set }), notes: """
+    stage.Slide { key: "period", title: "One lap takes one period", draw: period_words, ui: .Some(period_ui), scene: .Some(stage.Scene { tick: period_tick, shot: period_shot, set: period_set, physics: .Some(period_physics) }), notes: """
         Watch the coral cabin. The period T is the time for one full lap. Have the class time one with their phones.
 
         One lap is one circumference, 2πr, so speed is 2πr ÷ T. Drag the slider and ask what happens to the speed before letting go. Half the period means twice the speed.
@@ -13,8 +13,10 @@ fn period_slide() -> stage.Slide<State> {
 const WHEEL_R: f32 = 5.0
 fn period_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.period = Lap { angle: if in.preview() { 1.9 } else { 0.0 } } }
-    if in.preview() { return }
-    st.period.angle = std.f32.rem_euclid(st.period.angle + in.dt * stage.TAU / st.period.period, stage.TAU)
+    st.period.angle = axle(in, "circular/period", st.period.angle, begin)
+}
+fn period_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    motor(mut g, "circular/period", st.period.angle, stage.TAU / st.period.period, reset)
 }
 fn period_shot(st: State, g: stage.Gfx) -> stage.Shot { view(1.0, 0.0, 4.9, 0.0, 46.0, 0.42, 0.13, 0.42) }
 fn period_set(st: State, mut s: stage.Space) {
