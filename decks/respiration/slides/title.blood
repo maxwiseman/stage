@@ -1,0 +1,19 @@
+/// The title: a plant, its soil cut open to show the roots.
+namespace respiration
+
+fn title_slide() -> stage.Slide<State> {
+    stage.Slide { key: "title", title: "Cellular respiration", draw: title_words, scene: .Some(stage.Scene { tick: title_tick, shot: title_shot, set: title_set }), notes: """
+        Everyone knows plants make sugar from sunlight. Today is about the other half: what they do with it.
+
+        The soil is cut away so that we can see the roots. Keep them in mind. They never see the sun, and they still need energy. Where does it come from?
+
+        We are going to dive into a leaf, then into a single cell, then into a mitochondrion, and come back out.
+        """ }
+}
+fn title_tick(mut st: State, in: stage.Input, begin: bool) {}
+fn title_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.42, 0.4), 21.0, -0.42, 0.17, 0.46) }
+fn title_set(st: State, mut s: stage.Space) {}
+fn title_words(mut st: State, mut g: stage.Gfx) {
+    words(mut g, LEFT, 310.0, "Cellular\nrespiration", 168.0, 600.0, ink(st))
+    copy(st, mut g, LEFT + 6.0, 680.0, "How a plant turns sugar into\nenergy it can use", 48.0)
+}

@@ -2,6 +2,8 @@
 
 How a live agent talks to a running presentation. Messages are JSON objects, one per line, over the Unix socket `.stage/<deck>/agent.sock`. An agent that prefers stdin and stdout can run `./stage agent decks/<deck>`, which bridges to the same socket. This is protocol 2.
 
+Keep reading replies during long builds. Stage queues writes to a slow reader without pausing the presentation. It disconnects a peer if queued output would exceed 4 MiB.
+
 ## Two ways to add a slide
 
 **When it is done.** Make the slide, then send `propose`. The presenter sees it once it compiles.

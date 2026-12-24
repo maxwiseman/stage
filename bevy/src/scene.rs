@@ -29,8 +29,9 @@ impl Plugin for StageCameraPlugin {
     }
 }
 
-// Bevy 0.18 renders SubCameraView offsets but builds the visibility frustum
-// from the centered projection. Use the matrix actually sent to the GPU.
+// Bevy 0.18 builds visibility from the centered render target. Use the
+// real clip matrix for shifted cameras and for cards resizing over a
+// temporarily different-sized texture.
 fn update_stage_frusta(
     mut views: Query<(&Camera, &GlobalTransform, &mut Projection, &mut Frustum), With<Camera3d>>,
 ) {
@@ -38,7 +39,7 @@ fn update_stage_frusta(
         let Some(view) = camera.sub_camera_view.as_ref() else {
             continue;
         };
-        if !camera.is_active || view.offset.x == 0.0 {
+        if !camera.is_active {
             continue;
         }
         let clip = camera.clip_from_view();
@@ -159,9 +160,15 @@ impl Paint {
     }
 }
 
+struct Instance {
+    entity: Entity,
+    // None while hidden. The material id includes the texture and shadow flags.
+    shown: Option<([[f32; 4]; 3], AssetId<StandardMaterial>)>,
+}
+
 struct Pool {
     mesh: Handle<Mesh>,
-    entities: Vec<Entity>,
+    entities: Vec<Instance>,
     used: usize,
     last_frame: u64,
 }
@@ -370,18 +377,28 @@ impl Scene {
             *seen = self.frame;
             let casts = item.material[3] as u32 & 1 == 0;
             if pool.used == pool.entities.len() {
-                pool.entities.push(
-                    world
-                        .spawn((
-                            self.layer.clone(),
-                            Mesh3d(pool.mesh.clone()),
-                            MeshMaterial3d(material.clone()),
-                        ))
-                        .id(),
-                );
+                let entity = world
+                    .spawn((
+                        self.layer.clone(),
+                        Mesh3d(pool.mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                    ))
+                    .id();
+                pool.entities.push(Instance {
+                    entity,
+                    shown: None,
+                });
             }
-            let mut e = world.entity_mut(pool.entities[pool.used]);
+            let instance = &mut pool.entities[pool.used];
             pool.used += 1;
+            // Static scenery is emitted on every frame. Avoid a matrix
+            // decomposition and component lookups for each unchanged copy.
+            let shown = (item.rows, material.id());
+            if instance.shown == Some(shown) {
+                continue;
+            }
+            instance.shown = Some(shown);
+            let mut e = world.entity_mut(instance.entity);
             e.get_mut::<Transform>()
                 .unwrap()
                 .set_if_neq(item.transform());
@@ -401,12 +418,11 @@ impl Scene {
         }
         self.blades
             .sync(world, &self.layer, self.frame, a, environment.grass, &bare);
-        for pool in self.pools.values() {
-            for &id in &pool.entities[pool.used..] {
-                world
-                    .get_mut::<Visibility>(id)
-                    .unwrap()
-                    .set_if_neq(Visibility::Hidden);
+        for pool in self.pools.values_mut() {
+            for instance in &mut pool.entities[pool.used..] {
+                if instance.shown.take().is_some() {
+                    *world.get_mut::<Visibility>(instance.entity).unwrap() = Visibility::Hidden;
+                }
             }
         }
         if self.frame.is_multiple_of(120) {
@@ -414,8 +430,8 @@ impl Scene {
                 if self.frame - pool.last_frame < 240 {
                     return true;
                 }
-                for &id in &pool.entities {
-                    world.despawn(id);
+                for instance in &pool.entities {
+                    world.despawn(instance.entity);
                 }
                 false
             });
@@ -435,7 +451,7 @@ impl Scene {
     pub fn clear(&mut self, world: &mut World) {
         for (_, pool) in self.pools.drain() {
             for e in pool.entities {
-                world.despawn(e);
+                world.despawn(e.entity);
             }
         }
         self.materials.clear();
@@ -462,7 +478,9 @@ mod tests {
                     offset: Vec2::new(shift * size.x as f32 * 0.5, 0.),
                 };
                 let projection = Projection::Perspective(PerspectiveProjection {
-                    aspect_ratio: size.x as f32 / size.y as f32,
+                    // During a resize the texture may still be narrower
+                    // than the projected card, even with zero shift.
+                    aspect_ratio: 0.90 * size.x as f32 / size.y as f32,
                     far: 50.,
                     ..default()
                 });

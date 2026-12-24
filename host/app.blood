@@ -41,6 +41,10 @@ pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sy
     std.sys.Stdio.eprintln("stage: windows ${Native.window_id(LIVE)} ${Native.window_id(UI)}")
     let app = App { place: move place, live_lib: first.out, live_deck: deck, seen }
     app.keys = running_order(app.place)
+    // Both calls write a length-delimited result. Keep their scratch space
+    // outside the display loop, including when the agent socket is idle.
+    let inbox = std.Vec.filled<u8>(4 << 20, 0)
+    let labels = std.Vec.filled<u8>(65536, 0)
     while Native.poll() != 0 {
         app.frame += 1
         if app.fly != 0 {
@@ -50,18 +54,18 @@ pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sy
             if !any_showing(app) { app.standin.on = 0 }
         }
         tick(mut app)
-        hear(mut app)
+        hear(mut app, mut inbox)
         if app.frame % 30 == 0 { watch(mut app) }
-        let m = meta(LIVE)
+        let m = read_meta(LIVE, mut labels)
         finish_builds(mut app)
         settle(mut app, m)
         if m.key != app.shown && m.key != 0 {
             app.shown = m.key
             app.desk.scroll = 0.0
-            tell_slide(-1, app.place, m, app.keys)
+            if Native.agent_count() != 0 { tell_slide(-1, app.place, m, app.keys) }
             aim_next(app)
         }
-        previews(mut app)
+        if Native.ui_visible() != 0 { previews(mut app, m.next.len() > 0) }
         desk(mut app, m)
     }
     0
@@ -74,10 +78,10 @@ priv fn aim_next(app: App) needs { Native } {
     Native.view_send(NEXT, 0, 16)
 }
 
-priv fn previews(mut app: App) needs { Native, std.sys.Fs } {
+priv fn previews(mut app: App, has_next: bool) needs { Native, std.sys.Fs } {
     let turn = app.frame % 4
     if turn == 0 { Native.view_render(LIVE, 640) }
-    if turn == 1 {
+    if turn == 1 && has_next {
         let _ = Native.view_step(NEXT, 0.05, 1.7777778, 0, 0)
         Native.view_render(NEXT, 360)
     }
@@ -416,8 +420,7 @@ priv fn any_showing(app: App) -> bool {
 }
 
 /// Reads what agents sent.
-priv fn hear(mut app: App) needs { Native, std.sys.Fs } {
-    let buf: Vec<u8> = std.Vec.filled<u8>(4 << 20, 0)
+priv fn hear(mut app: App, mut buf: Vec<u8>) needs { Native, std.sys.Fs } {
     for _ in 0..8 {
         let who: i32 = -1
         let n = Native.agent_next(mut buf, mut who)

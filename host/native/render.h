@@ -9,8 +9,11 @@
 @property(nonatomic) NSMutableDictionary<NSNumber *, id> *meshes;
 @property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *layers;
 @property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *panels;
+// Top-level scene outputs in the last window draw, keyed by command offset.
+@property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *scenes;
 @property(nonatomic) NSUInteger nextTarget;
 @property(nonatomic) uint32_t viewID;
+@property(nonatomic) BOOL live;
 @end
 
 typedef struct {
@@ -45,6 +48,8 @@ typedef struct {
 // without it, glass and native controls are drawn as flat stand-ins so previews stay complete.
 - (void)draw:(Commands)cmds resources:(ViewResources *)res base:(id<MTLTexture>)base overlay:(id<MTLTexture>)overlay
      buffer:(id<MTLCommandBuffer>)cb usedOverlay:(BOOL *)used;
+// Recompose the live frame with stand-ins for native views. No new Bevy passes.
+- (void)mirror:(Commands)cmds resources:(ViewResources *)res target:(id<MTLTexture>)target buffer:(id<MTLCommandBuffer>)cb;
 - (id<MTLTexture>)target:(id<MTLTexture>)old width:(NSUInteger)w height:(NSUInteger)h;
 // Measures the text of an OP_MEASURE command, in canvas units.
 - (CGSize)measure:(const float *)args text:(const uint8_t *)text length:(size_t)n;

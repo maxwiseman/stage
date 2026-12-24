@@ -1,0 +1,26 @@
+/// The mitochondrion, cut open, with its parts named.
+namespace respiration
+
+fn folds_slide() -> stage.Slide<State> {
+    stage.Slide { key: "folds", title: "Folds make room", draw: folds_words, scene: .Some(stage.Scene { tick: folds_tick, shot: folds_shot, set: folds_set }), notes: """
+        This is one mitochondrion, sliced open. It has two membranes. The outer one is a smooth bag. The inner one is folded back and forth, and the folds are called cristae.
+
+        Why fold? The machines that make most of the ATP sit in the inner membrane. More membrane means more machines. The gold studs along the folds are some of them, and we will see one close up.
+
+        The space in the middle is the matrix. That is where the pyruvate goes next.
+
+        A busy plant cell has hundreds of these.
+        """ }
+}
+fn folds_tick(mut st: State, in: stage.Input, begin: bool) {}
+fn folds_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, 0.35, 0.0), 24.0, 0.20, 0.14, 0.0, 24.0, 3.0) }
+fn folds_set(st: State, mut s: stage.Space) {}
+fn folds_words(mut st: State, mut g: stage.Gfx) {
+    headline(st, mut g, "Folds make room", 104.0)
+    copy(st, mut g, LEFT + 4.0, 206.0, "More inner membrane fits more machines that make ATP.")
+    if st.nav.from != 0 { return }
+    label(st, mut g, stage.v3(1994.75, -0.55, 0.55), -30.0, 240.0, "Outer membrane")
+    label(st, mut g, stage.v3(2003.2, 1.98, 0.55), 110.0, -170.0, "Inner membrane")
+    label(st, mut g, stage.v3(2000.6, -1.15, 0.1), -30.0, 230.0, "Matrix")
+    label(st, mut g, stage.v3(1999.42, -0.75, 0.45), -200.0, 300.0, "Fold, or crista")
+}

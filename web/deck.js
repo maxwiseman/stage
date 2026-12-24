@@ -24,6 +24,8 @@ export class Deck {
     }
     this.size = Number(e.deck_size());
     this.state = alloc(this.size);
+    // Outside Wasm so a memory growth during layout can't detach the backup.
+    this.saved = new Uint8Array(this.size);
     this.input = alloc(INPUT);
     this.w = alloc(WORDS * 4);
     this.b = alloc(TEXT);
@@ -47,9 +49,10 @@ export class Deck {
     this.count = old.count;
     return true;
   }
-  frame(dt, input, measure) {
+  frame(dt, input, measure, canvasOnly = false) {
     const { e, input: i } = this;
-    const saved = this.bytes().slice();
+    const saved = this.saved;
+    saved.set(this.bytes());
     try {
       let result;
       for (let pass = 0; pass < 4; pass++) {
@@ -67,7 +70,9 @@ export class Deck {
           input.wheel,
           1,
         ]);
-        u.set(input.ptr.slice(2), 8);
+        u[8] = input.ptr[2];
+        u[9] = input.ptr[3];
+        u[10] = input.ptr[4];
         u.set(
           [input.keys, input.hits, input.held, input.letters, input.go || 0],
           11,
@@ -91,7 +96,7 @@ export class Deck {
         }
         u[994] = input.preview ? 0 : 1;
         u[995] = this.count;
-        f.set(this.bodies, 996);
+        if (this.count) f.set(this.bodies.subarray(0, this.count * 11), 996);
         new Uint32Array(e.memory.buffer, this.out, 2).fill(0);
         e.deck_frame(this.state, i, this.w, WORDS, this.b, TEXT, this.out);
         const [nw, nb] = new Uint32Array(e.memory.buffer, this.out, 2);
@@ -102,15 +107,36 @@ export class Deck {
         const str = (a, j) =>
           decoder.decode(text.subarray(a[j], a[j] + a[j + 1]));
         const ops = [];
-        let retry = false;
-        result = { words, text, str, ops, index: 0, total: 1 };
+        let retry = false,
+          firstPhysics = nw,
+          endPhysics = nw;
+        result = {
+          words, text, str, ops,
+          index: 0, total: 1,
+          hasScene: false, needsEngine: false,
+        };
         for (let j = 0; j < nw;) {
           const op = words[j],
             n = words[j + 1];
           if (!Number.isInteger(n) || n < 0 || j + 2 + n > nw)
             throw Error("Malformed drawing command");
-          const a = words.subarray(j + 2, j + 2 + n);
+          const start = j;
           j += 2 + n;
+          if (op === 30) result.hasScene = true;
+          if (op === 60 || (op >= 30 && op < 40)) result.needsEngine = true;
+          const physics = op >= 60 && op <= 62;
+          if (physics) {
+            firstPhysics = Math.min(start, firstPhysics);
+            endPhysics = j;
+          }
+          // Bevy reads the raw stream. During playback avoid creating a
+          // typed array and tuple for every model, mesh instance and light.
+          // Validation and inspection still receive every command.
+          if (
+            canvasOnly &&
+            (op === 31 || op === 32 || (op >= 36 && op <= 38) || physics)
+          ) continue;
+          const a = words.subarray(start + 2, j);
           if (op === 1) {
             result.index = a[0];
             result.total = a[1];
@@ -125,6 +151,9 @@ export class Deck {
           }
           ops.push([op, a]);
         }
+        // Bound the second Wasm transfer to the simulation commands, even
+        // when graphics are interleaved between independent worlds.
+        result.physics = words.subarray(firstPhysics, endPhysics);
         if (!retry) break;
       }
       this.time += dt;

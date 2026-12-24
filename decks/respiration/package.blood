@@ -1,0 +1,8 @@
+Package {
+    name: "respiration"
+    deps: [
+        Dep { name: "stage" }
+        Dep { name: "math", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["deck_*"] }
+}

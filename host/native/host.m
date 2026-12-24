@@ -29,6 +29,7 @@ typedef struct {
     StageOut out;
     StageInput in;
     bool failed;
+    bool rendered;
 } View;
 
 static uint32_t (*simulate)(float, const float *, size_t, float *);
@@ -87,6 +88,7 @@ static void knownMeshes(int view) {
 // same state, so layout is right the first time it is seen.
 static bool viewRun(int which) {
     View *v = &views[which];
+    v->rendered = false;
     if (v->deck < 0) return false;
     Deck *d = &decks[v->deck];
     v->in.physics = which == VIEW_LIVE;
@@ -122,10 +124,15 @@ static Commands commandsOf(int which) {
     return (Commands){v->words, v->out.words, v->text, v->out.text};
 }
 
+static bool matchesBytes(NSData *saved, const void *data, size_t bytes) {
+    return saved && saved.length == bytes && (!bytes || !memcmp(saved.bytes, data, bytes));
+}
+
 #pragma mark Windows
 
 static bool nested;       // inside AppKit event handling, where only the display link still runs
 static bool ticked, quitting, pendingProposal;
+static bool uiDirty;
 static uint32_t uiHits;
 static CFTimeInterval lastTick;
 
@@ -200,6 +207,7 @@ static const float kFadeIn = 0.28f, kFadeOut = 0.18f; // seconds
 @property(nonatomic) FlippedView *natives;
 @property(nonatomic) NSMutableDictionary<NSNumber *, Presence *> *controls;
 @property(nonatomic) int view;
+@property(nonatomic) BOOL fading;
 - (void)render;
 - (void)sync:(Commands)c;
 @end
@@ -309,6 +317,44 @@ static void control(StageInput *in, uint32_t id, float value) {
 // 3D gets coarser when the GPU cannot keep up with the screen, and finer again when there is plenty of room.
 static const float kDetail[] = {1, 0.85f, 0.7f};
 static int detailLevel;
+static bool stats;
+static double frameStart;
+// GPU completions can bunch up or miss a refresh. Measure the spacing of
+// actual presentations separately from the cost of the main loop.
+static struct {
+    double since, last, gaps[256], work[256];
+    unsigned shown, dropped, frames;
+} pacing;
+
+static int compareTime(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static void presented(double time) {
+    if (!time) {
+        pacing.dropped++;
+        return;
+    }
+    if (time <= pacing.last) return;
+    if (!pacing.last) {
+        pacing.since = pacing.last = time;
+        return;
+    }
+    pacing.gaps[pacing.shown++] = (time - pacing.last) * 1000;
+    pacing.last = time;
+    double elapsed = time - pacing.since;
+    unsigned n = pacing.shown, m = pacing.frames;
+    if (elapsed < 1 && n < 256) return;
+    qsort(pacing.gaps, n, sizeof(double), compareTime);
+    qsort(pacing.work, m, sizeof(double), compareTime);
+    fprintf(stderr, "stage: %.1f audience fps, scene scale %.2f, display p95 %.2f max %.2f ms, %u dropped, main p50 %.2f p95 %.2f ms\n",
+            n / elapsed, kDetail[detailLevel], pacing.gaps[(n - 1) * 95 / 100], pacing.gaps[n - 1],
+            pacing.dropped, m ? pacing.work[m / 2] : 0, m ? pacing.work[(m - 1) * 95 / 100] : 0);
+    pacing.since = time;
+    pacing.shown = pacing.dropped = pacing.frames = 0;
+}
+
 static void adjustDetail(double took, double interval) {
     static double sum, since;
     static int n;
@@ -317,9 +363,6 @@ static void adjustDetail(double took, double interval) {
     double now = CACurrentMediaTime();
     if (now - since < 1) return;
     double mean = sum / n;
-    if (since && getenv("STAGE_BEVY_STATS")) {
-        fprintf(stderr, "stage: %.1f audience fps, scene scale %.2f\n", n / (now - since), kDetail[detailLevel]);
-    }
     if (mean > interval * 0.92 && detailLevel < 2) detailLevel++;
     else if (mean < interval * 0.45 && detailLevel > 0) detailLevel--;
     sum = n = 0;
@@ -375,6 +418,7 @@ static void adjustDetail(double took, double interval) {
 }
 
 - (void)render {
+    views[self.view].rendered = false;
     CGFloat scale = self.window.backingScaleFactor;
     NSSize size = self.window.contentView.bounds.size;
     CGSize px = CGSizeMake(round(size.width * scale), round(size.height * scale));
@@ -392,7 +436,7 @@ static void adjustDetail(double took, double interval) {
     NSMutableArray *ghosts = [NSMutableArray new];
     for (NSNumber *key in _controls) {
         Presence *p = _controls[key];
-        if (!p->content) continue;
+        if (!p->content || !p->content->words.length) continue;
         glass = true;
         alphas[key] = @(p->view.alphaValue);
         p->content->alpha = p->view.alphaValue;
@@ -403,7 +447,6 @@ static void adjustDetail(double took, double interval) {
     id<CAMetalDrawable> d = [base nextDrawable];
     if (!d) return;
     id<CAMetalDrawable> o = glass ? [over nextDrawable] : nil;
-    _overlay.hidden = !glass;
     id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];
     BOOL used = NO;
     // Passing an overlay, even an unused one, is what tells the renderer that native views are real here.
@@ -414,9 +457,14 @@ static void adjustDetail(double took, double interval) {
     // Bevy submits the 3D work before our composite. Include that time in
     // auto-scaling, or the final text pass alone always looks cheap.
     CFTimeInterval start = stage ? CACurrentMediaTime() : 0;
+    resources[self.view].live = stage;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
     renderer.detail = 1;
     if (stage) {
+        if (stats) [d addPresentedHandler:^(id<MTLDrawable> drawable) {
+            double time = drawable.presentedTime;
+            dispatch_async(dispatch_get_main_queue(), ^{ presented(time); });
+        }];
         double interval = 1.0 / MAX(self.window.screen.maximumFramesPerSecond, 30);
         [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
             double took = b.GPUEndTime - b.GPUStartTime;
@@ -425,8 +473,10 @@ static void adjustDetail(double took, double interval) {
         }];
     }
     [cb presentDrawable:d];
-    if (o) [cb presentDrawable:o];
+    _overlay.hidden = !used || !o;
+    if (o && used) [cb presentDrawable:o];
     [cb commit];
+    views[self.view].rendered = true;
 }
 
 - (void)changed:(NSControl *)sender {
@@ -450,7 +500,10 @@ static void adjustDetail(double took, double interval) {
     for (size_t i = 0; i + 1 < c.count; i += 2 + (size_t)c.words[i + 1]) {
         int op = (int)c.words[i];
         const float *a = c.words + i + 2;
-        if (op == OP_META) [self.window.contentView setAccessibilityLabel:StageString(&c, a[3], a[4])];
+        if (op == OP_META) {
+            NSString *title = StageString(&c, a[3], a[4]);
+            if (![self.window.contentView.accessibilityLabel isEqual:title]) self.window.contentView.accessibilityLabel = title;
+        }
         if (op != OP_GLASS && op != OP_CONTROL) continue;
         NSNumber *key = @((uint32_t)a[0]);
         [seen addObject:key];
@@ -469,18 +522,26 @@ static void adjustDetail(double took, double interval) {
             }
             size_t from = i + 2 + (size_t)c.words[i + 1], to = from;
             while (to + 1 < c.count && (int)c.words[to] != OP_GLASS_END) to += 2 + (size_t)c.words[to + 1];
-            p->content->words = [NSData dataWithBytes:c.words + from length:(to - from) * sizeof(float)];
-            p->content->text = [NSData dataWithBytes:c.text length:c.textCount];
+            size_t bytes = (to - from) * sizeof(float);
+            if (!matchesBytes(p->content->words, c.words + from, bytes))
+                p->content->words = [NSData dataWithBytes:c.words + from length:bytes];
+            if (!matchesBytes(p->content->text, c.text, c.textCount))
+                p->content->text = [NSData dataWithBytes:c.text length:c.textCount];
             NSRect r = NSMakeRect(a[1] * k, a[2] * k, a[3] * k, a[4] * k);
             if (!NSEqualRects(g.frame, r)) g.frame = r;
-            g.cornerRadius = MIN(a[5] * k, r.size.height / 2);
-            g.style = a[10] > 0.5 ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
-            g.appearance = [NSAppearance appearanceNamed:a[11] > 0.5 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-            g.tintColor = a[9] > 0 ? [NSColor colorWithSRGBRed:a[6] green:a[7] blue:a[8] alpha:a[9]] : nil;
+            CGFloat radius = MIN(a[5] * k, r.size.height / 2);
+            if (g.cornerRadius != radius) g.cornerRadius = radius;
+            NSGlassEffectViewStyle style = a[10] > 0.5 ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
+            if (g.style != style) g.style = style;
+            NSAppearanceName appearance = a[11] > 0.5 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+            if (![g.appearance.name isEqual:appearance]) g.appearance = [NSAppearance appearanceNamed:appearance];
+            NSColor *tint = a[9] > 0 ? [NSColor colorWithSRGBRed:a[6] green:a[7] blue:a[8] alpha:a[9]] : nil;
+            if (g.tintColor != tint && ![g.tintColor isEqual:tint]) g.tintColor = tint;
             continue;
         }
         [self control:a commands:&c key:key scale:k];
     }
+    _fading = NO;
     for (NSNumber *key in _controls.allKeys) {
         Presence *p = _controls[key];
         BOOL here = [seen containsObject:key];
@@ -493,6 +554,7 @@ static void adjustDetail(double took, double interval) {
         }
         if (here) [_natives.leaving removeObject:p->view];
         else [_natives.leaving addObject:p->view];
+        if (!here || p->shown < 1) _fading = YES;
         CGFloat u = p->shown * p->shown * (3 - 2 * p->shown);
         if (p->view.alphaValue != u) p->view.alphaValue = u;
     }
@@ -542,11 +604,12 @@ static void adjustDetail(double took, double interval) {
         p = _controls[key] = [Presence new];
         p->view = v;
     }
-    v.controlSize = h >= 44 ? NSControlSizeExtraLarge : h >= 34 ? NSControlSizeLarge : h >= 24 ? NSControlSizeRegular : NSControlSizeSmall;
+    NSControlSize size = h >= 44 ? NSControlSizeExtraLarge : h >= 34 ? NSControlSizeLarge : h >= 24 ? NSControlSizeRegular : NSControlSizeSmall;
+    if (v.controlSize != size) v.controlSize = size;
     CGFloat type = MAX(10, h * (kind == 3 ? 0.36 : 0.40));
     NSRect r = NSMakeRect(a[2] * k, a[3] * k, a[4] * k, h);
     if (!NSEqualRects(v.frame, r)) v.frame = r;
-    v.enabled = a[17] < 0.5;
+    if (v.enabled != (a[17] < 0.5)) v.enabled = a[17] < 0.5;
     if (kind != 2) {
         if (fabs(v.font.pointSize - type) > 0.25) v.font = [NSFont systemFontOfSize:type weight:NSFontWeightSemibold];
     }
@@ -554,21 +617,25 @@ static void adjustDetail(double took, double interval) {
         NSSlider *s = (NSSlider *)v;
         if (s.minValue != a[7]) s.minValue = a[7];
         if (s.maxValue != a[8]) s.maxValue = a[8];
-        s.accessibilityLabel = label;
+        if (![s.accessibilityLabel isEqual:label]) s.accessibilityLabel = label;
         // AppKit returns from sendEvent between drag events and can keep the
         // thumb highlighted after release. Let it track until the button is up.
         // The frame consuming an edit still declares the pre-edit value.
         BOOL dragging = s.isHighlighted && (NSEvent.pressedMouseButtons & 1);
         if (!dragging && !controlEvent(&views[self.view].in, (uint32_t)s.tag) &&
             fabsf(s.floatValue - a[6]) > 1e-5f) s.floatValue = a[6];
-        if (a[16] > 0) s.trackFillColor = [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]];
+        if (a[16] > 0) {
+            NSColor *tint = [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]];
+            if (![s.trackFillColor isEqual:tint]) s.trackFillColor = tint;
+        }
     } else if (kind == 3) {
         NSSegmentedControl *s = (NSSegmentedControl *)v;
         if (!nested && s.selectedSegment != (NSInteger)a[6]) s.selectedSegment = (NSInteger)a[6];
     } else if (kind == 4) {
         NSSwitch *s = (NSSwitch *)v;
-        s.accessibilityLabel = label;
-        if (!nested) s.state = a[6] > 0.5 ? NSControlStateValueOn : NSControlStateValueOff;
+        if (![s.accessibilityLabel isEqual:label]) s.accessibilityLabel = label;
+        NSControlStateValue state = a[6] > 0.5 ? NSControlStateValueOn : NSControlStateValueOff;
+        if (!nested && s.state != state) s.state = state;
     } else {
         NSButton *b = (NSButton *)v;
         if (![b.accessibilityLabel isEqual:label]) {
@@ -583,7 +650,10 @@ static void adjustDetail(double took, double interval) {
             b.imagePosition = label.length ? NSImageLeading : NSImageOnly;
             b.imageHugsTitle = YES;
         }
-        if (kind == 1) b.bezelColor = a[16] > 0 ? [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]] : NSColor.controlAccentColor;
+        if (kind == 1) {
+            NSColor *tint = a[16] > 0 ? [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]] : NSColor.controlAccentColor;
+            if (![b.bezelColor isEqual:tint]) b.bezelColor = tint;
+        }
     }
 }
 @end
@@ -607,6 +677,7 @@ static void clearEdges(StageInput *in) {
 @end
 @implementation Ticker
 - (void)tick:(CADisplayLink *)link {
+    if (stats && !nested) frameStart = CACurrentMediaTime();
     CFTimeInterval now = link.targetTimestamp;
     float dt = lastTick > 0 ? MIN(MAX(now - lastTick, 0.0), 0.05) : 1.0 / 60;
     lastTick = now;
@@ -680,6 +751,7 @@ int32_t sg_init(void) {
 // Opens the audience window, and the presenter window on the other display when there is one.
 void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foreground) {
     @autoreleasepool {
+        stats = getenv("STAGE_BEVY_STATS") != NULL;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         ticker = [Ticker new];
@@ -719,6 +791,10 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
 // Handles events until the next display refresh. Returns 0 once the presentation should end.
 int32_t sg_poll(void) {
     @autoreleasepool {
+        if (frameStart) {
+            if (pacing.frames < 256) pacing.work[pacing.frames++] = (CACurrentMediaTime() - frameStart) * 1000;
+            frameStart = 0;
+        }
         ticked = false;
         while (!ticked && !quitting) {
             // The timeout keeps the app responsive while its window is hidden and the display link rests.
@@ -766,6 +842,7 @@ int32_t sg_deck_load(const uint8_t *path, size_t n, const uint8_t *dir, size_t d
 void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
     @autoreleasepool {
         View *v = &views[which];
+        v->rendered = false;
         if (which == VIEW_LIVE && simulate && (!keep || deck < 0)) {
             v->in.n_body = simulate(0, NULL, 0, v->in.bodies[0]);
         }
@@ -832,26 +909,51 @@ void sg_view_click(uint32_t which, float x, float y) {
 }
 void sg_view_control(uint32_t which, uint32_t id, float value) { control(&views[which].in, id, value); }
 
+// Preview decks can animate, but many emit the exact same still for a
+// whole slide. Compare both streams, including labels and asset names.
+@interface PreviewFrame : NSObject
+@property(nonatomic) NSData *words, *text;
+@property(nonatomic, weak) ViewResources *resources;
+@end
+@implementation PreviewFrame
+@end
+
+static bool samePreview(uint32_t which, Commands c, ViewResources *res) {
+    static PreviewFrame *previous[VIEW_COUNT];
+    PreviewFrame *p = previous[which];
+    size_t bytes = c.count * sizeof(float);
+    // Skip caching unusually large streams such as first-frame geometry.
+    if (bytes + c.textCount > (1 << 20)) {
+        previous[which] = nil;
+        return false;
+    }
+    if (p.resources == res && matchesBytes(p.words, c.words, bytes) && matchesBytes(p.text, c.text, c.textCount)) return true;
+    if (!p) p = previous[which] = [PreviewFrame new];
+    p.resources = res;
+    p.words = [NSData dataWithBytes:c.words length:bytes];
+    p.text = [NSData dataWithBytes:c.text length:c.textCount];
+    return false;
+}
+
 // Draws a view's last frame into the texture that OP_VIEW shows.
 void sg_view_render(uint32_t which, uint32_t height) {
     @autoreleasepool {
         Commands c = commandsOf(which);
         if (c.count == 0) return;
         NSUInteger w = lroundf(height * views[which].in.w / CANVAS_H);
-        id<MTLTexture> t = [renderer target:renderer.views[@(which)] width:w height:height];
-        renderer.views[@(which)] = t;
-        static ViewResources *mirror;
         ViewResources *res = resources[which];
-        if (which == VIEW_LIVE) { // the live deck is also drawn at full size, so keep separate targets
-            if (!mirror) mirror = [ViewResources new];
-            mirror.viewID = VIEW_COUNT;
-            mirror.meshes = res.meshes;
-            mirror.directory = res.directory;
-            res = mirror;
-        }
+        BOOL mirror = which == VIEW_LIVE && stagePane;
+        if (mirror && !views[which].rendered) return;
+        id<MTLTexture> old = renderer.views[@(which)];
+        if ((which == VIEW_NEXT || which == VIEW_PROPOSAL) && samePreview(which, c, res) &&
+            old.width == w && old.height == height) return;
+        id<MTLTexture> t = [renderer target:old width:w height:height];
+        renderer.views[@(which)] = t;
         id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];
-        [renderer draw:c resources:res base:t overlay:nil buffer:cb usedOverlay:NULL];
+        if (mirror) [renderer mirror:c resources:res target:t buffer:cb];
+        else [renderer draw:c resources:res base:t overlay:nil buffer:cb usedOverlay:NULL];
         [cb commit];
+        uiDirty = true;
     }
 }
 
@@ -916,6 +1018,10 @@ void sg_draft(uint32_t on, uint32_t after, uint32_t done, float progress, float 
 int32_t sg_view_failed(uint32_t which) { return views[which].failed; }
 
 // The presenter window is drawn by the app itself: it reads this input and hands back commands.
+uint32_t sg_ui_visible(void) {
+    return (uiPane.window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+
 void sg_ui_input(StageInput *in) {
     View *v = &views[VIEW_UI];
     // One clock for both windows, however often a frame asks.
@@ -929,6 +1035,14 @@ int32_t sg_ui_commit(const float *words, size_t n, const uint8_t *text, size_t t
     @autoreleasepool {
         View *v = &views[VIEW_UI];
         if (n > WORDS || tn > TEXT) return 0;
+        // OP_VIEW's pixels can change without its command changing. Native
+        // fades also need more draws after a button appears or disappears.
+        if (!height && v->rendered && !uiDirty && !uiPane.fading && n == v->out.words && tn == v->out.text &&
+            (!n || !memcmp(v->words, words, n * sizeof(float))) && (!tn || !memcmp(v->text, text, tn))) {
+            clearEdges(&v->in);
+            return 0;
+        }
+        v->rendered = false;
         memcpy(v->words, words, n * sizeof(float));
         memcpy(v->text, text, tn);
         v->out = (StageOut){(uint32_t)n, (uint32_t)tn};
@@ -937,8 +1051,9 @@ int32_t sg_ui_commit(const float *words, size_t n, const uint8_t *text, size_t t
         if (height) {
             v->in.w = 1728;
             sg_view_render(VIEW_UI, height);
-        } else if (uiPane.window.isVisible) {
+        } else if (sg_ui_visible()) {
             [uiPane render];
+            uiDirty = false;
         }
         clearEdges(&v->in);
         return 0;

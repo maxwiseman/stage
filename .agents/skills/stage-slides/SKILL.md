@@ -34,6 +34,14 @@ For a plain white studio, see `world` in [Circular's world.blood](../../../decks
 
 Known issue: a shape from `Space.mesh` casts a shadow but can't be seen. Its triangles face away from the camera and are culled. List corners anticlockwise as seen from outside, and reverse the order around the tube or strip if it is missing. Check with one close `./stage shot`.
 
+Shadows look blocky when the camera stands more than about 16 units from its subject, because only the nearest shadow map is sharp. Move closer and widen the lens to keep the framing, as `view` in [Respiration's world.blood](../../../decks/respiration/world.blood) does. Shadows also land behind words standing on the same floor. Pass `casts: false` for small floating things, and check the lower labels in a full slide.
+
+When a slider moves scenery, such as the sun in Respiration's `day`, take a picture at both ends and at several values between. Its moon used to cross the copy only around 20:30, which the opening picture never showed.
+
+Fonts chosen by name may lack subscript characters, so CO₂ falls back to another typeface. Set the digits smaller and lower in the same font, as `words` in [Respiration's type.blood](../../../decks/respiration/type.blood) does.
+
+Blood 0.0.19 rejects a function or closure kept in a local variable. Call the function directly. Also work out values that need `g` before a call that takes `mut g` and a closure.
+
 ## Typeset equations
 
 Write one `name = LaTeX` line per formula in the deck's `equations.tex`. Use `\term{key}{...}` for each independently animated piece. Repeating a key gives each occurrence its own stroke. Avoid nested terms. Run `npm ci --prefix tools/latex` once, then `node tools/latex/build.mjs decks/<name>` after TeX edits. Keep the generated `equations.blood` and `equations/` masks with the deck. Editing TeX alone leaves the previous rendering in use.
@@ -72,11 +80,15 @@ After SDK or host changes, run `./tools/check-physics.sh`. It exports all six de
 
 ## Verify in motion
 
-Run `blood check`, `blood test` and `./stage check decks/<name>`. Render with `./stage shot`, read the logs for `slide trapped`, missing assets and shader errors, and inspect the saved pictures. A zero exit code alone is insufficient.
+Run `blood check`, `blood test` and `./stage check decks/<name>`. Render with `./stage shot`, read the logs for `slide trapped`, missing assets and shader errors, and inspect the saved pictures. A zero exit code alone is insufficient. `use` ignores a control it can't find without a message, so a wrong name looks like a button that does nothing. Copy the name from the slide's `ui` and check that the picture changed.
 
 Root Blood commands load every deck in `workspace.blood`. If they report missing names in an unfinished sibling deck, use `./stage check decks/<name>` for the deck you're editing. `./stage` builds the player with only `host` and `sdk`. To check that isolation, omit a slide function in a scratch deck and verify that Inertia still launches while checking the scratch deck reports the missing function.
 
 Use `./stage` for both Mac and web playback. Run `./tools/check-bevy.sh` and inspect the saved Inertia frames. Check the Brake button and mass slider in `./stage present decks/inertia`. The log line `stage: Bevy rendered` confirms the first 3D scene. AppKit and Metal still handle the Mac windows, controls, 2D layers and custom slide shaders.
+
+For stutter, run `STAGE_BEVY_STATS=1 ./stage present decks/inertia` with both windows visible. Watch the display p95 and longest gap as the camera flies from slide 3 into the split on slide 4 and back out. Compare runs at the same display refresh rate and scene scale. Presenter thumbnails used to repeat the audience's 3D work and replace its text rasters. The live mirror now reuses the audience's scene and layer textures. Check both halves of its preview and the independently drawn Next slide. A moving card can reuse a nearby texture size, but projection and visibility must always follow the card. Check the exact settled image with `./stage shot`.
+
+Recording the whole turn in one frame also stalled the approach. Inertia now submits up to six 60 Hz targets per frame and keeps a separate completed recording for each rail setting. `tools/check-web.mjs` checks the batch size, scrubbing, switching sides twice and the compact browser command stream.
 
 A scene with a slide panel used to switch the whole view to the old 3D renderer, and embedded model textures went missing in Bevy. The rendering check draws a changing, partially transparent layer next to a GLB with an embedded color map. Check that the panel changes on the same frame, survives resizing and shows no dark fringe. Keep panel conversion ahead of the Bevy draw on the shared queue. Embed PNG or JPEG base color textures with matching UV sets in the GLB.
 
@@ -88,7 +100,7 @@ Check stepped sliders in the live player. On Inertia's Push slide, drag the gold
 
 Known issue: native sliders and buttons sit a little below the card drawn for them, but only in the live window. `./stage shot` is 16:9 and the window is slightly narrower, so a deck that shrinks words towards the top and `ui` towards the bottom pulls them apart. When a card in `draw` carries controls from `ui`, put both in the same group, as `lift` in [Circular's type.blood](../../../decks/circular/type.blood) does. Check one such slide in a live window.
 
-Known issue: `g.glass` with nothing drawn in its body turns the whole live slide solid magenta, while `./stage shot` and the presenter thumbnail look normal. The host shows its overlay whenever glass exists but only paints it when some glass has content. Draw at least one label inside the body, as `console` in [Kinematics' type.blood](../../../decks/kinematics/type.blood) does. Words drawn after the body also end up under the glass, so put them inside it. To check without taking over the screen, run `./stage present decks/<name> --background` and capture the first window number it prints with `screencapture -x -o -l <number> out.png`.
+An empty `g.glass` body used to turn the live slide magenta while `./stage shot` and the presenter thumbnail looked normal. The host now keeps the native glass view and hides the Metal overlay unless the renderer actually painted it. Check an empty panel, then a labeled panel, and let each fade away. Place labels inside the body, as `console` in [Kinematics' type.blood](../../../decks/kinematics/type.blood) does. Words drawn after it sit under the glass. To check without taking over the screen, run `./stage present decks/<name> --background` and capture the first window number it prints with `screencapture -x -o -l <number> out.png`. If that prints `could not create image from window`, the terminal lacks permission to record the screen. Check the controls in `./stage web` and say that the native ones were not seen.
 
 Use this interruption probe on Inertia. Adapt the deck, starting slide and timings for other talks:
 

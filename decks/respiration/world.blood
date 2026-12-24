@@ -1,0 +1,247 @@
+/// The three depths, their light, and the things that live there. Depths lie 1000 apart along x.
+namespace respiration
+
+const GARDEN: str = "models/garden.glb"
+const CELL: str = "models/cell.glb"
+const MITO: str = "models/mito.glb"
+const MEMBRANE: str = "models/membrane.glb"
+
+const CARBON: stage.Color = stage.Color { r: 0.23, g: 0.26, b: 0.30 }
+const OXYGEN: stage.Color = stage.Color { r: 0.90, g: 0.21, b: 0.16 }
+const HYDROGEN: stage.Color = stage.Color { r: 0.97, g: 0.97, b: 0.95 }
+/// ATP, charged and spent.
+const GOLD: stage.Color = stage.Color { r: 1.0, g: 0.74, b: 0.16 }
+const SPENT: stage.Color = stage.Color { r: 0.58, g: 0.49, b: 0.38 }
+/// Electron carriers: NADH and FADH₂.
+const BLUE: stage.Color = stage.Color { r: 0.29, g: 0.62, b: 1.0 }
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+fn rad(degrees: f32) -> f32 { degrees / 360.0 * stage.TAU }
+fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+/// A repeatable random number from 0 to 1.
+fn dice(n: u32) -> f32 {
+    let k = (n.to_u64() * 2654435761 + 1013904223) % 4294967296
+    let m = ((k ^ (k >> 15)) * 2246822519) % 4294967296
+    ((m ^ (m >> 13)) % 65536).to_f32() / 65536.0
+}
+
+/// 0 is the garden, 1 a leaf cell, 2 a mitochondrion.
+fn depth_of(c: stage.Camera) -> u32 { std.f32.clamp(std.f32.round(c.at.x / 1000.0), 0.0, 2.0).to_u32() }
+/// The place in a depth where a dive goes in: a leaf, then a mitochondrion.
+fn door(depth: u32) -> math.Vec3 { if depth == 0 { stage.v3(0.55, 1.75, 1.9) } else { stage.v3(1002.3, 0.9, 1.9) } }
+/// The colour of the thing being entered.
+fn tone_of(depth: u32) -> stage.Color { if depth == 1 { stage.rgb(0x3f9a47) } else { stage.rgb(0xe2583f) } }
+
+/// A long lens `dist` from a point. Shadows are sharpest within 16 of the camera, so from further away it steps
+/// closer and takes a wider lens, which keeps the subject the same size.
+fn view(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, shift: f32, fov: f32 = 24.0, blur: f32 = 2.0) -> stage.Shot {
+    let k = std.f32.min(1.0, 14.0 / dist)
+    let lens = 2.0 * std.f32.atan2(std.f32.tan(rad(fov) * 0.5) / k, 1.0) * 360.0 / stage.TAU
+    stage.Shot { cam: stage.Camera { shift, blur, ..stage.orbit(at, dist * k, yaw, pitch, lens) }, focus: at, reach: dist * 0.42 }
+}
+
+fn air(depth: u32, night: f32) -> stage.World {
+    if depth == 1 {
+        return stage.World {
+            sun: stage.v3(-0.35, 0.85, 0.35), sun_power: 3.6, sun_color: stage.rgb(0xf4ffd0), sun_soft: 0.08
+            sky: stage.rgb(0x3f9150), horizon: stage.rgb(0x1f6440), ground: stage.rgb(0x0f3a29), ambient: 0.62, fog: 0.016, bloom: 0.10
+        }
+    }
+    if depth == 2 {
+        return stage.World {
+            sun: stage.v3(-0.45, 0.75, 0.62), sun_power: 3.3, sun_color: stage.rgb(0xffe9d2), sun_soft: 0.08
+            sky: stage.rgb(0x15566a), horizon: stage.rgb(0x0c3546), ground: stage.rgb(0x071f2c), ambient: 0.52, fog: 0.008, bloom: 0.14
+        }
+    }
+    stage.World {
+        sun: stage.v3(-0.55, 0.80, 0.52), sun_power: stage.mix(4.3, 2.3, night), sun_color: stage.rgb(0xfff1d6).mix(stage.rgb(0xa9c4ff), night), sun_soft: 0.07
+        sky: stage.rgb(0x9fd6e2).mix(stage.rgb(0x0b1a33), night), horizon: stage.rgb(0xeef8f2).mix(stage.rgb(0x24486a), night)
+        ground: stage.rgb(0xcfe6e6).mix(stage.rgb(0x1a3450), night), ambient: stage.mix(0.60, 0.62, night), fog: 0.012, bloom: stage.mix(0.04, 0.12, night)
+    }
+}
+
+/// Everything a depth always holds, and what `set` adds for the slides on screen. The plant, the cell and the
+/// mitochondrion are here, not in the slides, so that flying between two slides never draws one twice.
+fn world(st: State, mut g: stage.Gfx, shot: stage.Shot, depth: u32, set: (mut stage.Space) -> ()) {
+    let w = stage.World { focus: shot.focus, reach: shot.reach, crease: 0.9, crease_radius: 0.5, ..air(depth, st.night) }
+    let cam = stage.Camera { near: 0.3, far: 500.0, ..shot.cam }
+    g.scene(g.full(), cam, w) { mut s =>
+        if depth == 0 {
+            garden(mut s, st.night)
+            plant(mut s, st.flood)
+        } else if depth == 1 {
+            if s.cam.at.y < CYTOSOL - 4.0 {
+                tissue(mut s)
+                cell_body(mut s)
+            }
+            if s.cam.at.y > 6.0 { cytosol(mut s) }
+        } else if s.cam.at.y > -20.0 { mitochondrion(mut s) }
+        set(mut s)
+    }
+}
+
+/// The floor and sky of the garden.
+fn garden(mut s: stage.Space, night: f32) {
+    let floor = stage.rgb(0xcfe4e6).mix(stage.rgb(0x1d3a57), night)
+    s.floor(stage.v3(s.cam.at.x, FLOOR, s.cam.at.z), 700.0, 700.0, stage.Mat { color: floor, rough: 1.0, casts: false })
+    if night > 0.02 {
+        for i in 0..90u32 {
+            // Keep the left clear for words.
+            let a = -0.14 + dice(i) * 1.1
+            let e = 0.02 + dice(i + 300) * 0.55
+            // And the low sky on the right, where the gases are named.
+            if a > 0.08 && e < 0.10 { continue }
+            let at = stage.v3(s.cam.eye.x + sin(a) * cos(e) * 220.0, 4.0 + sin(e) * 220.0, s.cam.eye.z - cos(a) * cos(e) * 220.0)
+            let k = dice(i + 600)
+            s.mesh("star", at, math.Vec3.splat((0.16 + k * k * 0.34) * night), stage.Mat { color: stage.rgb(0xdfeaff), glow: 2.0, casts: false, fogged: false }) { mut m => m.ball(8) }
+        }
+    }
+}
+const FLOOR: f32 = -2.6
+
+/// Where the stem is at height `h`. The model is made with the same curve.
+fn stem_at(h: f32) -> math.Vec3 { stage.v3(0.10 * sin(1.3 * h), h, 1.2 + 0.06 * sin(h * 1.9)) }
+/// Height on the stem, direction, size and tilt of each leaf.
+fn leaf_at(i: u32) -> (f32, f32, f32, f32) {
+    match i {
+        0 => (0.62, 1.25, 1.62, 0.12)
+        1 => (0.84, -1.35, 1.72, 0.06)
+        2 => (1.08, 0.10, 1.70, 0.10)
+        3 => (1.24, 2.60, 1.70, -0.02)
+        4 => (1.46, -2.20, 1.62, -0.04)
+        5 => (1.66, 1.00, 1.60, -0.04)
+        6 => (1.86, -0.75, 1.52, -0.08)
+        7 => (2.06, 2.95, 1.40, -0.14)
+        8 => (2.24, 1.75, 1.32, -0.20)
+        9 => (2.40, -1.60, 1.22, -0.28)
+        10 => (2.55, 0.35, 1.10, -0.32)
+        11 => (2.68, 2.45, 0.96, -0.45)
+        12 => (2.80, -0.55, 0.80, -0.62)
+        13 => (2.88, -2.45, 0.66, -0.80)
+        _ => (2.94, 1.10, 0.50, -1.05)
+    }
+}
+const LEAVES: u32 = 15
+/// The plant in its block of soil. A flood fills the pores from the bottom, and the leaves come to hang.
+fn plant(mut s: stage.Space, f: Flood) {
+    let wilt = f.wilt
+    s.model(GARDEN, "block", tint: stage.WHITE.mix(stage.rgb(0xb4b8c0), f.level * 0.6))
+    if f.level > 0.01 {
+        for p in pores() {
+            let full = stage.span(f.level * 2.7 - 2.6, p.1 - 0.12, 0.24)
+            if full > 0.0 { s.egg(stage.v3(p.0, p.1, 1.555), stage.v3(p.2 * 1.05, p.3 * 1.05 * full, 0.07), stage.Mat { color: stage.rgb(0x3d9be0), rough: 0.08, coat: 1.0, glow: 0.12, casts: false }) }
+        }
+        let puddle = stage.span(f.level, 0.8, 0.2)
+        if puddle > 0.0 { s.group(y: 0.03 + 0.05 * puddle, sx: 4.72, sy: 0.12, sz: 2.94) { mut s => s.block(math.Vec3.ZERO, math.Vec3.ONE, 0.04, stage.Mat { color: stage.rgb(0x57aee8).fade(0.55 * puddle), rough: 0.05, coat: 1.0, casts: false }) } }
+    }
+    s.model(GARDEN, "roots")
+    s.model(GARDEN, "stem")
+    let tint = stage.WHITE.mix(stage.rgb(0xe6d27a), wilt * 0.7)
+    for i in 0..LEAVES {
+        let (h, yaw, size, tilt) = leaf_at(i)
+        let p = stem_at(h)
+        let sway = 0.035 * sin(s.t * 0.9 + i.to_f32() * 1.7) + 0.02 * sin(s.t * 1.7 + i.to_f32())
+        s.group(x: p.x, y: p.y, z: p.z, yaw: yaw + sway * 0.5, pitch: tilt + sway + wilt * (0.75 + 0.15 * sin(i.to_f32() * 2.0)), scale: size) { mut s => s.model(GARDEN, "leaf", soft: 0.35, tint: tint) }
+    }
+}
+
+/// The air pockets in the cut face of the soil: x, y, width, height. The model has the same ones.
+fn pores() -> Vec<(f32, f32, f32, f32)> {
+    [
+        (-2.05, -0.62, 0.17, 0.10), (-1.45, -1.02, 0.20, 0.13), (-2.0, -1.45, 0.15, 0.11), (-1.25, -1.72, 0.17, 0.10), (-1.85, -2.12, 0.21, 0.12), (-0.62, -0.62, 0.14, 0.09)
+        (-0.55, -1.42, 0.16, 0.12), (-0.72, -2.2, 0.17, 0.10), (0.42, -0.78, 0.15, 0.10), (0.55, -1.62, 0.18, 0.12), (0.38, -2.28, 0.15, 0.10), (1.05, -0.58, 0.17, 0.09)
+        (1.3, -1.28, 0.19, 0.13), (1.15, -2.02, 0.17, 0.11), (1.95, -0.88, 0.18, 0.12), (2.05, -1.62, 0.15, 0.11), (1.85, -2.2, 0.20, 0.11)
+    ]
+}
+
+/// The leaf cell, cut open from above.
+fn cell_body(mut s: stage.Space) {
+    s.group(x: 1000.0) { mut s =>
+        s.model(CELL, "wall")
+        s.model(CELL, "gel")
+        s.group(x: -3.5, y: 1.0, z: -1.3, yaw: 0.35, pitch: -0.45) { mut s => s.model(CELL, "nucleus") }
+        let greens = [(3.7f32, -2.1f32, 0.3f32), (-1.7, 2.35, 0.15), (-4.15, 1.0, 1.35), (1.3, -2.55, 0.05), (4.35, 0.15, 1.5), (0.75, 2.4, -0.12), (-1.3, -2.6, -0.1)]
+        for i in 0..7u32 {
+            let p = greens[i.to_u64()]
+            s.group(x: p.0, y: 0.78 + 0.03 * sin(s.t * 0.7 + i.to_f32() * 2.0), z: p.1, yaw: p.2 + 0.05 * sin(s.t * 0.4 + i.to_f32())) { mut s => s.model(CELL, "chloroplast") }
+        }
+        let mites = [(2.75f32, 1.55f32, 0.35f32, 0.175f32), (-3.0, 2.45, -0.4, 0.14), (2.7, -1.35, 0.9, 0.14), (4.1, 2.0, -0.7, 0.13), (-0.2, -1.75, 0.2, 0.13), (-4.45, -0.35, 1.2, 0.12), (-2.2, 1.35, 0.5, 0.13)]
+        for i in 0..7u32 {
+            let p = mites[i.to_u64()]
+            s.group(x: p.0, y: 0.74 + 0.03 * sin(s.t * 0.9 + i.to_f32()), z: p.1, yaw: p.2 + 0.08 * sin(s.t * 0.5 + i.to_f32() * 1.3), pitch: -0.95, scale: p.3) { mut s => s.model(CELL, "mito") }
+        }
+        s.group(x: 0.15, y: 1.15, z: -0.25) { mut s => s.model(CELL, "vacuole", casts: false) }
+    }
+}
+/// The mitochondrion, cut open from the front, lit from inside.
+fn mitochondrion(mut s: stage.Space) {
+    s.group(x: 2000.0, y: 0.06 * sin(s.t * 0.6), roll: 0.10, yaw: 0.02 * sin(s.t * 0.4)) { mut s =>
+        s.model(MITO, "outer")
+        s.model(MITO, "inner")
+        s.model(MITO, "matrix")
+        s.model(MITO, "knobs", glow: 0.12, casts: false)
+        for i in 0..3u32 { s.lamp(stage.v3(-3.2 + i.to_f32() * 3.2, 0.1, 1.5), 3.6, stage.rgb(0xffa040), 0.5) }
+    }
+    // Others drift behind it.
+    for i in 0..4u32 {
+        let p = [(17.5f32, 2.5f32, -24.0f32), (13.0, -10.0, -20.0), (33.0, 14.0, -36.0), (9.0, 15.0, -34.0)][i.to_u64()]
+        s.group(x: 2000.0 + p.0, y: p.1 + 0.3 * sin(s.t * 0.3 + i.to_f32()), z: p.2, yaw: dice(i + 3) * 1.6 - 0.8, roll: dice(i + 9) * 2.0 - 1.0, pitch: -0.3) { mut s => s.model(CELL, "mito", casts: false, tint: stage.rgb(0x8fa3ad)) }
+    }
+}
+
+/// The fluid between the organelles, high above the cell, where it is quiet enough to follow a molecule.
+const CYTOSOL: f32 = 34.0
+fn cytosol(mut s: stage.Space) {
+    let far = [(9.5f32, 5.2f32, -17.0f32, 2.0f32), (15.0, -5.5, -21.0, 2.6), (1.5, -11.0, -24.0, 2.4), (3.5, 8.5, -26.0, 2.2), (-14.0, 6.0, -26.0, 2.6), (22.0, 3.0, -30.0, 3.0)]
+    for i in 0..6u32 {
+        let p = far[i.to_u64()]
+        let w = i.to_f32() * 1.7
+        s.group(x: 1000.0 + p.0, y: CYTOSOL + p.1 + 0.3 * sin(s.t * 0.3 + w), z: p.2, yaw: w + 0.1 * sin(s.t * 0.2 + w), pitch: 0.9 + 0.3 * sin(w), roll: 0.4 * cos(w), scale: p.3) { mut s =>
+            if i % 3 == 1 { s.group(pitch: -1.2, scale: 0.26) { mut s => s.model(CELL, "mito", casts: false, tint: stage.rgb(0xa9b9a0)) } } else { s.model(CELL, "chloroplast", casts: false, tint: stage.rgb(0x8fb79a)) }
+        }
+    }
+    for i in 0..26u32 {
+        let y = std.f32.fract(dice(i + 60) + s.t * 0.006 * (0.5 + dice(i))) * 22.0 - 11.0
+        s.ball(stage.v3(1000.0 - 14.0 + 28.0 * dice(i + 20), CYTOSOL + y, -4.0 - 14.0 * dice(i + 90)), 0.10 + 0.30 * dice(i + 130) * dice(i + 7), stage.Mat { color: stage.rgb(0xbdf0a0).fade(0.22), rough: 0.1, coat: 1.0, casts: false })
+    }
+}
+
+/// The cells around the one we are in, out of focus.
+fn tissue(mut s: stage.Space) {
+    for i in 0..8u32 {
+        let spots = [(-11.2f32, 0.0f32), (11.2, 0.0), (-5.6, -7.5), (5.6, -7.5), (-16.8, -7.5), (16.8, -7.5), (0.0, -15.0), (-11.2, -15.0)]
+        let p = spots[i.to_u64()]
+        s.group(x: 1000.0 + p.0, y: -0.5, z: p.1) { mut s =>
+            s.model(CELL, "wall", tint: stage.rgb(0x587f66))
+            s.model(CELL, "gel", tint: stage.rgb(0x587f66))
+            for k in 0..4u32 { s.group(x: -3.2 + k.to_f32() * 2.1, y: 0.7, z: 1.2 - (k % 2).to_f32() * 3.0, yaw: dice(i * 9 + k) * 6.0) { mut s => s.model(CELL, "chloroplast", casts: false, tint: stage.rgb(0x587f66)) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- Small things
+
+fn atom(mut s: stage.Space, at: math.Vec3, r: f32, color: stage.Color, casts: bool = true) { s.ball(at, r, stage.Mat { color, rough: 0.28, coat: 0.9, casts }) }
+fn bond(mut s: stage.Space, a: math.Vec3, b: math.Vec3, r: f32 = 0.09, casts: bool = true) { if r > 0.004 { s.rod(a, b, r, stage.Mat { color: stage.rgb(0xd8d8d0), rough: 0.4, coat: 0.4, casts }) } }
+/// Molecules are drawn at the origin of the current group, about one unit across.
+fn co2(mut s: stage.Space) {
+    atom(mut s, math.Vec3.ZERO, 0.27, CARBON)
+    atom(mut s, stage.v3(-0.42, 0.0, 0.0), 0.24, OXYGEN)
+    atom(mut s, stage.v3(0.42, 0.0, 0.0), 0.24, OXYGEN)
+}
+fn o2(mut s: stage.Space) {
+    atom(mut s, stage.v3(-0.21, 0.0, 0.0), 0.25, OXYGEN)
+    atom(mut s, stage.v3(0.21, 0.0, 0.0), 0.25, OXYGEN)
+}
+fn water(mut s: stage.Space) {
+    atom(mut s, math.Vec3.ZERO, 0.26, OXYGEN)
+    atom(mut s, stage.v3(-0.26, -0.20, 0.0), 0.16, HYDROGEN)
+    atom(mut s, stage.v3(0.26, -0.20, 0.0), 0.16, HYDROGEN)
+}
+/// An ATP, or with `charge` at 0 the ADP left when it is spent.
+fn atp(mut s: stage.Space, at: math.Vec3, r: f32, charge: f32 = 1.0, casts: bool = true) {
+    s.ball(at, r, stage.Mat { color: SPENT.mix(GOLD, charge), rough: 0.25, coat: 1.0, glow: 0.75 * charge, casts })
+}
+/// A loaded electron carrier.
+fn carrier(mut s: stage.Space, at: math.Vec3, r: f32) { s.ball(at, r, stage.Mat { color: BLUE, rough: 0.25, coat: 1.0, glow: 0.5 }) }

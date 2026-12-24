@@ -23,6 +23,7 @@ pub extern service Native {
     fn draft(on: u32, after: u32, done: u32, progress: f32, left: f32, text: [u8]) = "sg_draft"
     fn view_failed(view: u32) -> i32 = "sg_view_failed"
     fn ui_input(mut in: stage.Input) = "sg_ui_input"
+    fn ui_visible() -> u32 = "sg_ui_visible"
     fn ui_commit(words: [f32], text: [u8], height: u32) -> i32 = "sg_ui_commit"
     fn ui_keys(pending: u32) -> u32 = "sg_ui_keys"
     fn job_start(argv: [u8], cwd: [u8], log: [u8]) -> i32 = "sg_job_start"
@@ -50,8 +51,11 @@ pub struct Meta {
     pub name: str = ""
 }
 pub fn meta(view: u32) -> Meta needs { Native } {
-    let nums = [0.0f32; 7]
     let buf: Vec<u8> = std.Vec.filled<u8>(65536, 0)
+    read_meta(view, mut buf)
+}
+pub fn read_meta(view: u32, mut buf: Vec<u8>) -> Meta needs { Native } {
+    let nums = [0.0f32; 7]
     let n = Native.view_meta(view, mut nums, mut buf)
     let a = nums[3].to_u64()
     let b = a + nums[4].to_u64()

@@ -1,0 +1,38 @@
+/// The three steps side by side, back where we started.
+namespace respiration
+
+fn recap_slide() -> stage.Slide<State> {
+    stage.Slide { key: "recap", title: "From sugar to ATP", draw: recap_words, scene: .Some(stage.Scene { tick: recap_tick, shot: recap_shot, set: recap_set }), notes: """
+        Go through the three steps, and ask the class to say what goes in and what comes out of each.
+
+        Then go back to the first question. When does a plant respire? All the time, in every living cell, including those roots.
+
+        A question to leave them with: a tree gains tonnes of wood over its life. Where does the carbon come from, and where does some of it go every night?
+        """ }
+}
+fn recap_tick(mut st: State, in: stage.Input, begin: bool) {}
+fn recap_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.42, 0.4), 23.5, 0.42, 0.17, -0.60) }
+fn recap_set(st: State, mut s: stage.Space) {}
+fn recap_words(mut st: State, mut g: stage.Gfx) {
+    let x = wide(g) - LEFT - 900.0
+    let c = ink(st)
+    // The block's shadow falls this way, so lighten the ground under the words.
+    let pale = stage.rgb(0xe6f2f0)
+    g.rect(stage.rect(x - 260.0, -600.0, 1300.0, 2400.0), fill: pale.fade(0.0), fill_to: .Some(pale), angle: 0.0)
+    words(mut g, x, 96.0, "From sugar to ATP", 104.0, 600.0, c)
+    let names = ["Glycolysis", "Krebs cycle", "Electron transport"]
+    let where_ = ["Splits the sugar, in the cytosol", "Releases the carbon as CO₂, in the matrix", "Uses oxygen, on the inner membrane"]
+    let gives = ["2", "2", "26"]
+    for i in 0..3 {
+        let y = 268.0 + i.to_f32() * 172.0
+        g.line(x, y, x + 900.0, y, 2.5, c.fade(0.25))
+        words(mut g, x, y + 32.0, names[i].clone(), 58.0, 600.0, c)
+        words(mut g, x, y + 104.0, where_[i].clone(), 36.0, 400.0, c.fade(0.86))
+        words(mut g, x + 900.0, y + 28.0, gives[i].clone(), 92.0, 600.0, c, .Right)
+    }
+    let y: f32 = 268.0 + 3.0 * 172.0
+    g.line(x, y, x + 900.0, y, 2.5, c.fade(0.25))
+    words(mut g, x, y + 32.0, "One glucose, about", 58.0, 600.0, c)
+    words(mut g, x + 900.0, y + 28.0, "30 ATP", 92.0, 600.0, c, .Right)
+    copy(st, mut g, x, y + 160.0, "Day and night, in every living cell.")
+}

@@ -24,6 +24,7 @@ struct Tile {
 pub struct Grass {
     tiles: HashMap<(u64, IVec2), Tile>,
     material: Option<Handle<StandardMaterial>>,
+    footprint: Option<(u64, Vec<[Vec2; 3]>)>,
 }
 
 impl Grass {
@@ -68,7 +69,6 @@ impl Grass {
             let forward = (Vec3::from_slice(&a[9..]) - eye).normalize_or_zero().xz();
             let center = eye.xz() + forward * WIDTH;
             let tile = (center / WIDTH).floor().as_ivec2();
-            let mut footprint = None;
             for z in -2..=2 {
                 for x in -2..=2 {
                     let cell = tile + IVec2::new(x, z);
@@ -80,7 +80,16 @@ impl Grass {
                         continue;
                     }
                     let patch = self.tiles.entry((layout, cell)).or_insert_with(|| {
-                        let triangles = footprint.get_or_insert_with(|| project(bare));
+                        // Reproject roads only when the mesh ids or transforms
+                        // change, not every time the camera crosses a tile.
+                        if self
+                            .footprint
+                            .as_ref()
+                            .is_none_or(|(key, _)| *key != layout)
+                        {
+                            self.footprint = Some((layout, project(bare)));
+                        }
+                        let triangles = &self.footprint.as_ref().unwrap().1;
                         let entity = blades(origin, a[51], triangles).map(|mesh| {
                             let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
                             world
@@ -103,10 +112,9 @@ impl Grass {
                         e.get_mut::<Visibility>()
                             .unwrap()
                             .set_if_neq(Visibility::Visible);
-                        *e.get_mut::<Transform>().unwrap() = Transform::from_xyz(
-                            origin.x, y, origin.y,
-                        )
-                        .with_scale(Vec3::new(1., height * fade, 1.));
+                        let transform = Transform::from_xyz(origin.x, y, origin.y)
+                            .with_scale(Vec3::new(1., height * fade, 1.));
+                        e.get_mut::<Transform>().unwrap().set_if_neq(transform);
                     }
                 }
             }
@@ -166,8 +174,13 @@ fn blades(origin: Vec2, drift: f32, triangles: &[[Vec2; 3]]) -> Option<Mesh> {
     // Visit only cells inside each triangle's bounding box.
     let mut covered = [false; SIDE * SIDE];
     for &[a, b, c] in triangles {
-        let lo = ((a.min(b).min(c) - origin) / STEP).floor().as_uvec2();
-        let hi = ((a.max(b).max(c) - origin) / STEP)
+        let min = a.min(b).min(c) - origin;
+        let max = a.max(b).max(c) - origin;
+        if min.max_element() >= WIDTH || max.min_element() <= 0. {
+            continue;
+        }
+        let lo = (min / STEP).floor().as_uvec2();
+        let hi = (max / STEP)
             .ceil()
             .as_uvec2()
             .min(UVec2::splat(SIDE as u32));
@@ -185,8 +198,12 @@ fn blades(origin: Vec2, drift: f32, triangles: &[[Vec2; 3]]) -> Option<Mesh> {
             }
         }
     }
-    let mut points = Vec::new();
-    let mut colors = Vec::new();
+    let count = 3 * covered.iter().filter(|hidden| !**hidden).count();
+    if count == 0 {
+        return None;
+    }
+    let mut points = Vec::with_capacity(count);
+    let mut colors = Vec::with_capacity(count);
     for (root, hidden) in roots.into_iter().zip(covered) {
         let wide = Vec2::from_angle(random() * std::f32::consts::TAU) * 0.012;
         let tall = 0.55 + random() * 0.7;
@@ -202,9 +219,6 @@ fn blades(origin: Vec2, drift: f32, triangles: &[[Vec2; 3]]) -> Option<Mesh> {
             points.push([p.x, h, p.y]);
             colors.push([v, v, v, 1.0f32]);
         }
-    }
-    if points.is_empty() {
-        return None;
     }
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,

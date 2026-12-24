@@ -32,30 +32,51 @@ pub struct Recording {
 }
 
 fn above_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    let sides = st.above.sides
-    if st.recording.ready && st.recording.sides == sides { return }
+    // Record one tenth of a second per frame during the approach. Keep
+    // the same 60 Hz driven targets, including the initial pose at t=0.
+    if st.alternate.ready { return }
+    // A live rebuild can also supply just the first, already completed take.
+    if st.recording.ready { st.alternate.sides = !st.recording.sides }
+    let sides = st.alternate.sides
     let legs = corner_road()
     let duck = place_on(along(CORNER, legs, 0.0, PACE), 0.0, BED_Y, -1.15)
-    for i in 0..121u32 {
+    let last = st.corner_sample * 6
+    let first = if last == 0 { 0 } else { last - 5 }
+    for i in first..=last {
         let t = i.to_f32() / 60.0
-        let sample = if i % 6 == 0 { "corner/${i / 6}" } else { "" }
+        let sample = if i == last { "corner/${st.corner_sample}" } else { "" }
         g.simulation("corner", if i == 0 { 0.0 } else { 1.0 / 60.0 }, reset: i == 0, record: "corner", sample: sample)
         vehicle(mut g, "corner", along(CORNER, legs, t * PACE, PACE), duck, bed(0.1, sides))
     }
 }
 
 priv fn collect(mut st: State, in: stage.Input) {
-    if in.motion("corner/20") is .None { return }
-    let tape = Recording { ready: true, sides: st.above.sides }
-    for i in 0..21u32 {
-        let .Some(m) = in.motion("corner/$i") else { return }
+    if !st.alternate.ready {
+        let i = st.corner_sample
+        let .Some(m) = in.motion("corner/$i") else {
+            // An interrupted recording may have lost its Avian world.
+            st.corner_sample = 0
+            return
+        }
         let r = Rider {}
         read_rider(mut r, m, BED_Y)
         let truck = along(CORNER, corner_road(), i.to_f32() * 0.1 * PACE, PACE)
-        r.held = tape.sides && std.f32.abs(local_of(r, truck).x) > 0.56
-        tape.poses[i] = r
+        r.held = st.alternate.sides && std.f32.abs(local_of(r, truck).x) > 0.56
+        st.alternate.poses[i.to_u64()] = r
+        if i < 20 {
+            st.corner_sample += 1
+            return
+        }
+        st.corner_sample = 0
+        st.alternate.ready = true
     }
-    st.recording = tape
+    // Keep the other take so toggling the rails is just a swap, and
+    // never expose a half-recorded path to either camera or the slider.
+    if !st.recording.ready || st.alternate.sides == st.above.sides {
+        let previous = st.recording
+        st.recording = st.alternate
+        st.alternate = previous
+    }
 }
 
 priv fn sample_at(tape: Recording, t: f32) -> Rider {
@@ -93,8 +114,11 @@ priv fn replay(st: State) -> Tape {
     tape
 }
 fn above_tick(mut st: State, in: stage.Input, begin: bool) {
-    if begin { st.recording = Recording {} }
-    if !in.preview() { collect(mut st, in) }
+    if begin {
+        st.recording = Recording {}
+        st.alternate = Recording {}
+        st.corner_sample = 0
+    } else if !in.preview() { collect(mut st, in) }
     let a = st.above
     let here = st.nav.at == stage.wire.id("above")
     if begin {

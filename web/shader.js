@@ -45,6 +45,11 @@ export class Effects {
     if (!this.gl) throw Error("This effect requires WebGL 2");
     this.programs = new Map();
     this.textures = [this.gl.createTexture(), this.gl.createTexture()];
+    const gl = this.gl;
+    for (const texture of this.textures) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
   }
   compile(source) {
     const gl = this.gl,
@@ -73,12 +78,21 @@ export class Effects {
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS))
       throw Error(gl.getProgramInfoLog(p));
-    this.programs.set(source, p);
-    return p;
+    const loc = (name) => gl.getUniformLocation(p, name);
+    const program = {
+      p,
+      size: loc("f.size"),
+      scale: loc("f.scale"),
+      time: loc("f.time"),
+      params: loc("f.p[0]"),
+      layers: [loc("a"), loc("b")],
+    };
+    this.programs.set(source, program);
+    return program;
   }
   draw(c, a, source, layers) {
     const gl = this.gl,
-      p = this.programs.get(source) ?? this.compile(source);
+      program = this.programs.get(source) ?? this.compile(source);
     const w = a[6],
       h = a[7],
       scale = Math.min(1, 1280 / w),
@@ -89,18 +103,16 @@ export class Effects {
       this.canvas.height = height;
     }
     gl.viewport(0, 0, width, height);
-    gl.useProgram(p);
-    const loc = (name) => gl.getUniformLocation(p, name);
-    gl.uniform2f(loc("f.size"), w, h);
-    gl.uniform1f(loc("f.scale"), scale);
-    gl.uniform1f(loc("f.time"), a[12]);
-    gl.uniform1fv(loc("f.p[0]"), a.subarray(13));
+    gl.useProgram(program.p);
+    gl.uniform2f(program.size, w, h);
+    gl.uniform1f(program.scale, scale);
+    gl.uniform1f(program.time, a[12]);
+    gl.uniform1fv(program.params, a.subarray(13));
     for (let i = 0; i < 2; i++) {
       const layer = layers.get(a[10 + i]);
-      if (!layer) continue;
+      if (!layer || program.layers[i] === null) continue;
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this.textures[i]);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
@@ -109,7 +121,7 @@ export class Effects {
         gl.UNSIGNED_BYTE,
         layer,
       );
-      gl.uniform1i(loc(i ? "b" : "a"), i);
+      gl.uniform1i(program.layers[i], i);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     c.drawImage(this.canvas, -w / 2, -h / 2, w, h);

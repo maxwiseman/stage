@@ -26,6 +26,8 @@ pub struct State {
     pub turn_dt: f32 = 0.0
     pub hook_step: HookStep = HookStep {}
     pub turn_step: TurnStep = TurnStep {}
+    pub alternate: Recording = Recording {}
+    pub corner_sample: u32 = 0
 }
 
 @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }

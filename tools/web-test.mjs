@@ -26,7 +26,7 @@ export async function player(folder) {
         engine.mesh(a);
         deck.meshes.add(a[0]);
       }
-    deck.count = engine.simulate(dt, result.words, deck.bodies);
+    deck.count = engine.simulate(dt, result.physics, deck.bodies);
     return result;
   }
   return { manifest, accepts, make, input, advance };

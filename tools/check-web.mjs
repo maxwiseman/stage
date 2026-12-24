@@ -192,6 +192,7 @@ function checkTurn(result) {
   assert(val("guess.truck.yaw") - heading > 0.8);
 }
 function checkReplay(result) {
+  assert(val("recording.ready") && val("alternate.ready"));
   function seek(time) {
     input.events.set(control(result, "Time"), time);
     frame();
@@ -216,6 +217,11 @@ function checkReplay(result) {
   result = frame();
   const enclosed = seek(1.8);
   assert(Math.abs(enclosed[10] - 0.98) < 0.01 && enclosed[9] > open[9] + 1);
+  input.events.set(control(result, "Sides on the truck"), 0);
+  frame();
+  result = frame();
+  assert.equal(deck.count, 0, "Toggling sides restarted the recording");
+  assert.deepEqual(seek(1.8), open);
 }
 // Pilot the same road with and without slowing for bends.
 function road(distance) {
@@ -270,11 +276,33 @@ function drive(careful) {
 }
 
 let result = frame();
+// Playback skips per-instance JS views but must still submit all geometry,
+// mesh uploads and physics. Compare independent first frames byte for byte.
+const playback = await make();
+const compact = playback.frame(1 / 30, input, (a) => [100, a[1]], true);
+assert(compact.hasScene && compact.needsEngine);
+assert.deepEqual(compact.words, result.words);
+assert.deepEqual(compact.text, result.text);
+assert.deepEqual(
+  compact.ops,
+  result.ops.filter(([op]) => ![31, 32, 36, 37, 38, 60, 61, 62].includes(op)),
+);
+assert(
+  compact.physics.length > 0 && compact.physics.length < compact.words.length,
+);
+assert.deepEqual(compact.physics, result.physics);
 const keys = new Set();
 let split = false;
 for (let i = 0; i < result.total; i++) {
   if (i) result = frame(2);
-  for (let j = 0; j < 105; j++) result = frame();
+  for (let j = 0; j < 105; j++) {
+    if (result.key === "above") {
+      const steps = result.ops.filter(([op]) => op === 61);
+      // At most six recorded targets, plus a possible departing world.
+      assert(steps.length <= 7, "Recorded the full turn in one frame");
+    }
+    result = frame();
+  }
   assert.equal(result.index, i);
   keys.add(result.key);
   split ||= result.ops.filter(([op]) => op === 30).length === 2;

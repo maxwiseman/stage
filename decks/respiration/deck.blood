@@ -1,0 +1,36 @@
+/// Cellular respiration in plants, told as a dive: from a whole plant into a leaf cell, into one of its
+/// mitochondria, and back out again. Gold beads are ATP, blue beads carry electrons, and atoms keep the usual
+/// colours: dark grey carbon, red oxygen, white hydrogen.
+///
+/// To add a slide, write one file in `slides/` with a `name_slide()` function, and add its line to `order.blood`.
+namespace respiration
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub flight: Flight = Flight {}
+    /// The camera of the picture on screen, so that words can be pinned to things in it.
+    pub lens: stage.Camera = stage.Camera {}
+    /// How far the garden's light has turned to night, 0 to 1.
+    pub night: f32 = 0.0
+    pub when: When = When {}
+    pub react: React = React {}
+    pub cell: Tour = Tour {}
+    pub split: Split = Split {}
+    pub krebs: Krebs = Krebs {}
+    pub chain: Chain = Chain {}
+    pub tally: Tally = Tally {}
+    pub day: Day = Day {}
+    pub flood: Flood = Flood {}
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let all = order()
+    s.nav.step(all, mut g)
+    if !s.nav.covered() { direct(mut s, all, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

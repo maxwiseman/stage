@@ -30,6 +30,7 @@ typedef struct { float x, y, r, g, b, a; } Tri2;
     _meshes = [NSMutableDictionary new];
     _panels = [NSMutableDictionary new];
     _layers = [NSMutableDictionary new];
+    _scenes = [NSMutableDictionary new];
     return self;
 }
 @end
@@ -74,6 +75,7 @@ typedef enum { BATCH_QUADS, BATCH_TRIS, BATCH_SHADER } BatchKind;
     MTLScissorRect clip;
     NSMutableArray<NSValue *> *clips;
     float alpha; // applied to everything pushed
+    uint32_t textCache; // keep the full-size raster and thumbnail rasters independent
 }
 @end
 @implementation Sheet
@@ -335,7 +337,7 @@ static simd_float4 premul(const float *c) { return simd_make_float4(c[0] * c[3],
 - (void)text:(const float *)a commands:(const Commands *)c sheet:(Sheet *)s {
     NSString *str = StageString(c, a[16], a[17]), *font = StageString(c, a[18], a[19]);
     if (str.length == 0 || a[6] <= 0) return;
-    NSString *key = [NSString stringWithFormat:@"%g|%g|%g|%g|%g|%g|%@|%@", a[6], a[7], a[8], a[9], a[10], a[11], font, str];
+    NSString *key = [NSString stringWithFormat:@"%u|%g|%g|%g|%g|%g|%g|%@|%@", s->textCache, a[6], a[7], a[8], a[9], a[10], a[11], font, str];
     float scale = s->view.z * MAX(hypotf(a[0], a[1]), 1e-3f);
     TextEntry *e = _texts[key];
     if (!e) {
@@ -497,16 +499,17 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 - (void)draw:(Commands)cmds resources:(ViewResources *)res base:(id<MTLTexture>)base overlay:(id<MTLTexture>)overlay
       buffer:(id<MTLCommandBuffer>)cb usedOverlay:(BOOL *)used {
     res.nextTarget = 0;
+    [res.scenes removeAllObjects];
     float cw = CANVAS_H * base.width / base.height;
     Sheet *top = overlay ? [self sheet:cw h:CANVAS_H pw:overlay.width ph:overlay.height] : nil;
     Sheet *s = [self sheet:cw h:CANVAS_H pw:base.width ph:base.height];
-    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:top resources:res];
+    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:top resources:res replay:NO];
     [self flush:s to:base clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
     if (top)
         for (GlassGhost *g in _ghosts) {
             Commands old = {g->words.bytes, g->words.length / sizeof(float), g->text.bytes, g->text.length};
             top->alpha = g->alpha;
-            [self walk:&old from:0 to:old.count sheet:top overlay:nil resources:res];
+            [self walk:&old from:0 to:old.count sheet:top overlay:nil resources:res replay:NO];
             top->alpha = 1;
         }
     BOOL any = top && top->batches.count > 0;
@@ -514,8 +517,17 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     if (used) *used = any;
 }
 
+- (void)mirror:(Commands)cmds resources:(ViewResources *)res target:(id<MTLTexture>)target buffer:(id<MTLCommandBuffer>)cb {
+    float cw = CANVAS_H * target.width / target.height;
+    Sheet *s = [self sheet:cw h:CANVAS_H pw:target.width ph:target.height];
+    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:nil resources:res replay:YES];
+    [self flush:s to:target clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
+}
+
 - (void)walk:(const Commands *)c from:(size_t)i to:(size_t)end sheet:(Sheet *)base overlay:(Sheet *)top
-    resources:(ViewResources *)res {
+    resources:(ViewResources *)res replay:(BOOL)replay {
+    base->textCache = replay ? UINT32_MAX : res.viewID;
+    if (top) top->textCache = base->textCache;
     Sheet *s = base;
     while (i + 1 < end) {
         int op = (int)c->words[i];
@@ -630,13 +642,17 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 }
                 break;
             case OP_MESHDATA:
-                if (n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
+                if (!replay && n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
                 break;
             case OP_SCENE: {
                 if (n != 52) break;
                 size_t stop = skipTo(c, i, OP_SCENE, OP_SCENE_END);
                 float w = a[2], h = a[3];
-                id<MTLTexture> t = [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res];
+                // The mirror runs on the same queue before the next audience
+                // frame. Each camera still has its own texture, even in a split.
+                id<MTLTexture> t = replay ? res.scenes[@(i)] :
+                    [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res];
+                if (top && t) res.scenes[@(i)] = t;
                 float m[6] = {1, 0, 0, 1, a[0] + w / 2, a[1] + h / 2};
                 Quad2 q = quad(m, 0, 0, w, h);
                 q.c0 = simd_make_float4(1, 1, 1, a[5]);
@@ -647,13 +663,15 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             }
             case OP_LAYER_BEGIN: {
                 size_t stop = skipTo(c, i, OP_LAYER_BEGIN, OP_LAYER_END);
+                next = MIN(stop + 2, end);
+                if (replay) break; // shaders and panels can sample the original layer
                 NSNumber *key = @((uint32_t)a[0]);
                 NSUInteger pw = lroundf(a[1] * s->view.z), ph = lroundf(a[2] * s->view.z);
                 id<MTLTexture> t = res.layers[key];
                 if (!t || t.width != pw || t.height != ph)
                     t = res.layers[key] = [self texture:MTLPixelFormatBGRA8Unorm w:pw h:ph samples:1 mips:YES transient:NO];
                 Sheet *sub = [self sheet:a[1] h:a[2] pw:t.width ph:t.height];
-                [self walk:c from:next to:stop sheet:sub overlay:nil resources:res];
+                [self walk:c from:i + 2 + n to:stop sheet:sub overlay:nil resources:res replay:NO];
                 // Submit the layer before a subsequent Bevy scene can sample it.
                 // The window composite is submitted last, on the same queue.
                 id<MTLCommandBuffer> layer = [_queue commandBuffer];
@@ -664,7 +682,6 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                     [blit endEncoding];
                 }
                 [layer commit];
-                next = MIN(stop + 2, end);
                 break;
             }
             case OP_GLASS:
@@ -848,6 +865,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     [convert commit];
     stream.panels = panels.bytes;
     stream.panelCount = panels.length / sizeof(BevyPanel);
+    stream.live = res.live;
     uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
     return (__bridge id<MTLTexture>)_bevy(slot, MIN(pw, 8192), MIN(ph, 8192), a,
         items.bytes, items.length / sizeof(BevyItem), &stream);

@@ -13,6 +13,8 @@ static int listener = -1;
 static int peers[MAX_PEERS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 static int32_t names[MAX_PEERS], nextName; // what the app calls each peer, never used twice
 static NSMutableData *inbox[MAX_PEERS];
+static NSMutableData *outbox[MAX_PEERS];
+static size_t sent[MAX_PEERS];
 
 static bool address(struct sockaddr_un *a, const uint8_t *path, size_t n) {
     memset(a, 0, sizeof *a);
@@ -30,11 +32,10 @@ int32_t sg_agent_listen(const uint8_t *path, size_t n) {
     mode_t old = umask(0177); // only this user may connect
     int ok = bind(fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(fd, MAX_PEERS) == 0;
     umask(old);
-    if (!ok) {
+    if (!ok || fcntl(fd, F_SETFL, O_NONBLOCK) < 0) {
         close(fd);
         return 0;
     }
-    fcntl(fd, F_SETFL, O_NONBLOCK);
     listener = fd;
     return 1;
 }
@@ -43,29 +44,58 @@ static void dropPeer(int i) {
     close(peers[i]);
     peers[i] = -1;
     inbox[i] = nil;
+    outbox[i] = nil;
+    sent[i] = 0;
 }
 
+// Only the command-line bridge and proposal client use blocking sockets.
 static bool sendAll(int fd, const uint8_t *p, size_t n) {
-    for (int tries = 0; n > 0 && tries < 200;) {
+    while (n > 0) {
         ssize_t k = send(fd, p, n, 0);
         if (k > 0) {
             p += k;
             n -= (size_t)k;
-        } else if (errno == EAGAIN) {
-            usleep(500);
-            tries++;
-        } else {
+        } else if (k == 0 || errno != EINTR) {
             return false;
         }
     }
-    return n == 0;
+    return true;
+}
+
+// The presenter polls on the display thread. If a reader stalls, keep
+// the unsent suffix in order and try again on the next poll, without sleeping.
+static void flushPeer(int i) {
+    NSMutableData *data = outbox[i];
+    if (!data.length) return;
+    ssize_t n = send(peers[i], (const uint8_t *)data.bytes + sent[i], data.length - sent[i], 0);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    if (n <= 0) {
+        dropPeer(i);
+        return;
+    }
+    sent[i] += (size_t)n;
+    if (sent[i] == data.length) {
+        outbox[i] = nil;
+        sent[i] = 0;
+    }
 }
 
 // Sends one line to one peer, or to everyone when `to` is negative.
 void sg_agent_send(int32_t to, const uint8_t *line, size_t n) {
     for (int i = 0; i < MAX_PEERS; i++) {
         if (peers[i] < 0 || (to >= 0 && to != names[i])) continue;
-        if (!sendAll(peers[i], line, n) || !sendAll(peers[i], (const uint8_t *)"\n", 1)) dropPeer(i);
+        if (!outbox[i]) outbox[i] = [NSMutableData new];
+        if (sent[i]) {
+            [outbox[i] replaceBytesInRange:NSMakeRange(0, sent[i]) withBytes:NULL length:0];
+            sent[i] = 0;
+        }
+        if (n >= MAX_LINE - outbox[i].length) {
+            dropPeer(i);
+            continue;
+        }
+        [outbox[i] appendBytes:line length:n];
+        [outbox[i] appendBytes:"\n" length:1];
+        flushPeer(i);
     }
 }
 
@@ -73,13 +103,15 @@ void sg_agent_send(int32_t to, const uint8_t *line, size_t n) {
 // A new peer arrives as an empty line, so the app can greet it.
 int64_t sg_agent_next(uint8_t *out, size_t cap, int32_t *who) {
     if (listener < 0) return -1;
+    for (int i = 0; i < MAX_PEERS; i++)
+        if (outbox[i]) flushPeer(i);
     int fd = accept(listener, NULL, NULL);
     if (fd >= 0) {
         for (int i = 0; i < MAX_PEERS; i++) {
             if (peers[i] >= 0) continue;
             int on = 1;
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-            fcntl(fd, F_SETFL, O_NONBLOCK);
+            if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) < 0 ||
+                fcntl(fd, F_SETFL, O_NONBLOCK) < 0) break;
             peers[i] = fd;
             inbox[i] = [NSMutableData new];
             *who = names[i] = nextName++;

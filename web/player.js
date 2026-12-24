@@ -86,9 +86,6 @@ function report(error) {
 // Canvas-only talks should never have to download the 3D engine.
 let initializing,
   ready = false;
-function needsEngine({ ops }) {
-  return ops.some(([op]) => op === 60 || (op >= 30 && op < 40));
-}
 function ensureEngine() {
   return (initializing ??= init()
     .then(() => {
@@ -102,7 +99,7 @@ function ensureEngine() {
 function show(active, result, dt, resetPhysics = false) {
   const { deck, images } = active,
     { index, total, title } = result;
-  if (!worldStarted && result.ops.some(([op]) => op === 30)) {
+  if (!worldStarted && result.hasScene) {
     try {
       engine.start();
     } catch (e) {
@@ -113,8 +110,8 @@ function show(active, result, dt, resetPhysics = false) {
   art.draw(deck, result, images);
   if (resetPhysics && ready)
     engine.simulate(0, new Float32Array(), deck.bodies);
-  if (result.ops.some(([op]) => op === 60) || deck.count) {
-    deck.count = engine.simulate(dt, result.words, deck.bodies);
+  if ((ready && result.physics.length) || deck.count) {
+    deck.count = engine.simulate(dt, result.physics, deck.bodies);
   }
   if (lastIndex !== index || count.textContent !== index + 1 + " / " + total) {
     lastIndex = index;
@@ -133,10 +130,10 @@ async function tick(now) {
   last = now;
   const active = current;
   try {
-    const result = active.deck.frame(dt, input, measure);
+    const result = active.deck.frame(dt, input, measure, true);
     input.events.clear();
     input.hits = input.letters = input.wheel = input.ptr[3] = input.ptr[4] = 0;
-    if (!ready && needsEngine(result)) {
+    if (!ready && result.needsEngine) {
       notice.textContent = "Loading 3D…";
       await ensureEngine();
       notice.textContent = "";
@@ -228,7 +225,7 @@ async function load(manifest) {
   };
   const saved = deck.bytes().slice();
   let first = deck.frame(0, preview, measure);
-  if (!ready && needsEngine(first)) {
+  if (!ready && first.needsEngine) {
     await ensureEngine();
     deck.bytes().set(saved);
     if (keep) deck.adopt(current.deck);

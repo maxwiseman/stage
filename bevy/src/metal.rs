@@ -56,7 +56,20 @@ impl Draw for Item {
 struct Output {
     texture: Texture,
     size: UVec2,
+    requested: UVec2,
 }
+
+// A moving split or a window drag can otherwise allocate two whole sets
+// of render targets per refresh. Keep the previous texture within 1/8 of
+// the requested size. A stable frame or an export always gets exact pixels.
+fn keep_size(size: UVec2, previous: UVec2, requested: UVec2, live: bool) -> bool {
+    size == requested
+        || (live
+            && requested != previous
+            && size.x.abs_diff(requested.x) <= requested.x / 8
+            && size.y.abs_diff(requested.y) <= requested.y / 8)
+}
+
 impl Output {
     fn new(world: &mut World, handle: ManualTextureViewHandle, size: UVec2) -> Self {
         // The 2D compositor samples gamma-encoded pixels. Bevy draws through
@@ -90,7 +103,11 @@ impl Output {
                 view_format: format,
             },
         );
-        Self { texture, size }
+        Self {
+            texture,
+            size,
+            requested: size,
+        }
     }
 
     fn metal(&self) -> *mut c_void {
@@ -115,6 +132,7 @@ struct Stream {
     directory: *const c_char,
     panels: *const Panel,
     panel_count: usize,
+    live: u32,
 }
 
 #[repr(C)]
@@ -215,6 +233,9 @@ impl Models {
         }
         let mut items = Vec::new();
         let mut env = Environment::default();
+        // A single GLB can place hundreds of instances. Resolve its path
+        // and check its modification time just once per scene.
+        let mut paths = HashMap::new();
         while words.len() >= 2 {
             let (op, n) = (words[0] as u32, words[1] as usize);
             words = &words[2..];
@@ -244,24 +265,12 @@ impl Models {
                 }
                 37 if n == 24 => {
                     let (path, name) = model_names(a, text);
-                    let file = directory.join(path);
-                    let key = file.to_string_lossy();
-                    let old = self.checked.get(&file);
-                    if old.is_none_or(|(last, _)| frame - last > 60) {
-                        let modified = file.metadata().and_then(|m| m.modified()).ok();
-                        if old.is_none_or(|(_, date)| *date != modified) {
-                            let result = std::fs::read(&file)
-                                .map_err(|e| e.to_string())
-                                .and_then(|bytes| self.library.model(key.to_string(), &bytes));
-                            if let Err(e) = result {
-                                eprintln!("stage: Bevy {key}: {e}")
-                            }
-                        }
-                        self.checked.insert(file.clone(), (frame, modified));
-                    }
+                    let key = paths
+                        .entry(path)
+                        .or_insert_with(|| self.resolve(directory.join(path), frame));
                     self.library.place(
                         &mut app.world_mut().resource_mut::<Assets<Image>>(),
-                        &key,
+                        key,
                         name,
                         a,
                         &mut items,
@@ -271,6 +280,24 @@ impl Models {
             }
         }
         (items, env)
+    }
+
+    fn resolve(&mut self, file: PathBuf, frame: u64) -> String {
+        let key = file.to_string_lossy().into_owned();
+        let old = self.checked.get(&file);
+        if old.is_none_or(|(last, _)| frame - last > 60) {
+            let modified = file.metadata().and_then(|m| m.modified()).ok();
+            if old.is_none_or(|(_, date)| *date != modified) {
+                let result = std::fs::read(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| self.library.model(key.clone(), &bytes));
+                if let Err(e) = result {
+                    eprintln!("stage: Bevy {key}: {e}")
+                }
+            }
+            self.checked.insert(file, (frame, modified));
+        }
+        key
     }
 }
 
@@ -323,6 +350,7 @@ impl Renderer {
         &mut self,
         slot: u32,
         size: UVec2,
+        live: bool,
         a: &[f32; 52],
         items: &[Item],
         models: &[Piece],
@@ -330,7 +358,11 @@ impl Renderer {
     ) -> *mut c_void {
         let world = self.app.world_mut();
         let handle = ManualTextureViewHandle(slot);
-        if self.targets.get(&slot).is_none_or(|t| t.size != size) {
+        if let Some(t) = self.targets.get_mut(&slot)
+            && keep_size(t.size, t.requested, size, live)
+        {
+            t.requested = size;
+        } else {
             self.targets.insert(slot, Output::new(world, handle, size));
         }
         world
@@ -340,6 +372,8 @@ impl Renderer {
             .iter()
             .map(|x| x as &dyn Draw)
             .chain(models.iter().map(|x| x as &dyn Draw));
+        // SubCameraView uses the slide's exact aspect, independently of
+        // how many pixels we allocate for the compositor to sample.
         self.scene.sync(world, size, a, all, env);
         self.app.update();
         if self.scene.frame == 1 {
@@ -421,10 +455,34 @@ unsafe extern "C" fn stage_bevy_draw(
         engine.render(
             slot,
             UVec2::new(w, h),
+            stream.live != 0,
             unsafe { &*settings },
             items,
             &models,
             &env,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animated_resize_reuses_targets_and_settles_at_exact_size() {
+        let mut size = UVec2::new(1920, 1080);
+        let mut previous = size;
+        let mut allocations = 0;
+        for i in 1..=100 {
+            let request = UVec2::new(1920 - i * 10, 1080 - i * 4);
+            if !keep_size(size, previous, request, true) {
+                size = request;
+                allocations += 1;
+            }
+            previous = request;
+        }
+        assert!(allocations < 8);
+        assert!(!keep_size(size, previous, previous, true));
+        assert!(!keep_size(size, size, previous, false));
+    }
 }

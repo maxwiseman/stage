@@ -182,7 +182,8 @@ Use `check` to compile a deck and `shot` to render a specific moment without ope
 
 Open the PNG and check the log for `slide trapped`. A trapped slide can still save the last good frame and exit successfully. Screenshots use the same Bevy renderer as the live player, with simplified controls and glass. Check native controls in `./stage present`.
 
-- **macOS.** Run `./tools/check-bevy.sh` to capture all eight Inertia slides, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`. Set `STAGE_BEVY_STATS=1` when presenting to log the audience frame rate and 3D resolution scale.
+- **macOS.** Run `./tools/check-bevy.sh` to capture all eight Inertia slides, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`.
+- **Frame pacing.** Run `STAGE_BEVY_STATS=1 ./stage present decks/inertia` with both windows visible. Compare the opening drive with the split on slide 4. The log reports displayed fps, 3D resolution scale, the 95th percentile and longest gap between displayed frames, dropped drawables and main loop timings. At 120 Hz a refresh takes 8.33 ms. At 60 Hz it takes 16.67 ms. Main loop timings include waiting for drawables and presenter work.
 - **Web and physics.** Run `./tools/check-physics.sh` to export all six decks and exercise the compiled WebAssembly modules. It checks Inertia’s eight slides, including arrow alignment and a reload mid-push, plus the other decks’ trajectories, controls, loop crossings and orbits. See the [native and web comparison](tools/portability/README.md) for the command parity check.
 
 ## Where things are

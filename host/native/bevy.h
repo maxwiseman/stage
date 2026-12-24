@@ -25,6 +25,7 @@ typedef struct {
     const char *directory;
     const BevyPanel *panels;
     size_t panelCount;
+    uint32_t live;
 } BevyStream;
 
 typedef void *(*BevyQueue)(void);

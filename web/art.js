@@ -79,21 +79,23 @@ function widget(ui, controls, pending, a, label) {
   });
   if (kind === 1 && a[16]) el.style.background = tint;
   if (a[16]) el.style.accentColor = tint;
-  el.disabled = !!a[17];
+  if (el.disabled !== !!a[17]) el.disabled = !!a[17];
+  if ((kind === 2 || kind === 4) && el.dataset.label !== label) {
+    el.dataset.label = label;
+    el.setAttribute("aria-label", label);
+  }
   if (kind === 2) {
-    el.setAttribute("aria-label", label);
-    el.min = min;
-    el.max = max;
-    if (!el.matches(":active")) el.value = value;
+    if (el.min !== String(min)) el.min = min;
+    if (el.max !== String(max)) el.max = max;
+    if (el.valueAsNumber !== value && !el.matches(":active")) el.value = value;
   } else if (kind === 4) {
-    el.setAttribute("aria-label", label);
-    el.checked = value > 0.5;
+    if (el.checked !== (value > 0.5)) el.checked = value > 0.5;
   } else if (kind === 3) {
     if (el.dataset.label !== label) {
       el.dataset.label = label;
       el.replaceChildren(...label.split("\n").map((s) => new Option(s)));
     }
-    el.selectedIndex = value;
+    if (el.selectedIndex !== value) el.selectedIndex = value;
   } else if (el.textContent !== label) el.textContent = label;
 }
 
@@ -155,7 +157,7 @@ export function renderer(engine, events) {
     let hasScene = false,
       modified = null;
     for (const [op, a] of ops) {
-      if (op === 1 || op === 2 || op === 52 || op === 60 || op === 61) continue;
+      if (op === 1 || op === 2 || op === 52 || (op >= 60 && op <= 62)) continue;
       if (op === 50) {
         active.add(a[0]);
         widget(ui, controls, events, a, str(a, 9));
@@ -346,7 +348,7 @@ export function renderer(engine, events) {
         controls.delete(id);
       }
 
-    world.hidden = !hasScene;
+    if (world.hidden === hasScene) world.hidden = !hasScene;
     if (hasScene) engine.present(modified ?? words, text);
   }
   // Compile effects and check referenced files before changing the visible canvases.
