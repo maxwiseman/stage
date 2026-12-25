@@ -2,7 +2,7 @@
 
 The [Inertia](../inertia) lesson in a forest at golden hour: the same slides, physics and controls, with scanned plants, a real 1938 truck and a captured sky. It shows what Stage's renderer can do on an ordinary deck. There are no shaders of its own here.
 
-Run commands from the repository root. Before the first run, bake the sky once, as described in [Rebuilding the assets](#rebuilding-the-assets).
+Run commands from the repository root.
 
 ```sh
 ./stage check decks/inertia_real
@@ -45,7 +45,7 @@ The Earth is NASA's [Blue Marble](https://commons.wikimedia.org/wiki/File:Land_o
 
 ## Rebuilding the assets
 
-The models are in Git. The baked sky, `gpu/assets.stagepack`, is not, so make it once per checkout with Python, NumPy and opencv-python. It needs one 22 MB download:
+The models and the baked sky, `gpu/assets.stagepack`, are in Git, so this is only needed to change them. To bake the sky again, use Python with NumPy and opencv-python. It needs one 22 MB download:
 
 ```sh
 SOURCES=.stage/sources/inertia_real

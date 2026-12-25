@@ -7,6 +7,6 @@ preview*.png
 !/stage
 /*/target/
 __pycache__/
-# GPU asset packs are generated locally from pinned sources.
-*.stagepack
+# Coast's asset pack is too large for GitHub. Make it with tools/coast/pack.py.
+decks/coast/gpu/*.stagepack
 .DS_Store

@@ -2,7 +2,7 @@
 
 The [Respiration](../respiration) lesson with the same slides, controls and simulation, as if it had been filmed: a plant on a garden table through a day and a night, the inside of a leaf cell under a macro lens, a mitochondrion cut open, and the real proteins of the electron transport chain. There are no shaders of its own here.
 
-Run commands from the repository root. Before the first run, bake the light once, as described in [Rebuilding the assets](#rebuilding-the-assets).
+Run commands from the repository root.
 
 ```sh
 ./stage check decks/respiration_real
@@ -54,7 +54,7 @@ The Krebs enzymes come from several animals and bacteria, because few have been 
 
 ## Rebuilding the assets
 
-The models are in Git. The baked light, `gpu/assets.stagepack`, is not, so make it once per checkout with Python, NumPy and opencv-python. It needs a 29 MB download:
+The models and the baked light, `gpu/assets.stagepack`, are in Git, so this is only needed to change them. To bake the light again, use Python with NumPy and opencv-python. It needs a 29 MB download:
 
 ```sh
 SOURCES=.stage/sources/respiration_real
