@@ -81,6 +81,7 @@ nav button:hover {
   background: #ffffff20;
 }
 #world,
+#environment,
 #art {
   position: absolute;
   inset: 0;

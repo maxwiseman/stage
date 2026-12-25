@@ -49,14 +49,33 @@ pub fn run_masses(mut st: State, in: stage.Input, begin: bool, kg: f32) {
 }
 fn push_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let k = st.push.look
-    let cam = stage.Camera { eye: stage.v3(ICE_X - 12.0 - k * 1.3, 5.8 + k * 0.3, ICE_Z - 1.0 + k * 0.9), at: stage.v3(ICE_X, 1.45 + k * 0.1, ICE_Z + 2.6 + k), fov: 34.0 }
+    // Pull back faster than we pan to keep both springs and the fast duck in view.
+    let cam = stage.Camera {
+        eye: stage.v3(ICE_X - 12.7 - k * 1.3, 6.1 + k * 0.75, ICE_Z - 1.0 + k * 0.57)
+        at: stage.v3(ICE_X, 1.15 + k * 0.1, ICE_Z + 2.6 + k * 0.67), fov: 34.0
+    }
     stage.Shot { cam, focus: stage.v3(ICE_X, 0.0, ICE_Z + 3.0 + k), reach: 18.0 }
 }
 /// A toy boxing glove on a spring. `out` is how far it has punched.
 priv fn puncher(mut s: stage.Space, out: f32, color: stage.Color) {
     let steel = stage.Mat { color: stage.rgb(0xc9d1da), rough: 0.3, metal: 0.8 }
     s.block(stage.v3(0.0, 0.5, -2.6), stage.v3(1.2, 1.0, 0.7), 0.12, stage.matte(INK))
-    for i in 0..9 { s.group(y: 0.5, z: stage.mix(-2.25, -0.95 + out, i.to_f32() / 8.0), pitch: stage.TAU * 0.25) { mut s => s.ring(math.Vec3.ZERO, 0.17, 0.035, steel) } }
+    // One continuous coil, shared by both gloves. Stretch it along the lane as the glove moves.
+    s.mesh("glove spring", stage.v3(0.0, 0.5, -2.275), stage.v3(1.0, 1.0, 1.0 + out / 1.275), steel) { mut m =>
+        for i in 0..163u32 {
+            let t = i.to_f32() / 162.0
+            let a = t * stage.TAU * 9.0
+            let radial = stage.v3(sin(a), cos(a), 0.0)
+            let across = stage.v3(-0.132 * cos(a), 0.132 * sin(a), 1.0).normalize_or_zero()
+            let center = radial.scale(0.17).add(stage.v3(0.0, 0.0, 1.275 * t))
+            for j in 0..11u32 {
+                let b = j.to_f32() * stage.TAU / 10.0
+                let n = radial.scale(cos(b)).add(across.scale(sin(b)))
+                let _ = m.vert(center.add(n.scale(0.026)), n)
+            }
+        }
+        m.grid(0, 163, 11)
+    }
     s.group(y: 0.5, z: -0.9 + out) { mut s =>
         s.can(stage.v3(0.0, 0.0, 0.0), 0.05, 0.05, steel)
         s.group(pitch: stage.TAU * 0.25) { mut s => s.can(stage.v3(0.0, -0.02, 0.0), 0.24, 0.24, stage.matte(CREAM)) }
@@ -81,6 +100,7 @@ fn push_place(mut s: stage.Space) {
 fn push_set(st: State, mut s: stage.Space) {
     let p = st.push
     s.group(x: ICE_X, z: ICE_Z) { mut s =>
+        s.lamp(stage.v3(-0.5, 3.6, 2.7), 6.5, stage.rgb(0xc2e3ff), 4.0)
         let q = stage.span(p.clock, 0.0, SHOVE_TIME)
         let back = 1.0 - stage.ease_in_out(stage.span(p.clock, 0.6, 0.6))
         s.group(x: LANE, y: 0.1) { mut s => puncher(mut s, std.f32.min(0.5 * SHOVE * SHOVE_TIME * SHOVE_TIME * q * q, 0.7) * back, RED) }

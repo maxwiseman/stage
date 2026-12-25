@@ -3,6 +3,7 @@ namespace stage.wire
 
 pub const META: f32 = 1.0
 pub const MEASURE: f32 = 2.0
+pub const RENDER_COST: f32 = 3.0
 pub const RECT: f32 = 10.0
 pub const ARC: f32 = 11.0
 pub const LINE: f32 = 12.0
@@ -25,6 +26,7 @@ pub const PANEL: f32 = 35.0
 pub const SCENE_END: f32 = 36.0
 pub const MODEL: f32 = 37.0
 pub const GRASS: f32 = 38.0
+pub const ENVIRONMENT: f32 = 39.0
 pub const LAYER_BEGIN: f32 = 40.0
 pub const LAYER_END: f32 = 41.0
 pub const CONTROL: f32 = 50.0

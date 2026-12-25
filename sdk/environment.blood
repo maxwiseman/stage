@@ -1,0 +1,39 @@
+/// Stage-owned GPU environments. An author supplies one camera and a time.
+/// The application retains resources across frames and deck recompiles.
+namespace stage
+
+/// Auto follows the frame budget. Fixed settings are useful for comparisons.
+/// On dense displays live Low and Medium use a fixed shading budget and
+/// reconstruct at display resolution. High and stills shade every pixel.
+/// Text and controls always render at the native resolution.
+@derive(Copy)
+pub enum Quality { Auto, Low, Medium, High }
+
+/// Metres and seconds. The plane travels along +Z at 36 m/s over x = 14.
+/// The wing crosses z = 0 at `pass_at`. Positive wind blows towards the dunes.
+@derive(Copy)
+pub struct Coast {
+    pub time: f32
+    pub pass_at: f32 = 5.0
+    pub height: f32 = 4.6
+    pub wind: f32 = 0.6
+    pub plane: bool = true
+    pub evening: bool = false
+    pub quality: Quality = .Auto
+}
+
+/// Draw the coast from any camera. Put a file called `environments` containing
+/// `coast` next to package.blood so the player can prepare its assets at startup.
+/// Time can advance, stand still or run backwards without resetting the world.
+pub fn Gfx.coast(mut g: Gfx, r: Rect, cam: Camera, water: Coast, radius: f32 = 0.0) {
+    let m = origin(g, r.x, r.y)
+    let quality: f32 = match water.quality { .Auto => -1.0, .Low => 0.0, .Medium => 1.0, .High => 2.0 }
+    // The hills and horizon are far beyond a scene camera's usual reach.
+    let far = if cam.far < 3200.0 { 3200.0 } else { cam.far }
+    emit(mut g, stage.wire.ENVIRONMENT, [
+        m.tx, m.ty, r.w * m.a, r.h * m.d, radius, m.alpha, 1.0,
+        water.time, quality, cam.eye.x, cam.eye.y, cam.eye.z, cam.fov, cam.at.x, cam.at.y, cam.at.z, cam.shift,
+        water.height, water.pass_at, water.wind, if water.plane { 1.0 } else { 0.0 }, if water.evening { 1.0 } else { 0.0 },
+        cam.up.x, cam.up.y, cam.up.z, cam.near, far, cam.blur, cam.focus(),
+    ])
+}

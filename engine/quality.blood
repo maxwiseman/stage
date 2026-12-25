@@ -1,0 +1,180 @@
+/// Auto samples the GPU once per window (about one second). The host
+/// measures the load relative to its display budget. Fixed-quality views
+/// and presenter thumbnails never participate.
+namespace stage_engine
+
+// Spend distant detail before shading density. At and above .76 the
+// temporal reconstruction and final picture keep every display pixel.
+priv const SCALES: [f32; 11] = [1.0,1.0,1.0,0.94,0.88,0.82,0.76,0.70,0.64,0.56,0.50]
+
+/// Fixed presets always use the requested mesh and lighting detail. On
+/// dense displays, resolve Low and Medium from a fixed sample budget.
+/// Keep the full grid for High, captures and ordinary laptop resolutions.
+@export("stage_fixed_scale")
+pub fn stage_fixed_scale(width: u32, height: u32, quality: f32) -> f32 {
+    if quality >= 1.5 { return 1.0 }
+    let pixels = width.to_f32()*height.to_f32()
+    let budget = if quality < 0.5 { 2100000.0f32 } else { 3150000.0f32 }
+    if pixels <= budget { return 1.0 }
+    std.num.max(0.76f32,std.f32.sqrt(budget/pixels))
+}
+
+test "fixed lighting presets keep ordinary displays and High at full density" {
+    assert stage_fixed_scale(1920,1080,0.0) == 1.0
+    assert stage_fixed_scale(2560,1200,1.0) == 1.0
+    assert stage_fixed_scale(3024,1728,2.0) == 1.0
+    let medium = stage_fixed_scale(3024,1728,1.0)
+    assert medium > 0.77 && medium < 0.78
+    assert stage_fixed_scale(3024,1728,0.0) == 0.76
+}
+
+@repr(C)
+pub struct Budget {
+    // The first two floats are also the WebAssembly result.
+    pub quality: f32 = 1.0
+    pub scale: f32 = 1.0
+    pub step: u64 = 1
+    pub slow: u32 = 0
+    pub spare: u32 = 0
+    pub age: u32 = 0
+    pub upgraded_at: f32 = 0.0
+    pub retry: [f32; 11] = [2.0; 11]
+}
+
+@export("stage_budget_size")
+pub fn stage_budget_size() -> u32 { std.mem.size_of<Budget>().to_u32() }
+
+priv fn Budget.apply_step(mut b: Budget) {
+    b.quality = if b.step == 0 { 2.0 } else if b.step == 1 { 1.0 } else { 0.0 }
+    b.scale = SCALES[b.step]
+}
+
+// Estimate the first frame only. Expensive decks can start closer to
+// their steady state on dense displays, without first saturating the GPU.
+// Never use the estimate alone to shrink the reconstructed picture.
+priv fn Budget.start(mut b: Budget, pixels: u32, cost: f32) {
+    b = Budget {}
+    let work = pixels.to_f32()*cost
+    if cost > 0.0 && cost < 1.0 && work <= 3000000.0 {
+        b.step = 0
+    } else if cost > 1.0 && work > 6100000.0 {
+        b.step = 2
+        while b.step < 6 && work*SCALES[b.step]*SCALES[b.step] > 6100000.0 { b.step += 1 }
+    }
+    b.apply_step()
+}
+
+/// Negative starts a fresh session. Zero discards partial evidence after
+/// suspension or a manual override, without losing what the GPU can do.
+@export("stage_budget")
+pub fn stage_budget(mut b: Budget, load: f32, pixels: u32 = 0, cost: f32 = 1.0) {
+    if load < 0.0 {
+        b.start(pixels,cost)
+        return
+    }
+    if !(load > 0.0) {
+        b.slow = 0
+        b.spare = 0
+        b.age = 0
+        b.upgraded_at = 0.0
+        return
+    }
+    // Discard shader warmup and the first window after reallocating targets.
+    b.age = std.num.min(60u32, b.age+1)
+    if b.age == 1 { return }
+    // Leave a margin for other windows and expensive moments in the scene.
+    // At the ordinary floor preserve sharpness unless badly overloaded.
+    let limit = if b.step >= 6 { 1.65 } else if b.step >= 3 { 1.02 } else if b.step == 2 { 0.91 } else { 1.02 }
+    let room = if b.step > 6 { 1.10 } else if b.step > 2 { 0.68 } else { 0.62 }
+    let slow = load > limit && b.step+1 < SCALES.len()
+    let cheap = b.step > 0 && load < room && load < b.retry[b.step]
+    b.slow = if slow { b.slow+1 } else { 0 }
+    b.spare = if cheap { b.spare+1 } else { 0 }
+    if b.slow >= (if load > 1.5 { 2u32 } else { 3u32 }) {
+        let previous = b.step
+        b.step += 1
+        // Avoid walking down one scale at a time for the next 20 seconds.
+        // Estimate the cost at each candidate. About a third of the frame
+        // is geometry, reconstruction and output, independent of shading
+        // density. Recheck the measured cost before doing anything else.
+        if previous >= 1 && previous < 6 && b.upgraded_at <= 0.0 {
+            let base = load * (if previous == 1 { 0.80 } else { 1.0 })
+            while b.step < 6 {
+                let ratio = SCALES[b.step]/SCALES[previous]
+                if base*(0.34+0.66*ratio*ratio) <= 0.78 { break }
+                b.step += 1
+            }
+        }
+        // An upgrade that promptly missed its budget should not repeat
+        // indefinitely. Require a real change in load at this setting.
+        if b.upgraded_at > 0.0 && b.age <= 9 {
+            b.retry[b.step] = b.upgraded_at*0.84
+        }
+        b.upgraded_at = 0.0
+    } else if b.spare >= (if b.step > 2 { 5u32 } else { 8u32 }) {
+        b.upgraded_at = load
+        b.step -= 1
+    } else { return }
+    b.apply_step()
+    b.age = 0
+    b.slow = 0
+    b.spare = 0
+}
+
+test "deck estimates seed Auto only and preserve the output" {
+    let b = Budget {}
+    stage_budget(mut b,-1.0,5225472,0.5)
+    assert b.quality == 2.0 && b.scale == 1.0
+    stage_budget(mut b,-1.0,5225472,1.0)
+    assert b.quality == 1.0 && b.scale == 1.0
+    stage_budget(mut b,-1.0,5225472,2.0)
+    assert b.quality == 0.0 && b.scale == 0.76
+    for _ in 0..60 { stage_budget(mut b,0.40,5225472,2.0) }
+    assert b.quality == 2.0 && b.scale == 1.0
+    stage_budget(mut b,-1.0,1920*1080,2.0)
+    assert b.quality == 1.0 && b.scale == 1.0
+}
+
+test "warmup, individual hitches and borderline frames leave Auto at native Medium" {
+    let b = Budget {}
+    stage_budget(mut b,9.0)
+    for _ in 0..40 {
+        stage_budget(mut b,1.44)
+        stage_budget(mut b,0.54)
+        stage_budget(mut b,1.04)
+    }
+    assert b.quality == 1.0 && b.scale == 1.0
+}
+
+test "Auto sheds distant detail and restores pixels before detail" {
+    let b = Budget {}
+    for _ in 0..4 { stage_budget(mut b,1.18) }
+    assert b.quality == 0.0 && b.scale == 0.82
+    for _ in 0..18 { stage_budget(mut b,0.66) }
+    assert b.quality == 0.0 && b.scale == 1.0
+    for _ in 0..9 { stage_budget(mut b,0.57) }
+    assert b.quality == 1.0 && b.scale == 1.0
+}
+
+test "failed Auto promotions wait for new headroom" {
+    let b = Budget {}
+    for _ in 0..9 { stage_budget(mut b,0.60) }
+    assert b.quality == 2.0
+    for _ in 0..4 { stage_budget(mut b,1.26) }
+    for _ in 0..80 { stage_budget(mut b,0.59) }
+    assert b.quality == 1.0
+    for _ in 0..9 { stage_budget(mut b,0.47) }
+    assert b.quality == 2.0
+}
+
+test "only sustained severe pressure can go past the ordinary scale floor" {
+    let b = Budget {}
+    for _ in 0..60 { stage_budget(mut b,1.4) }
+    assert b.scale == 0.76
+    for _ in 0..60 { stage_budget(mut b,2.2) }
+    assert b.scale == 0.5
+    stage_budget(mut b,0.0)
+    assert b.scale == 0.5
+    stage_budget(mut b,-1.0)
+    assert b.scale == 1.0 && b.quality == 1.0
+}

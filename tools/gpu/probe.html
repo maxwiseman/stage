@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8"><title>Stage GPU check</title>
+<link rel="icon" href="data:,">
+<canvas></canvas><pre>Checking browser WebGPU…</pre>
+<button disabled>Repeat</button>
+<script type="module">
+import {StageGPU} from "./gpu.js";
+const log = document.querySelector("pre"), button = document.querySelector("button");
+const read = async path => (await fetch(path)).arrayBuffer();
+function error(e) { log.textContent = "Failed. " + e; console.error(e); }
+try {
+  const gpu = await StageGPU.create(document.querySelector("canvas"),
+    await read("engine.wasm"), await (await fetch("probe.wgsl")).text(), error);
+  const {device,info,format} = gpu;
+  let run = 0;
+  async function compare() {
+    button.disabled = true;
+    log.textContent = [info.vendor,info.architecture,info.description,format].join(" ");
+    for (let i=0; i<3; ++i) {
+      const [w,h,v] = i === 1 ? [320,192,0.25] : [256,144,0.75];
+      const reference = new Uint8Array(await read("native-" + i + ".bgra"));
+      const buffer = device.createBuffer({size:w*h*4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+      gpu.render(0,w,h,[v]);
+      const e = device.createCommandEncoder();
+      e.copyTextureToBuffer({texture:gpu.context.getCurrentTexture()},{buffer,bytesPerRow:w*4},[w,h]);
+      device.queue.submit([e.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const pixels = new Uint8Array(buffer.getMappedRange());
+      let different = 0, max = 0;
+      if (pixels.length !== reference.length) throw Error("Missing Metal reference");
+      for (let j=0; j<pixels.length; ++j) {
+        const k = format === "rgba8unorm" && !(j&1) ? j^2 : j;
+        const delta = Math.abs(pixels[k]-reference[j]);
+        if (delta>1) different++;
+        max = Math.max(max,delta);
+      }
+      buffer.unmap();
+      buffer.destroy();
+      log.textContent += "\n" + w + " × " + h + ", max difference " + max + ", channels >1 " + different;
+      if (different > pixels.length * 0.0002) throw Error("Metal and WebGPU disagree");
+    }
+    log.textContent += "\nPassed " + ++run;
+    button.disabled = false;
+  }
+  button.onclick = () => compare().catch(error);
+  await compare();
+} catch(e) { error(e); }
+</script>

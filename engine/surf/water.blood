@@ -1,0 +1,127 @@
+/// Bake a periodic cross-shore transect so a deck can seek to any instant.
+/// SI units. Positive x points offshore. See docs/rendering.md for the scheme.
+namespace surf
+
+priv const G: f32 = 9.81
+priv const DX: f32 = 0.04
+priv const DT: f32 = 0.00390625
+priv const COUNT: u64 = 1024
+priv const STILL_DEPTH: f32 = 2.1424
+priv const TAU: f32 = 6.28318530718
+
+@derive(Copy)
+priv struct Cell {
+    bed: f32
+    h: f32
+    v: f32 = 0.0
+    bubbles: f32 = 0.0
+    damp: f32 = 0.0
+}
+@derive(Copy)
+priv struct Flux { water: f32, left: f32, right: f32 }
+
+priv fn square(x: f32) -> f32 { x * x }
+priv fn positive(x: f32) -> f32 { std.num.max(0.0, x) }
+
+/// Hydrostatic reconstruction (Audusse et al.) and local Lax-Friedrichs
+/// flux. The two momentum fluxes account for the pressure on the bed step.
+priv fn interface_flux(a: Cell, b: Cell) -> Flux {
+    let z = std.num.max(a.bed, b.bed)
+    let l = positive(a.h + a.bed - z)
+    let r = positive(b.h + b.bed - z)
+    let c = std.num.max(std.f32.abs(a.v) + std.f32.sqrt(G*l), std.f32.abs(b.v) + std.f32.sqrt(G*r))
+    let ql = l*a.v
+    let qr = r*b.v
+    let flow = 0.5 * (ql + qr - c*(r-l))
+    let advect = 0.5 * (ql*a.v + qr*b.v - c*(qr-ql))
+    let slope = 0.25 * G * (r*r-l*l)
+    Flux { water: flow, left: advect + slope + 0.5*G*a.h*a.h, right: advect - slope + 0.5*G*b.h*b.h }
+}
+
+priv fn initial() -> Vec<Cell> {
+    let cells = Vec.with_capacity<Cell>(COUNT)
+    for i in 0..COUNT {
+        let z = (7.98 - DX*i.to_f32())*0.065
+        cells.push(Cell { bed: z, h: positive(0.0-z) })
+    }
+    cells
+}
+
+priv fn boundary(a: Cell, t: f32, height: f32) -> Cell {
+    let w = TAU*t/16.0
+    let eta = height * (0.22*std.f32.sin(3.0*w) + 0.085*std.f32.sin(4.0*w+1.3) + 0.052*std.f32.sin(2.0*w+0.4))
+    // Pass the outgoing characteristic through and prescribe only the
+    // incoming one. Fixing both can reflect the backwash at the boundary.
+    let plus = a.v + 2.0*std.f32.sqrt(G*a.h)
+    let minus = 2.0*std.f32.sqrt(G*STILL_DEPTH) - 4.0*std.f32.sqrt(G*(STILL_DEPTH + eta))
+    Cell { bed: a.bed, v: (plus+minus)*0.5, h: square((plus-minus)*0.25)/G }
+}
+
+priv fn step(mut cells: [Cell], end: Cell) {
+    let a = cells[0]
+    let incoming = interface_flux(Cell { v: 0.0-a.v, ..a }, a)
+    for i in 0..cells.len() {
+        let b = cells[i]
+        let c = if i+1 < cells.len() { cells[i+1] } else { end }
+        let outgoing = interface_flux(b,c)
+        let h = positive(b.h - (DT/DX)*(outgoing.water-incoming.water))
+        let q = b.h*b.v - (DT/DX)*(outgoing.left-incoming.right)
+        let v = if h < 0.001 { 0.0 } else { q / (h + DT*0.009*std.f32.abs(b.v)) }
+        // Passive tracers. Compression at a bore entrains air. Transport it
+        // with the local water velocity and decay it behind the front.
+        let up = if b.v > 0.0 { a.bubbles } else { c.bubbles }
+        let transported = b.bubbles + (up-b.bubbles)*std.f32.abs(b.v)*(DT/DX)
+        let compression = positive((a.v-c.v)/(2.0*DX)-0.55)
+        let foam = if h < 0.002 { 0.0 } else { std.num.min(1.0, transported*0.9965 + 1.8*DT*compression) }
+        let damp = if h > 0.003 { 1.0 } else { b.damp*0.9991 }
+        cells[i] = Cell { bed: b.bed, h, v, bubbles: foam, damp }
+        a = b
+        incoming = outgoing
+    }
+}
+
+/// RGBA is water column depth (m), velocity (m/s), foam and retained moisture.
+/// Four complete cycles allow the initial still water to settle.
+@export("stage_surf")
+pub fn bake(height: f32, mut out: [f32]) -> u32 {
+    if out.len() != 512*COUNT*4 || height < 0.0 || height > 1.25 { return 0 }
+    let cells = initial()
+    for i in 0..20480u64 {
+        if i >= 16384 && i%8 == 0 {
+            let base = ((i-16384)/8)*COUNT
+            for j in 0..COUNT {
+                let a = cells[j]
+                let k = (base+j)*4
+                out[k] = a.h
+                out[k+1] = a.v
+                out[k+2] = a.bubbles
+                out[k+3] = a.damp
+            }
+        }
+        let border = boundary(cells[COUNT-1], (i%4096).to_f32()*DT, height)
+        step(mut cells, border)
+    }
+    1
+}
+
+test "a partially wet sloping shore stays at rest" {
+    let cells = initial()
+    for i in 0..64 {
+        let border = cells[COUNT-1]
+        step(mut cells, border)
+    }
+    for a in cells {
+        assert std.f32.abs(a.v) < 0.0001
+        assert std.f32.abs(a.h-positive(0.0-a.bed)) < 0.00001
+    }
+}
+
+test "wetting a dry cell preserves water volume between closed walls" {
+    let cells = [Cell { bed: 0.0, h: 0.0 }, Cell { bed: 0.0, h: 0.4 }, Cell { bed: 0.0, h: 0.5 }]
+    for i in 0..40 {
+        let b = cells[2]
+        step(mut cells, Cell { v: 0.0-b.v, ..b })
+    }
+    assert cells[0].h > 0.0
+    assert std.f32.abs(cells[0].h+cells[1].h+cells[2].h-0.9) < 0.00001
+}

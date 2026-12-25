@@ -291,9 +291,15 @@ WY, WR = 0.45, 0.45
 FRONT, REAR = 1.58, -1.45
 # Hood and lower cab, one side view with the wheel arch cut out of it.
 nose = [(0.02, 0.60), (2.30, 0.60), (2.40, 0.72), (2.41, 1.02), (2.36, 1.22), (2.20, 1.34), (1.75, 1.405), (1.28, 1.43), (0.02, 1.43)]
-hull = slab(nose, -0.98, 0.98, red, 0.085, 5, lambda y: 1 - 0.09 * max(0, (y - 1.0) / 0.43) ** 1.5)
+hull = slab(nose, -0.98, 0.98, red, 0.085, 5)
 arch = [rod((-2, WY, FRONT), (2, WY, FRONT), WR + 0.13, dark, n=40)]
-parts.append(cut(hull, arch))
+cut(hull, arch)
+# The wheel cut shares vertices with the door. Keep the door planar so
+# the inner arch normals cannot darken the whole side of the cab.
+for face in hull.data.polygons:
+    if abs(face.normal.x) > 0.9999:
+        face.use_smooth = False
+parts.append(hull)
 # Cabin: a shell with window openings, and dark glass just inside.
 lean = lambda y: 1 - 0.13 * max(0, (y - 1.38) / 0.86)
 cabin = [(0.02, 1.36), (1.40, 1.36), (1.10, 2.10), (0.98, 2.22), (0.80, 2.27), (0.24, 2.27), (0.10, 2.22), (0.04, 2.10)]
@@ -320,6 +326,8 @@ for k in (1, -1):
     for a, b in (((0.10, 0.70), (0.10, 1.42)), ((1.02, 0.70), (1.02, 1.42)), ((0.10, 0.70), (1.02, 0.70))):
         z0, z1, y0, y1 = min(a[0], b[0]), max(a[0], b[0]), min(a[1], b[1]), max(a[1], b[1])
         parts.append(box((k * 0.975, (y0 + y1) / 2, (z0 + z1) / 2), (0.022, max(y1 - y0, 0.014), max(z1 - z0, 0.014)), dark, 0))
+    for z in (0.19, 0.36):
+        parts.append(rod((k * 0.975, 1.24, z), (k * 1.015, 1.24, z), 0.014, chrome, n=10))
     parts.append(rod((k * 1.015, 1.24, 0.17), (k * 1.015, 1.24, 0.38), 0.022, chrome, n=12))
     # Mirror.
     parts.append(rod((k * 0.93, 1.50, 1.12), (k * 1.20, 1.60, 1.16), 0.014, chrome, n=10))

@@ -105,8 +105,13 @@ fn game_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let p = st.game
     let f = ahead(p.view)
     let at = stage.v3(p.truck.x, 0.0, p.truck.z)
-    let cam = stage.Camera { eye: at.sub(f.scale(12.0)).add(stage.v3(0.0, 6.4, 0.0)), at: at.add(f.scale(4.0)).add(stage.v3(0.0, 1.9, 0.0)), fov: 42.0 }
-    stage.Shot { cam, focus: at.add(f.scale(6.0)), reach: 22.0 }
+    // Leave sky for the question, then lift to see the next bend as we pull away.
+    let k = if p.phase == 0 { stage.ease_in_out(stage.span(p.truck.speed, 0.0, 3.2)) } else { 1.0 }
+    let cam = stage.Camera {
+        eye: at.sub(f.scale(stage.mix(14.65, 13.4, k))).add(stage.v3(0.0, stage.mix(4.4, 6.4, k), 0.0))
+        at: at.add(f.scale(4.0)).add(stage.v3(0.0, stage.mix(2.45, 1.35, k), 0.0)), fov: 42.0
+    }
+    stage.Shot { cam, focus: at.add(f.scale(2.0)), reach: 22.0 }
 }
 /// Everything here that never moves.
 fn game_place(mut s: stage.Space) {

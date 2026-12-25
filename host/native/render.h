@@ -3,6 +3,13 @@
 #import <Metal/Metal.h>
 #import "stage.h"
 
+// Actual target used for a live environment, separate from legacy scene detail.
+typedef struct {
+    uint32_t width, height, quality;
+    float scale, time;
+    BOOL automatic, held;
+} EnvironmentFrame;
+
 // GPU resources and caches belonging to one deck instance.
 @interface ViewResources : NSObject
 @property(nonatomic) NSString *directory;
@@ -14,6 +21,7 @@
 @property(nonatomic) NSUInteger nextTarget;
 @property(nonatomic) uint32_t viewID;
 @property(nonatomic) BOOL live;
+@property(nonatomic) EnvironmentFrame environment;
 @end
 
 typedef struct {
@@ -22,6 +30,13 @@ typedef struct {
     const uint8_t *text;
     size_t textCount;
 } Commands;
+
+// Gfx.new writes this optional header before all drawing commands.
+static inline float renderCost(Commands c) {
+    if (c.count >= 3 && c.words[0] == OP_RENDER_COST && c.words[1] == 1 &&
+        c.words[2] >= .5f && c.words[2] <= 4) return c.words[2];
+    return 1;
+}
 
 // A copy of the commands inside one glass panel.
 @interface GlassGhost : NSObject {
@@ -34,6 +49,7 @@ typedef struct {
 @interface Renderer : NSObject
 @property(nonatomic, readonly) id<MTLDevice> device;
 @property(nonatomic, readonly) id<MTLCommandQueue> queue;
+@property(nonatomic, readonly) BOOL hasEnvironments;
 // Textures that OP_VIEW can show: other decks' most recent frames.
 @property(nonatomic) NSMutableDictionary<NSNumber *, id<MTLTexture>> *views;
 // How visible each glass panel is right now, by id, for what is drawn on it. Panels not listed are fully there.
@@ -44,6 +60,8 @@ typedef struct {
 @property(nonatomic) float detail;
 - (instancetype)initWithEngine:(void *)engine;
 - (void)beginFrame;
+- (void)prepareEnvironment:(CGSize)pixels;
+- (void)sampleEnvironmentLoad:(float)load;
 // Draws `cmds` into `base`. With `overlay`, content placed on native glass goes there instead;
 // without it, glass and native controls are drawn as flat stand-ins so previews stay complete.
 - (void)draw:(Commands)cmds resources:(ViewResources *)res base:(id<MTLTexture>)base overlay:(id<MTLTexture>)overlay

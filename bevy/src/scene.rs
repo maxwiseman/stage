@@ -342,9 +342,16 @@ impl Scene {
         }
         let mut bare = vec![];
         for draw in items {
-            let item = draw.paint();
+            let mut item = *draw.paint();
             if item.color[3] < 0.002 {
                 continue;
+            }
+            // With point lights, Bevy's WebGL2 combination of diffuse
+            // transmission and clearcoat can turn lit rubber solid black.
+            // Keep its base specular and transmission. Apply the fallback
+            // before the material lookup so adding/removing a lamp works.
+            if cfg!(target_arch = "wasm32") && !lamps.is_empty() && item.extra[1] > 0. {
+                item.extra[2] = 0.;
             }
             if item.material[3] as u32 & 8 != 0 {
                 bare.push(draw);

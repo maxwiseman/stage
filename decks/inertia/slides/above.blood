@@ -145,8 +145,9 @@ fn above_shot(st: State, g: stage.Gfx) -> stage.Shot {
 }
 /// The second camera, on its way from wherever the first one is to straight overhead.
 fn above_sky(first: stage.Shot, k: f32) -> stage.Shot {
-    let mid = stage.v3(CORNER.x + 2.2, 0.0, CORNER.z + 8.0)
-    let top = stage.Camera { eye: mid.add(stage.v3(0.0, 34.0, -0.1)), at: mid, up: math.Vec3.Z, fov: 32.0 }
+    // Fit both the tailgate at the start and Duck's straight path after the bend.
+    let mid = stage.v3(CORNER.x + 2.2, 0.0, CORNER.z + 7.6)
+    let top = stage.Camera { eye: mid.add(stage.v3(0.0, 34.0, -0.1)), at: mid, up: math.Vec3.Z, fov: 36.5 }
     stage.Shot { cam: stage.Camera.mix(first.cam, top, k), focus: mid, reach: 24.0 }
 }
 /// Where the two pictures are when the split is `k` of the way there.

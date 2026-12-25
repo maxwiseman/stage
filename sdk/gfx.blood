@@ -70,9 +70,39 @@ pub struct Gfx {
     priv sent: Vec<u32> = []
 }
 
-pub fn Gfx.new(input: Input) -> Gfx {
+@derive(Copy)
+pub struct RenderOptions {
+    /// Estimated relative 3D workload, clamped to 0.5 through 4.
+    pub render_cost: f32 = 1.0
+}
+
+/// Start a frame. An optional, constant estimate of 3D work relative to
+/// an ordinary deck helps Auto pick its first setting. Leave render_cost
+/// at 1 for most talks. Use 2 for a heavy world or 0.5 for a light one.
+/// Live measurements take over. It never scales text or fixed presets.
+pub fn Gfx.new(input: Input, options: RenderOptions = RenderOptions {}) -> Gfx {
+    let render_cost = options.render_cost
     let words = Vec.with_capacity<f32>(16384)
+    // Only opt-in decks emit a header, always first so the player can
+    // read it before allocating any of the frame's targets.
+    if render_cost > 0.0 && render_cost != 1.0 {
+        words.push(stage.wire.RENDER_COST)
+        words.push(1.0)
+        words.push(std.num.clamp(render_cost,0.5,4.0))
+    }
     Gfx { in: input, w: input.w, h: input.h, t: input.t, dt: input.dt, words: move words, bytes: std.bytes.Bytes.with_capacity(8192) }
+}
+
+test "only a nondefault render estimate adds a bounded frame header" {
+    let g = Gfx.new(Input {})
+    assert g.words.len() == 0
+    let invalid = Gfx.new(Input {}, render_cost: -1.0)
+    assert invalid.words.len() == 0
+    let light = Gfx.new(Input {}, render_cost: 0.1)
+    assert light.words.len() == 3 && light.words[2] == 0.5
+    let heavy = Gfx.new(Input {}, render_cost: 5.0)
+    assert heavy.words.len() == 3 && heavy.words[0] == stage.wire.RENDER_COST
+    assert heavy.words[1] == 1.0 && heavy.words[2] == 4.0
 }
 
 /// Hands the frame to the app. Returns how much was written; a frame that does not fit is dropped whole.

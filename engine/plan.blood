@@ -1,0 +1,114 @@
+/// A frame is a uniform block followed by a short list of passes. Only the device
+/// adapters know about native handles. The same plan drives Metal and WebGPU.
+namespace stage_engine
+
+const UNIFORMS: u64 = 64
+const OUTPUT: u32 = 3
+const DISPLAY: u32 = 1
+const HDR: u32 = 2
+const DEPTH: u32 = 3
+
+struct Plan {
+    words: Vec<f32> = []
+}
+
+fn Plan.target(mut p: Plan, slot: u32, format: u32, w: u32, h: u32) {
+    p.words.push(1.0)
+    p.words.push(slot.to_f32())
+    p.words.push(format.to_f32())
+    p.words.push(w.to_f32())
+    p.words.push(h.to_f32())
+}
+
+/// In WGSL, binding 0 is the view uniform, 1 is a filtering sampler, and 2 is
+/// the compute destination. Remaining resources use their slot as binding.
+priv fn Plan.bind(mut p: Plan, entries: [u32]) {
+    p.words.push(entries.len().to_f32())
+    for i in entries { p.words.push(i.to_f32()) }
+}
+fn Plan.compute(mut p: Plan, kernel: u32, slot: u32, x: u32, y: u32, entries: [u32]) {
+    p.words.push(2.0)
+    p.words.push(kernel.to_f32())
+    p.words.push(slot.to_f32())
+    p.words.push(x.to_f32())
+    p.words.push(y.to_f32())
+    p.bind(entries)
+}
+
+fn Plan.draw(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, vertices: u32, instances: u32, entries: [u32]) {
+    p.words.push(3.0)
+    p.words.push(shader.to_f32())
+    p.words.push(color.to_f32())
+    p.words.push(depth.to_f32())
+    p.words.push(load.to_f32())
+    p.words.push(vertices.to_f32())
+    p.words.push(instances.to_f32())
+    p.bind(entries)
+}
+
+/// Indexed draws use the index buffer's actual length, so replacing an
+/// asset never requires hardcoding its triangle count in a presentation.
+fn Plan.mesh(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, indices: u32, instances: u32, entries: [u32]) {
+    p.draw(shader, color, depth, load + 8, indices, instances, entries)
+}
+
+// A compute -> sampled HDR texture -> depth-tested instances -> display chain.
+// Overlapping instances make the check sensitive to missing depth and load ops.
+priv fn probe(mut p: Plan, w: u32, h: u32) {
+    p.target(4, HDR, 64, 64)
+    p.target(5, HDR, w, h)
+    p.target(6, DEPTH, w, h)
+    p.compute(1, 4, 8, 8, [0, 2])
+    p.draw(2, 5, 6, 0, 3, 2, [0, 1, 4])
+    p.draw(3, OUTPUT, 0, 0, 3, 1, [0, 1, 5])
+}
+
+/// The first two uniforms are the actual render size. The remaining inputs are
+/// portable scalars. An invalid plan never partially overwrites the caller.
+@export("stage_plan")
+pub fn stage_plan(kind: u32, width: u32, height: u32, args: [f32], mut out: [f32]) -> u32 {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || args.len() > UNIFORMS - 2 { return 0 }
+    // A live view can shade at a lower density while history, optics and
+    // output stay at display resolution. The 22 deck words stay unchanged.
+    // Standalone captures (including the five-word sun override) use 1:1.
+    let density = if kind == 1 && args.len() == 23 { args[22] } else { 1.0 }
+    if !(density >= 0.5 && density <= 1.0) { return 0 }
+    let w = (width.to_f32()*density+0.5).to_u32()
+    let h = (height.to_f32()*density+0.5).to_u32()
+    let p = Plan { words: Vec.with_capacity<f32>(1024) }
+    p.target(OUTPUT, DISPLAY, width, height)
+    if kind == 0 { probe(mut p, width, height) }
+    else if kind == 1 && args.len() >= 14 && out.len() >= UNIFORMS {
+        coast(mut p, w, h, width, height, args, mut out)
+    } else { return 0 }
+    let n = UNIFORMS + p.words.len()
+    if n > out.len() { return 0 }
+    out[0] = w.to_f32()
+    out[1] = h.to_f32()
+    for i in 2..UNIFORMS {
+        if kind == 0 || i < 12 { out[i] = if i - 2 < args.len() { args[i - 2] } else { 0.0 } }
+    }
+    for i in 0..p.words.len() { out[UNIFORMS + i] = p.words[i] }
+    n.to_u32()
+}
+
+test "temporal reconstruction keeps both the film and output at display size" {
+    let args = [0.0f32; 23]
+    args[22] = 0.76
+    let words = [0.0f32; 2048]
+    assert stage_plan(1,3024,1728,args,mut words) > 0
+    assert words[0] == 2298.0 && words[1] == 1313.0
+    assert words[46] == 3024.0 && words[47] == 1728.0
+    let i = UNIFORMS
+    let found = 0u32
+    while i < words.len()-4 && words[i] == 1.0 {
+        if words[i+1] == OUTPUT.to_f32() || words[i+1] == 61.0 {
+            assert words[i+3] == 3024.0 && words[i+4] == 1728.0
+            found += 1
+        }
+        i += 5
+    }
+    assert found == 2
+    args[22] = 0.0
+    assert stage_plan(1,3024,1728,args,mut words) == 0
+}

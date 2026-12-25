@@ -34,6 +34,10 @@ For a plain white studio, see `world` in [Circular's world.blood](../../../decks
 
 Known issue: a shape from `Space.mesh` casts a shadow but can't be seen. Its triangles face away from the camera and are culled. List corners anticlockwise as seen from outside, and reverse the order around the tube or strip if it is missing. Check with one close `./stage shot`.
 
+For dark patches on flat painted panels, try the same frame with the model’s `casts: false` in a scratch copy. In Inertia’s `go stop, wait 2` the dark wedge on the truck door remained without shadows. The wheel arch cut had smoothed its inward normals across the door. Keep those faces planar and flat shaded in `models/make.py`, then check the exported truck from the side with and without the badge. The handle and mirror should still cast small shadows.
+
+If a soft material turns black in WebGL, check Inertia’s opening and braking slides in the exported player. A point light plus diffuse transmission and clearcoat made Duck a silhouette. The WebGL player now omits clearcoat on transmitting materials in scenes with point lights. Check that Duck stays yellow when braking and the opaque truck keeps its highlights. The physics test alone cannot catch this.
+
 Shadows look blocky when the camera stands more than about 16 units from its subject, because only the nearest shadow map is sharp. Move closer and widen the lens to keep the framing, as `view` in [Respiration's world.blood](../../../decks/respiration/world.blood) does. Shadows also land behind words standing on the same floor. Pass `casts: false` for small floating things, and check the lower labels in a full slide.
 
 When a slider moves scenery, such as the sun in Respiration's `day`, take a picture at both ends and at several values between. Its moon used to cross the copy only around 20:30, which the opening picture never showed.
@@ -41,6 +45,32 @@ When a slider moves scenery, such as the sun in Respiration's `day`, take a pict
 Fonts chosen by name may lack subscript characters, so CO₂ falls back to another typeface. Set the digits smaller and lower in the same font, as `words` in [Respiration's type.blood](../../../decks/respiration/type.blood) does.
 
 Blood 0.0.19 rejects a function or closure kept in a local variable. Call the function directly. Also work out values that need `g` before a call that takes `mut g` and a closure.
+
+## GPU environments
+
+For a beach with a low flyby, use [Coast](../../../decks/coast/direct.blood) and [the environment SDK](../../../sdk/environment.blood). Put `coast` in a file named `environments` beside `package.blood`. In the slide draw function call `g.coast(g.full(), camera, stage.Coast { time: s.time })`. The deck owns the camera and clock in seconds. The player owns the meshes, lighting, surf, GPU passes and quality scaling. Git ignores the Coast deck and its asset pack, so a fresh clone has neither. Ordinary talks use `stage.Gfx.new(in)`. An unusually expensive world can declare `stage.Gfx.new(in, render_cost: 2.0)` once in the deck entry point. Use a constant estimate from 0.5 to 4 relative to an ordinary deck. It seeds the first live Auto setting, then GPU measurements take over. Keep text and UI outside the scaled scene. The wing crosses z = 0 at 5 seconds. Try 4.4 seconds in a dune preview. Use the regular scene API for Bevy and Avian objects.
+
+For a blank environment, check the manifest and the GPU log. A successful Blood build cannot validate WGSL. After changing a shader, run `python3 -B tools/gpu/bindings.py --write` and test both `./stage shot decks/coast /tmp/coast.png "wait 2"` and `./stage web decks/coast` in a hardware WebGPU browser. Check all three views and scrub in both directions. See [rendering notes](../../../docs/rendering.md).
+
+The browser is stricter than the Mac player, so a shader that works in `shot` can still fail there. Known cases:
+
+- `'textureSample' must only be called from uniform control flow`: a derivative (`textureSample`, `fwidth`, `dpdx`) sits in a branch or after an early `return`. Take it before the branch, or use `textureSampleLevel`.
+- A pipeline fails with too many sampled textures: a fragment stage may read 16. Reuse one that is already bound.
+- `set`, `cast` and `from` are reserved words in WGSL.
+
+If grass casts smudges or no shadow at all, look at the dunes from close up. A blade is a few millimetres wide, so a shadow map with centimetre texels loses it, and a search for blockers that finds none must still compare depths before it calls the ground lit. Widen each blade to about one texel of the tile it is drawn into. If shadows are sharp but pale, check the `sun share` that `tools/coast/pack.py` prints: a clear day is about 0.8. A dark fuzzy rim behind thin blades means `grounded` takes them for thick objects.
+
+If leaves look like plastic, compare them with the scan before changing the light: one roughness and one tint for the whole plant is the usual cause. If a breaker loses its curl after the surf solver changes, repack. `tools/coast/pack.py` prints the path of all three fronts and stops if it cannot find them. To look at a curl, put the camera low in the water and check a second of motion as well as a still.
+
+If the renderer stops right after naming the GPU, with exit code 4, the asset pack did not load. Its unpacked size may not pass 256 MiB, a limit set in both `engine/native/gpu.c` and `web/gpu.js`. If ground or sea turns transparent after a mesh gets finer, give its `p.draw` in `coast.blood` the new vertex count. To judge the sand without a full render, run `tools/coast/beach.py OUT.png`.
+
+In `decks/coast` a slide only moves the camera. Do not set the light, clock, aircraft or quality when a slide is `fresh`: the presenter controls those, and a picture script has to press L or R itself.
+
+If Auto stays blurry, replay a loaded shot and inspect the shading scale and the output size independently. [Auto](../../../engine/quality.blood) is shared between native and browser environments. A lower shading scale can still feed a full-size history and output. On a dense display the live Low and Medium presets shade a fixed grid of about 2.10 and 3.15 million pixels respectively, or 76% per axis if that is larger. High and `./stage shot` shade every output pixel. The old controller shrank the finished picture whenever it changed detail. Compare grass, propeller struts and wave edges after 24 frames. Seek, switch light and resize to check that old history is discarded. Restart `./stage web` after editing the player, which copies `web/*.js` on startup.
+
+If shallow sand turns slate blue, the water surface is in the shadow map and is shading its own bed. Light the bed from just above the water. If a reflection breaks into dots while it moves, average it over the slopes in the pixel. To investigate a hard band on the fuselage, switch to Wake at sunset and replay through 4.8 seconds. Opaque alpha of exactly 1 means zero direct sunlight. Treating it as wet sand used to subtract sunlight twice at the shadow edge.
+
+For Coast pacing, keep the audience window visible, wait 20 seconds **after** the scene first displays, then press R. Save stderr from `STAGE_FRAME_STATS=trace ./stage present decks/coast` and run `python3 tools/gpu/flybys.py <trace-file>` after a full replay. When testing Low Power Mode check that the trace uses a 33.33 ms budget at 30 fps. A stale 16.67 ms budget can cause unnecessary output reductions. Compare several matching replays with the same view, lighting and output size. Check presentation gaps, simulation steps and GPU cost during the pass. Zero presentation timestamps are unshown frames. A covered window, another active renderer or a paused scene gives misleading results. A browser pane can cap even a blank page at 30 fps.
 
 ## Typeset equations
 

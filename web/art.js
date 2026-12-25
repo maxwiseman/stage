@@ -107,7 +107,7 @@ export function renderer(engine, events) {
     controls = new Map(),
     layers = new Map(),
     labels = new Map();
-  let effects;
+  let effects, background;
   function bitmap(id, layer) {
     engine.bitmap(
       id,
@@ -148,7 +148,30 @@ export function renderer(engine, events) {
     layers.clear();
     masks.clear();
   }
-  function draw(deck, { ops, str, words, text }, images) {
+  function draw(deck, { ops, str, words, text }, images, gpu) {
+    // A single opaque, full-bleed world can present directly below the
+    // native-resolution art canvas. Partial views obey drawing order and clips.
+    let direct = false;
+    let scale = 1;
+    if (gpu) {
+      const views = ops.filter(([op]) => op === 39 || op === 30);
+      const first = ops.find(([op]) => op >= 10 && op < 60);
+      if (views.length === 1 && first?.[0] === 39) {
+        const a = first[1];
+        direct = !a[0] && !a[1] && a[2] === 1920 && a[3] === 1080 && !a[4] && a[5] === 1;
+      }
+      // Direct scenes can reconstruct into every display pixel. A scene
+      // copied into the 2D canvas only needs that canvas's resolution.
+      scale = Math.min(direct ? 8192/1920 : 1,canvas.clientWidth*devicePixelRatio/1920);
+      const hint = ops[0]?.[0] === 3 ? ops[0][1][0] : 1;
+      gpu.frame(performance.now(),hint);
+    }
+    const surface = direct ? gpu.canvas : null;
+    if (surface !== background) {
+      background?.remove();
+      if (surface) canvas.before(surface);
+      background = surface;
+    }
     let c = canvas.getContext("2d");
     c.clearRect(0, 0, 1920, 1080);
     const stack = [],
@@ -157,7 +180,7 @@ export function renderer(engine, events) {
     let hasScene = false,
       modified = null;
     for (const [op, a] of ops) {
-      if (op === 1 || op === 2 || op === 52 || (op >= 60 && op <= 62)) continue;
+      if (op === 1 || op === 2 || op === 3 || op === 52 || (op >= 60 && op <= 62)) continue;
       if (op === 50) {
         active.add(a[0]);
         widget(ui, controls, events, a, str(a, 9));
@@ -189,6 +212,20 @@ export function renderer(engine, events) {
       if (op === 35 && !panels.has(a[12]) && layers.has(a[12])) {
         panels.add(a[12]);
         bitmap(a[12], layers.get(a[12]));
+      }
+      if (op === 39) {
+        if (!gpu) throw Error("List coast in the deck's environments file");
+        if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;
+        gpu.view(a,scale,direct);
+        if (!direct) {
+          c.save();
+          rounded(c,...a.subarray(0,5));
+          c.clip();
+          c.globalAlpha *= a[5];
+          c.drawImage(gpu.canvas,...a.subarray(0,4));
+          c.restore();
+        }
+        continue;
       }
       if (op >= 30 && op < 40) continue;
       if (op === 40) {
@@ -352,7 +389,7 @@ export function renderer(engine, events) {
     if (hasScene) engine.present(modified ?? words, text);
   }
   // Compile effects and check referenced files before changing the visible canvases.
-  function validate({ ops, str }, images, models) {
+  function validate({ ops, str }, images, models, gpu) {
     for (const [op, a] of ops) {
       if (op === 18) {
         effects ??= new Effects();
@@ -363,6 +400,8 @@ export function renderer(engine, events) {
         const path = str(a, op === 16 ? 11 : 12);
         if (!images[path]) throw Error("Missing image: " + path);
       }
+      if (op === 39 && (!gpu || a.length !== 29 || a[6] !== 1))
+        throw Error("Missing or invalid coast environment");
       if (op === 37 && !models.has(str(a, 19)))
         throw Error("Missing model: " + str(a, 19));
     }

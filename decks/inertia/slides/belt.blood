@@ -57,7 +57,11 @@ fn belt_shot(st: State, g: stage.Gfx) -> stage.Shot {
 /// Everything here that never moves.
 fn belt_place(mut s: stage.Space) {
     road(mut s, "belt road", 6.4, straight_line(BELT_X, BELT_Z - 90.0, BELT_Z + 90.0))
-    for i in 0..22u32 { tree(mut s, BELT_X + 12.0 + dice(i + 1000) * 18.0, BELT_Z - 40.0 + i.to_f32() * 3.8, dice(i + 1020), 0.9 + dice(i + 1040) * 0.6) }
+    for i in 0..22u32 {
+        // Keep the stopped rider clear of the trees.
+        let z = -40.0 + i.to_f32() * 3.8
+        if std.f32.abs(z + 8.0) > 3.5 { tree(mut s, BELT_X + 12.0 + dice(i + 1000) * 18.0, BELT_Z + z, dice(i + 1020), 0.84 + dice(i + 1040) * 0.47) }
+    }
     for i in 0..36u32 { verge(mut s, BELT_X + (if i % 3 == 0 { -1.0 } else { 1.0 }) * (4.7 + dice(i * 41 + 12) * 4.0), BELT_Z - 36.0 + i.to_f32() * 2.0, i * 41 + 11000) }
 }
 fn belt_set(st: State, mut s: stage.Space) {

@@ -1,0 +1,124 @@
+/// Scenery and trim for the toy world. Each mesh is built once and instanced.
+namespace inertia
+
+/// Two low ribbons of foothills, like overlapping layers in a paper theatre.
+/// Centre them on the eye so a drive can loop without a jump on the horizon.
+fn hills(mut s: stage.Space) {
+    let height = 1.0 - stage.span(s.cam.eye.y, 18.0, 48.0)
+    if height <= 0.0 { return }
+    let at = stage.v3(s.cam.eye.x, -1.0, s.cam.eye.z)
+    for i in 0..2u32 {
+        let radius = if i == 0 { 205.0 } else { 260.0 }
+        let size = stage.v3(radius, height * (if i == 0 { 14.0 } else { 24.0 }), radius)
+        let color = stage.rgb(if i == 0 { 0x38885d } else { 0x245691 })
+        s.mesh("rolling hills $i", at, size, stage.Mat { color, casts: false, rough: 1.0 }) { mut m =>
+            let phase = i.to_f32() * 2.2
+            for j in 0..5u32 {
+                let u = j.to_f32() * 0.25
+                let r = 0.89 + 0.11 * u
+                for k in 0..193u32 {
+                    let a = k.to_f32() * stage.TAU / -192.0
+                    let h = 0.72 + 0.21 * sin(6.0 * a + phase) + 0.13 * cos(11.0 * a - phase) + 0.055 * sin(23.0 * a)
+                    let p = stage.v3(r * sin(a), h * sin(u * stage.TAU * 0.25), r * cos(a))
+                    let slope = 14.28 * h * cos(u * stage.TAU * 0.25)
+                    let _ = m.vert(p, stage.v3(-slope * sin(a), 1.0, -slope * cos(a)).normalize_or_zero())
+                }
+            }
+            m.grid(0, 5, 193)
+        }
+    }
+}
+
+/// Folded leaves around each of the three stems in a flower model.
+fn leaves(mut s: stage.Space) {
+    s.mesh("flower leaves", math.Vec3.ZERO, math.Vec3.ONE,
+        stage.Mat { color: stage.rgb(0x428039), rough: 0.8, soft: 0.28, casts: false }) { mut m =>
+        for root in [math.Vec3.ZERO, stage.v3(0.17, 0.0, 0.09), stage.v3(-0.12, 0.0, 0.15)] {
+            for i in 0..5u32 {
+                let a = 2.4 * i.to_f32()
+                let b = root.add(stage.v3(0.0, 0.024 * i.to_f32(), 0.0))
+                let axis = stage.v3(sin(a) * 0.105, 0.11 - 0.01 * i.to_f32(), cos(a) * 0.105)
+                let side = stage.v3(cos(a), 0.0, -sin(a)).scale(0.033)
+                let mid = b.add(axis.scale(0.53))
+                let tip = b.add(axis)
+                let ridge = mid.add(stage.v3(0.0, 0.031, 0.0))
+                m.face(b, mid.sub(side), tip, ridge)
+                m.face(b, ridge, tip, mid.add(side))
+            }
+        }
+    }
+}
+
+/// The gate opens onto each cottage's front step.
+fn garden_gate(mut s: stage.Space) {
+    s.mesh("pickets", stage.v3(0.0, 0.0, 3.5), math.Vec3.ONE, stage.matte(CREAM)) { mut m =>
+        for side in [-1.0f32, 1.0f32] {
+            for y in [0.22f32, 0.62f32] {
+                let a = side * 0.85
+                let b = side * 4.60
+                m.face(stage.v3(a, y, -0.06), stage.v3(b, y, -0.06), stage.v3(b, y + 0.10, -0.06), stage.v3(a, y + 0.10, -0.06))
+            }
+            for i in 0..11u32 {
+                let x = side * (0.95 + 0.355 * i.to_f32())
+                let a = x - 0.11
+                let b = x + 0.11
+                m.extrude([math.Vec2.new(a, 0.0), math.Vec2.new(b, 0.0), math.Vec2.new(b, 0.83), math.Vec2.new(x, 0.99), math.Vec2.new(a, 0.83)], 0.09)
+            }
+        }
+    }
+}
+
+/// A short, feathered patch of shade directly below the chassis. The real
+/// directional shadow still swings around the tyres as the truck turns.
+fn undercarriage(mut s: stage.Space) {
+    s.mesh("truck shade", stage.v3(0.0, 0.052, 0.0), math.Vec3.ONE,
+        stage.Mat { color: INK.fade(0.09), shaded: false, casts: false }) { mut m =>
+        for i in 0..5u32 {
+            let k = 1.0 - i.to_f32() * 0.09
+            let center = m.vert(math.Vec3.ZERO, math.Vec3.Y)
+            for j in 0..25u32 {
+                let a = j.to_f32() * stage.TAU / 24.0
+                let _ = m.vert(stage.v3(1.55 * k * sin(a), 0.0, 2.82 * k * cos(a)), math.Vec3.Y)
+                if j > 0 { m.tri(center, center + j, center + j + 1) }
+            }
+        }
+    }
+}
+
+/// A pair of highlights painted directly on the sloping cab windows.
+fn glints(mut s: stage.Space) {
+    s.mesh("cab glass", math.Vec3.ZERO, math.Vec3.ONE,
+        stage.Mat { color: stage.rgb(0xc0e8ff).fade(0.17), shaded: false, casts: false }) { mut m =>
+        for k in [0.0f32, 0.16f32] {
+            let w = if k == 0.0 { 0.095 } else { 0.035 }
+            let x = k - 0.51
+            m.face(stage.v3(x, 1.56, 0.081), stage.v3(x + 0.24, 2.014, 0.10), stage.v3(x + 0.24 + w, 2.014, 0.10), stage.v3(x + w, 1.56, 0.081))
+            for side in [-1.0f32, 1.0f32] {
+                let a = 0.919 * side
+                let b = 0.846 * side
+                let z = 0.27 + k
+                m.face(stage.v3(a, 1.51, z), stage.v3(a, 1.51, z + w), stage.v3(b, 2.035, z + 0.26 + w), stage.v3(b, 2.035, z + 0.26))
+            }
+        }
+    }
+}
+
+/// Cream enamel wings on the red doors, just above the running boards.
+fn wing_badges(mut s: stage.Space) {
+    s.mesh("wing badges", math.Vec3.ZERO, math.Vec3.ONE, stage.Mat { color: CREAM, rough: 0.3, coat: 1.0, casts: false }) { mut m =>
+        for side in [-1.0f32, 1.0f32] {
+            let x = 0.984 * side
+            let center = m.vert(stage.v3(x, 1.01, 0.68), math.Vec3.X.scale(side))
+            for j in 0..25u32 {
+                let a = j.to_f32() * stage.TAU * side / 24.0
+                let _ = m.vert(stage.v3(x, 1.01 + cos(a) * 0.118, 0.68 + sin(a) * 0.118), math.Vec3.X.scale(side))
+                if j > 0 { m.tri(center, center + j, center + j + 1) }
+            }
+            for i in 0..3u32 {
+                let y = 1.06 - 0.075 * i.to_f32()
+                let z = 0.29 + 0.060 * i.to_f32()
+                m.face(stage.v3(x, y, z), stage.v3(x, y + 0.046, z - 0.043), stage.v3(x, y + 0.046, 0.53), stage.v3(x, y, 0.53))
+            }
+        }
+    }
+}

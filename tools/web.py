@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
+from gpu import build as renderer
+
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".stage"
 ASSETS = {".glb", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".svg", ".avif"}
@@ -89,10 +91,16 @@ def source_files(path):
 
 
 def stamp(deck):
+    paths = [p for d in (ROOT / "sdk", deck) for p in source_files(d)]
+    manifest = deck / "environments"
+    if manifest.is_file():
+        paths.append(manifest)
+        paths.extend(p for p in renderer.ENGINE.glob("*.blood") if p.is_file())
+        paths.extend((renderer.ENGINE / "shaders").glob("*.wgsl"))
+        paths.extend((renderer.ENGINE / "assets").glob("*.stagepack"))
     return sorted(
         (str(p), p.stat().st_mtime_ns, p.stat().st_size)
-        for d in (ROOT / "sdk", deck)
-        for p in source_files(d)
+        for p in paths
     )
 
 
@@ -135,9 +143,9 @@ def layout(header):
 
 def remove_obsolete(out, manifest):
     # Only remove old content-addressed outputs. Leave user files untouched.
-    keep = {manifest["wasm"], *manifest["assets"].values()}
+    keep = {manifest["wasm"], *manifest["assets"].values(), *manifest.get("gpu", {}).values()}
     for path in out.iterdir():
-        if path.name in keep or path.suffix not in ASSETS | {".wasm"}:
+        if path.name in keep or path.suffix not in ASSETS | {".wasm", ".wgsl", ".stagepack"}:
             continue
         if (
             re.fullmatch("[0-9a-f]{24}", path.stem)
@@ -214,6 +222,15 @@ def publish(deck, out, live):
             "live": live,
             "revision": str(time.time_ns()),
         }
+        names = renderer.environments(deck / "environments")
+        if names:
+            renderer.OUT.mkdir(parents=True, exist_ok=True)
+            manifest["gpu"] = {
+                "planner": store(renderer.compile_blood(True)),
+                "shader": store(renderer.shader(False)),
+                **{name: store(renderer.ENGINE / "assets" / (name + ".stagepack"))
+                   for name in names},
+            }
         # The browser must never see a manifest referencing a half-written module.
         temp = out / ".next"
         temp.write_text(json.dumps(manifest))

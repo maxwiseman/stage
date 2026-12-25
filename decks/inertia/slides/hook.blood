@@ -89,8 +89,8 @@ fn hook_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
 fn hook_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let h = st.hook
     let x = h.truck.x * 0.55
-    let cam = stage.Camera { eye: stage.v3(x + 2.2, 4.4, h.z - 11.5), at: stage.v3(x, 3.3, h.z + 2.5), fov: 38.0, shift: 0.12 }
-    stage.Shot { cam, focus: stage.v3(x, 0.0, h.z + 3.0), reach: 20.0 }
+    let cam = stage.Camera { eye: stage.v3(x + 2.2, 4.1, h.z - 13.25), at: stage.v3(x, 3.0, h.z + 2.5), fov: 39.0, shift: 0.12 }
+    stage.Shot { cam, focus: stage.v3(h.truck.x, 1.2, h.z), reach: 20.0 }
 }
 /// Everything here that never moves.
 fn hook_place(mut s: stage.Space) {
@@ -110,7 +110,9 @@ fn hook_place(mut s: stage.Space) {
         }
         for i in 0..22u32 {
             let z = (i.to_f32() + dice(i * 41 + 7)) / 22.0 * WAVE
-            verge(mut s, winding(z) + (if i % 2 == 0 { 1.0 } else { -1.0 }) * (4.6 + dice(i * 41 + 8) * 4.0), z0 + z, i * 41 + 3000)
+            // The shoulder reaches further across x on the steeper parts of the winding road.
+            let offset = (4.85 + dice(i * 41 + 8) * 3.0) / cos(heading(z))
+            verge(mut s, winding(z) + (if i % 2 == 0 { offset } else { 0.0 - offset }), z0 + z, i * 41 + 3000)
         }
         house(mut s, winding(30.0) + 24.0, z0 + 30.0, -1.9, "blue")
         house(mut s, winding(8.0) - 17.0, z0 + 10.0, 1.7, "red")

@@ -123,7 +123,7 @@ export class Deck {
           const start = j;
           j += 2 + n;
           if (op === 30) result.hasScene = true;
-          if (op === 60 || (op >= 30 && op < 40)) result.needsEngine = true;
+          if (op === 60 || (op >= 30 && op < 39)) result.needsEngine = true;
           const physics = op >= 60 && op <= 62;
           if (physics) {
             firstPhysics = Math.min(start, firstPhysics);

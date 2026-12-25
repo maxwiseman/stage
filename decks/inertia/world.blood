@@ -5,8 +5,8 @@ pub const INK: stage.Color = stage.Color { r: 0.063, g: 0.137, b: 0.243 }
 pub const RED: stage.Color = stage.Color { r: 0.925, g: 0.235, b: 0.157 }
 pub const YELLOW: stage.Color = stage.Color { r: 1.0, g: 0.769, b: 0.086 }
 pub const ORANGE: stage.Color = stage.Color { r: 1.0, g: 0.486, b: 0.078 }
-pub const GRASS: stage.Color = stage.Color { r: 0.478, g: 0.690, b: 0.318 }
-pub const ROAD: stage.Color = stage.Color { r: 0.318, g: 0.333, b: 0.365 }
+pub const GRASS: stage.Color = stage.Color { r: 0.425, g: 0.681, b: 0.353 }
+pub const ROAD: stage.Color = stage.Color { r: 0.284, g: 0.328, b: 0.398 }
 pub const CREAM: stage.Color = stage.Color { r: 1.0, g: 0.973, b: 0.918 }
 pub const BLUE: stage.Color = stage.Color { r: 0.129, g: 0.471, b: 0.918 }
 
@@ -30,12 +30,12 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: 
     // High enough up, the sky turns to space.
     let high = stage.span(shot.cam.eye.y, 60.0, 130.0)
     let air = stage.World {
-        sun: stage.v3(-0.5, 0.78, -0.42), sun_power: 5.4, sun_color: stage.rgb(0xfff0d6), sun_soft: 0.05, drift
-        sky: stage.rgb(0x5aaef5).mix(stage.rgb(0x050a1f), high), horizon: stage.rgb(0xd6ecfb).mix(stage.rgb(0x0c1638), high)
-        ground: stage.rgb(0xb9b795).mix(stage.rgb(0x46549c), high), ambient: stage.mix(0.72, 1.1, high), fog: stage.mix(0.0058, 0.013, high)
-        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.6, bloom: 0.05
+        sun: stage.v3(-0.52, 0.70, -0.52), sun_power: 5.3, sun_color: stage.rgb(0xffeed1), sun_soft: 0.05, drift
+        sky: stage.rgb(0x218ae9).mix(stage.rgb(0x050a1f), high), horizon: stage.rgb(0xc6edff).mix(stage.rgb(0x0c1638), high)
+        ground: stage.rgb(0xb9b795).mix(stage.rgb(0x46549c), high), ambient: stage.mix(0.84, 1.1, high), fog: stage.mix(0.0056, 0.013, high)
+        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.6, bloom: 0.08
     }
-    let cam = stage.Camera { blur: 3.0, sharp: shot.cam.eye.distance(shot.focus), ..shot.cam }
+    let cam = stage.Camera { blur: 5.0, sharp: shot.cam.eye.distance(shot.focus), ..shot.cam }
     g.scene_card(r, radius, cam, air) { mut s =>
         if high > 0.0 { stars(mut s, high) }
         if s.cam.eye.y > 230.0 {
@@ -43,6 +43,7 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: 
             return
         }
         s.lawn(0.0, GRASS, 0.17)
+        hills(mut s)
         clouds(mut s)
         for lap in 0..4 {
             for i in 0..24u32 { tree(mut s, (if i % 2 == 0 { -125.0 } else { 45.0 }) + dice(i + 2000) * 78.0, (dice(i + 2100) + lap.to_f32() - 1.5) * LOOP, dice(i + 2200), 0.8 + dice(i + 2300) * 0.7) }
@@ -72,11 +73,13 @@ fn stars(mut s: stage.Space, high: f32) {
 }
 fn clouds(mut s: stage.Space) {
     for i in 0..14u32 {
-        let a = i.to_f32() / 14.0 * stage.TAU + dice(i) * 0.3
+        let a = i.to_f32() / 14.0 * stage.TAU + (dice(i) - 0.5) * 0.24
         let r = 105.0 + dice(i + 40) * 30.0
         // Clouds keep their distance from the camera, so a flight never passes through one.
-        s.group(x: s.cam.eye.x + sin(a) * r, y: 27.0 + dice(i + 80) * 16.0, z: s.cam.eye.z + cos(a) * r, yaw: a, scale: 2.6 + dice(i + 120) * 2.2) { mut s =>
-            s.model("models/garden.glb", "cloud", glow: 0.5, casts: false)
+        // The two low clouds frame the right of the opening and braking shots.
+        let y = if i == 13 || i == 2 { 20.0 } else { 41.0 + dice(i + 80) * 9.0 }
+        s.group(x: s.cam.eye.x + sin(a) * r, y: y, z: s.cam.eye.z + cos(a) * r, yaw: a, scale: 2.4 + dice(i + 120) * 2.0, sx: 1.4) { mut s =>
+            s.model("models/garden.glb", "cloud", glow: 0.25, casts: false)
         }
     }
 }
@@ -86,7 +89,8 @@ fn away(s: stage.Space, x: f32, z: f32) -> f32 { std.f32.hypot(x - s.cam.eye.x, 
 
 /// `kind` from 0 to 1 picks what grows: pines first, then round trees, then cherries.
 fn tree(mut s: stage.Space, x: f32, z: f32, kind: f32, k: f32) {
-    if away(s, x, z) > 190.0 { return }
+    let place = s.world(stage.v3(x, 0.0, z))
+    if away(s, place.x, place.z) > 190.0 { return }
     let part = if kind < 0.25 { "pine" } else if kind < 0.5 { "fir" } else if kind < 0.65 { "oak" } else if kind < 0.8 { "lime" } else { "cherry" }
     s.group(x: x, z: z, scale: k * 1.1, yaw: kind * 57.0) { mut s => s.model("models/garden.glb", part, soft: 0.5) }
 }
@@ -101,14 +105,22 @@ fn verge(mut s: stage.Space, x: f32, z: f32, seed: u32) {
     }
     if far > 60.0 { return }
     let part = if what < 0.3 { "daisy" } else if what < 0.52 { "poppy" } else { "bluebell" }
-    for i in 0..7u32 {
+    for i in 0..5u32 {
         let a = dice(seed + 10 + i) * stage.TAU
-        let r = std.f32.sqrt(dice(seed + 20 + i)) * 1.1
-        s.group(x: x + sin(a) * r, z: z + cos(a) * r, yaw: a * 5.0, scale: 1.2 + dice(seed + 30 + i) * 0.7) { mut s => s.model("models/garden.glb", part, soft: 0.4, casts: false) }
+        let r = std.f32.sqrt(dice(seed + 20 + i)) * 0.87
+        s.group(x: x + sin(a) * r, z: z + cos(a) * r, yaw: a * 5.0, scale: 1.05 + dice(seed + 30 + i) * 0.95) { mut s =>
+            s.model("models/garden.glb", part, soft: 0.4, casts: false)
+            if far < 32.0 { leaves(mut s) }
+        }
     }
 }
 /// `part` is "blue" or "red". The door faces `+z`.
-fn house(mut s: stage.Space, x: f32, z: f32, yaw: f32, part: str) { s.group(x: x, z: z, yaw: yaw) { mut s => s.model("models/houses.glb", part) } }
+fn house(mut s: stage.Space, x: f32, z: f32, yaw: f32, part: str) {
+    s.group(x: x, z: z, yaw: yaw) { mut s =>
+        s.model("models/houses.glb", part)
+        garden_gate(mut s)
+    }
+}
 
 /// How the truck looks this instant.
 @derive(Copy)
@@ -126,8 +138,12 @@ const WHEEL: f32 = 0.45
 
 /// The truck, standing on the ground at the origin and facing `+z`.
 fn truck(mut s: stage.Space, r: Rig) {
+    undercarriage(mut s)
+    s.lamp(stage.v3(-2.3, 4.8, 2.8), 7.0, stage.rgb(0xfff6de), 12.0)
     s.group(pitch: r.dip, roll: r.lean) { mut s =>
         s.model("models/truck.glb", "body")
+        glints(mut s)
+        wing_badges(mut s)
         if r.sides { s.model("models/truck.glb", "sides") }
         for k in 0..2 { s.block(stage.v3(if k == 0 { 0.9 } else { -0.9 }, 0.8, -2.44), stage.v3(0.27, 0.13, 0.05), 0.02, stage.Mat { color: stage.rgb(0xff2a1a), rough: 0.2, coat: 1.0, glow: if r.brakes { 3.2 } else { 0.15 } }) }
     }
@@ -143,8 +159,9 @@ fn duck(mut s: stage.Space, gold: bool) { s.model("models/duck.glb", if gold { "
 
 /// A road along `line`, with a dashed middle.
 fn road(mut s: stage.Space, name: str, width: f32, line: Vec<math.Vec3>) {
-    s.mesh("$name edge", stage.v3(0.0, 0.015, 0.0), math.Vec3.ONE, stage.Mat { color: CREAM, rough: 0.9, casts: false, bare: true, mottle: 0.12 }) { mut m => m.ribbon(line, width + 0.5) }
-    s.mesh("$name top", stage.v3(0.0, 0.03, 0.0), math.Vec3.ONE, stage.Mat { color: ROAD, rough: 0.8, casts: false, bare: true, mottle: 0.3 }) { mut m => m.ribbon(line, width) }
+    s.mesh("$name shoulder", stage.v3(0.0, 0.01, 0.0), math.Vec3.ONE, stage.Mat { color: stage.rgb(0xc7a475), rough: 0.95, casts: false, bare: true, mottle: 0.25 }) { mut m => m.ribbon(line, width + 0.90) }
+    s.mesh("$name edge paint", stage.v3(0.0, 0.02, 0.0), math.Vec3.ONE, stage.Mat { color: CREAM, rough: 0.9, casts: false, mottle: 0.12 }) { mut m => m.ribbon(line, width + 0.30) }
+    s.mesh("$name top", stage.v3(0.0, 0.03, 0.0), math.Vec3.ONE, stage.Mat { color: ROAD, rough: 0.8, casts: false, mottle: 0.3 }) { mut m => m.ribbon(line, width) }
     s.mesh("$name dashes", stage.v3(0.0, 0.045, 0.0), math.Vec3.ONE, stage.Mat { color: CREAM, rough: 0.9, casts: false }) { mut m =>
         let gone: f32 = 0.0
         for i in 1..line.len() {

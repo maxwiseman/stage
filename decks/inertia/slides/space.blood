@@ -33,8 +33,16 @@ fn space_set(s: State, mut sp: stage.Space) {
     let at = space_at(s)
     // A cool fill keeps Duck's face visible against the backlit planet.
     sp.lamp(at.add(stage.v3(-1.0, 1.4, 2.6)), 4.5, stage.rgb(0xd7eaff), 13.0)
-    sp.group(x: SPACE.x + 34.0, y: SPACE.y - 5.0, z: SPACE.z - 30.0, pitch: 0.35, roll: 0.25) { mut sp =>
-        sp.ball(math.Vec3.ZERO, 8.0, stage.Mat { color: stage.rgb(0xe8895a), rough: 0.9, fogged: false })
+    sp.group(x: SPACE.x + 67.0, y: SPACE.y - 23.0, z: SPACE.z - 35.0, pitch: 0.35, roll: 0.25, scale: 0.85) { mut sp =>
+        sp.ball(math.Vec3.ZERO, 8.0, stage.Mat { color: stage.rgb(0xe77c5b), rough: 0.9, fogged: false })
+        sp.mesh("planet bands", math.Vec3.ZERO, math.Vec3.splat(8.025), stage.Mat { color: stage.rgb(0xffb57f), rough: 0.9, fogged: false }) { mut m =>
+            for y in [-0.52f32, -0.28f32, 0.24f32, 0.66f32] {
+                let h = if std.f32.abs(y) < 0.3 { 0.055 } else { 0.018 }
+                let a = math.Vec2.new(cos(y - h), sin(y - h))
+                let b = math.Vec2.new(cos(y + h), sin(y + h))
+                m.lathe([a, b], [a, b], 64)
+            }
+        }
         for i in 0..4u32 {
             let k = i.to_f32()
             sp.group(sy: 0.02) { mut sp => sp.ring(math.Vec3.ZERO, 11.4 + k * 1.15, 0.5, stage.Mat { color: stage.rgb(0xf3d3a2).mix(stage.rgb(0xc98d5e), dice(i + 30)), rough: 0.9, fogged: false }) }

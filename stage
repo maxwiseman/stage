@@ -7,7 +7,11 @@ case "${1:-}" in
     web|export) exec python3 "$here/tools/web.py" "$@" ;;
     present|shot)
         cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
-        export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib" ;;
+        export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
+        if [ -f "${2:-}/environments" ]; then
+            python3 "$here/tools/gpu/build.py" native "$2/environments"
+            export STAGE_GPU_DIR="$here/.stage/gpu"
+        fi ;;
 esac
 # Blood loads every workspace member before building host.main. Keep unfinished
 # decks out of the player build. The player builds the selected deck separately.

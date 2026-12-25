@@ -1,0 +1,5 @@
+Package {
+    name: "surf"
+    caps: []
+    ffi: Ffi { symbols: ["stage_surf"] }
+}
