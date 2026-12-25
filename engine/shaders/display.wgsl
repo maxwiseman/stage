@@ -169,7 +169,7 @@ fn mirrored(pixel:vec2i, z:f32, rough:f32) -> vec3f {
     var layer = vec4f(0);
     if view.data[6].x>.5 {layer = textureLoad(translucentLayer,pixel,0);}
     var shaded = 1.;
-    if depth<1. && layer.a<1. {
+    if depth<1. && layer.a<1. && base.a<2.5 {
         let direct = select(.45,base.a-1.,base.a>1.);
         if view.data[3].y>0. && view.data[3].x>0. {
             shaded -= (1.-contact(pixel,z))*(1.-direct*.86)*view.data[3].y;
@@ -368,7 +368,7 @@ fn focus(uv:vec2f, texel:vec2f) -> vec3f {
     if view.data[8].y<=0. {return center.rgb;}
     var z = center.w;
     if view.data[5].y>.5 {z = 1./viewZ(textureLoad(depthBuffer,vec2i(uv*view.viewport.xy),0));}
-    let radius = blurRadius(z);
+    let radius = select(blurRadius(z),0.,wideOpen());
     if radius>.8 && view.viewport.w>.5 {
         var sum = vec4f(center.rgb,1.0);
         for (var j=0u;j<16u;j++) {
@@ -384,7 +384,9 @@ fn focus(uv:vec2f, texel:vec2f) -> vec3f {
     let around = squash(sampleFilm(uv+vec2f(texel.x,0)).rgb)+squash(sampleFilm(uv-vec2f(texel.x,0)).rgb)+
                  squash(sampleFilm(uv+vec2f(0,texel.y)).rgb)+squash(sampleFilm(uv-vec2f(0,texel.y)).rgb);
     let c = squash(center.rgb);
-    return expand(clamp(c+(c-around*.25)*.55*(1.0-radius),c*.6,c*1.5));
+    let sharp = expand(clamp(c+(c-around*.25)*.55*(1.0-radius),c*.6,c*1.5));
+    if wideOpen() {return openLens(uv,sharp,z);}
+    return sharp;
 }
 
 // Velocity is converted into an exposure using the measured frame interval.

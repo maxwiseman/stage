@@ -1,0 +1,266 @@
+/// How this deck moves between slides. There are three depths: the garden, a leaf cell and a mitochondrion. Slides
+/// at the same depth are places in one world, and the camera flies between them. To change depth it dives: it
+/// pushes into the picture until the colour of the thing it enters covers the canvas, and comes out on the far side.
+namespace respiration_real
+
+const FLIGHT: f32 = 1.6
+const DIVE: f32 = 2.2
+/// When a dive has the canvas covered and changes worlds.
+const UNDER: f32 = 1.0
+
+/// A frame on its way, including the scene, words and cover still visible at that point.
+@derive(Copy) @repr(C)
+pub struct View {
+    pub shot: stage.Shot = stage.Shot { cam: stage.Camera {}, focus: math.Vec3.ZERO }
+    pub key: u32 = 0
+    pub alpha: f32 = 0.0
+    /// How much of the canvas is covered, by what, and whether the cover opens from the middle or closes there.
+    pub veil: f32 = 0.0
+    pub open: bool = false
+    pub tone: stage.Color = stage.CLEAR
+}
+
+@derive(Copy) @repr(C)
+pub struct Flight {
+    pub shown: View = View {}
+    pub velocity: math.Vec3 = math.Vec3.ZERO
+    /// Only a redirected trip has a fixed departure. Normal departures track the slide being left.
+    pub start: View = View {}
+    pub carry: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Nav counts every keypress from the requested slide. The picture departs from what was actually drawn.
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    let i = s.nav.index(all)
+    if s.nav.fresh() && s.nav.from != 0 {
+        s.flight.start = s.flight.shown
+        s.flight.carry = s.flight.velocity
+    }
+    let departure = s.nav
+    if departure.from != 0 && s.flight.start.key != 0 { departure.from = s.flight.start.key }
+    let old = departure.from_index(all)
+    let ready = true
+    turn_clock(mut s, all[i].key, s.nav.from != 0 && !g.in.preview(), g.dt)
+    // The flood drains by itself once its slide is over.
+    if all[i].key != "flood" { s.flood.recover(g.dt) }
+    if old is .Some(o) {
+        // Turning back to the visible scene must not restart or double-step it.
+        advance(mut s, all[i], g.in, s.nav.fresh() && i != o)
+        if i != o { advance(mut s, all[o], g.in, false) }
+        let len = travel(mut s, all[o], all[i], mut g)
+        ready = s.nav.clock > len - 0.35
+        if s.nav.clock >= len {
+            s.nav.arrive()
+            s.flight = Flight {}
+        }
+    } else {
+        s.flight = Flight {}
+        advance(mut s, all[i], g.in, s.nav.fresh())
+        let shot = view_of(s, all[i], g)
+        s.lens = shot.cam
+        if all[i].scene is .Some(_) { picture(s, all[i], all[i], shot, mut g) }
+        say(mut s, all[i], 1.0, mut g)
+    }
+    let on = ready && !s.nav.waiting
+    g.group(g.fit(wide(g))) { mut g => stage.show_ui(mut s, all[i], on, mut g) }
+    stage.step_physics(mut s, all, old, i, s.nav.fresh(), mut g)
+}
+fn advance(mut s: State, slide: stage.Slide<State>, in: stage.Input, begin: bool) {
+    let .Some(h) = slide.scene else { return }
+    let tick = h.tick
+    tick(mut s, in, begin)
+}
+fn say(mut s: State, slide: stage.Slide<State>, alpha: f32, mut g: stage.Gfx) {
+    let draw = slide.draw
+    // A slide without a scene is a whole picture, which fills the canvas by itself.
+    if slide.scene is .None {
+        g.fade(alpha) { mut g => draw(mut s, mut g) }
+        return
+    }
+    g.group(stage.Place { alpha, ..g.fit(wide(g)) }) { mut g => draw(mut s, mut g) }
+}
+/// Where the camera stands for a slide. A narrower screen sees as much of the scene as a wide one.
+fn view_of(s: State, slide: stage.Slide<State>, g: stage.Gfx) -> stage.Shot {
+    if slide.scene is .Some(h) {
+        let look = h.shot
+        let shot = look(s, g)
+        shot.cam = shot.cam.zoom(g.fit().scale)
+        return shot
+    }
+    let at = board_at(slide.key)
+    let cam = stage.Camera { eye: at.add(stage.v3(0.0, 0.0, BOARD_AWAY)), at, fov: BOARD_FOV }
+    stage.Shot { cam, focus: at }
+}
+
+/// A slide with no place in the world is a picture. It hangs in the garden's sky as a board, and the camera goes
+/// right up to it until it fills the canvas.
+const BOARD_AWAY: f32 = 10.0
+const BOARD_FOV: f32 = 35.0
+fn board_at(key: str) -> math.Vec3 { stage.v3(dice(stage.wire.id(key) % 10000) * 90.0 - 45.0, 34.0, -30.0) }
+fn paint_board(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
+    if slide.scene is .Some(_) { return }
+    let w = g.w
+    let h = g.h
+    g.layer(slide.key, w, h) { mut g => say(mut s, slide, 1.0, mut g) }
+}
+
+fn travel(mut s: State, from: stage.Slide<State>, to: stage.Slide<State>, mut g: stage.Gfx) -> f32 {
+    let returning = from.key == to.key
+    if !returning { paint_board(mut s, from, mut g) }
+    paint_board(mut s, to, mut g)
+    let start = s.flight.start
+    let redirect = start.key != 0
+    let p = if redirect { start.shot } else { view_of(s, from, g) }
+    let q = view_of(s, to, g)
+    let a = depth_of(p.cam)
+    let b = depth_of(q.cam)
+    let t = s.nav.clock
+    let len = if a != b { DIVE } else if returning { 0.9 } else { FLIGHT }
+    let now = View {}
+    if a == b {
+        let x = stage.span(t, 0.0, len)
+        let u = if redirect { x * x * (3.0 - 2.0 * x) } else { stage.ease_in_out(x) }
+        // Coast briefly along the old path. Move eye and aim together to keep the view direction stable.
+        let drift = s.flight.carry.scale(t / (1.0 + 10.0 * t) * (1.0 - u))
+        now.shot = flight_shot(p, q, u, drift)
+        now.veil = start.veil * (1.0 - stage.ease_out(stage.span(t, 0.0, 0.7)))
+        now.open = start.open
+        now.tone = start.tone
+        now.key = if u < 0.5 { stage.wire.id(from.key) } else { s.nav.at }
+    } else {
+        now = dive(p, q, a, b, t, start)
+        now.key = if t < UNDER { stage.wire.id(from.key) } else { s.nav.at }
+    }
+    if s.flight.shown.key != 0 && t > 0.0 && g.dt > 0.0 && depth_of(s.flight.shown.shot.cam) == depth_of(now.shot.cam) {
+        s.flight.velocity = now.shot.cam.eye.sub(s.flight.shown.shot.cam.eye).scale(1.0 / g.dt)
+    } else { s.flight.velocity = math.Vec3.ZERO }
+    s.lens = now.shot.cam
+    // The fades never overlap. Carry just the visible caption, including any unfinished entrance.
+    let alpha = if redirect { start.alpha } else { 1.0 }
+    let in = stage.ease_out(stage.span(t, len - 0.55, 0.5))
+    now.alpha = if returning { stage.mix(alpha, 1.0, in) } else if now.key == s.nav.at { in } else { alpha * (1.0 - stage.span(t, 0.0, 0.22)) }
+    s.flight.shown = now
+    picture(s, from, to, now.shot, mut g)
+    cover(mut g, now)
+    if now.key == s.nav.at { say(mut s, to, now.alpha, mut g) } else { say(mut s, from, now.alpha, mut g) }
+    len
+}
+
+/// Keep the arc in the saved shot, not as an offset applied only while drawing.
+fn flight_shot(p: stage.Shot, q: stage.Shot, u: f32, drift: math.Vec3) -> stage.Shot {
+    if u >= 1.0 { return q }
+    let cam = stage.Camera.mix(p.cam, q.cam, u)
+    let far = p.cam.at.distance(q.cam.at)
+    let hop = sin(u * stage.TAU * 0.5) * std.f32.min(far * 0.05, 4.0)
+    cam.eye = cam.eye.add(drift)
+    cam.at = cam.at.add(drift)
+    cam.eye.y += hop
+    cam.at.y += hop * 0.5
+    let near = if u < 0.5 { p } else { q }
+    stage.Shot { cam, focus: near.focus, reach: stage.mix(p.reach, q.reach, u) + hop }
+}
+
+/// The camera `k` times as far from what it looks at, which slides towards `to` as `aim` goes to 1.
+fn pushed(shot: stage.Shot, k: f32, to: math.Vec3, aim: f32) -> stage.Shot {
+    let c = shot.cam
+    let at = c.at.lerp(to, aim)
+    let cam = stage.Camera { eye: at.add(c.eye.sub(c.at).scale(k)), at, shift: c.shift * (1.0 - aim), sharp: 0.0, ..c }
+    stage.Shot { cam, focus: shot.focus, reach: shot.reach }
+}
+fn dive(p: stage.Shot, q: stage.Shot, a: u32, b: u32, t: f32, start: View) -> View {
+    let deeper = b > a
+    let now = View { tone: tone_of(if deeper { b } else { a }) }
+    if t < UNDER {
+        let x = stage.span(t, 0.0, UNDER)
+        let push = x * x * (1.6 - 0.6 * x)
+        now.shot = if deeper { pushed(p, 1.0 - 0.80 * push, door(a), stage.ease_in_out(x) * 0.9) } else { pushed(p, 1.0 + 0.9 * push, p.cam.at, 0.0) }
+        now.veil = stage.mix(start.veil, 1.0, smooth(stage.span(x, 0.42, 0.52)))
+        now.open = start.veil > 0.0 && start.open
+        return now
+    }
+    let x = stage.ease_out(stage.span(t, UNDER, DIVE - UNDER))
+    now.shot = if deeper { pushed(q, 1.0 + 0.85 * (1.0 - x), q.cam.at, 0.0) } else { pushed(q, 0.35 + 0.65 * x, door(b), (1.0 - x) * 0.85) }
+    if x >= 1.0 { now.shot = q }
+    now.veil = 1.0 - smooth(stage.span(t, UNDER + 0.04, 0.72))
+    now.open = true
+    now
+}
+/// Washes the canvas with `tone`. It spreads from the middle, and clears from there too.
+fn cover(mut g: stage.Gfx, v: View) {
+    if v.veil <= 0.001 { return }
+    g.shader(g.full(), COVER, [v.veil, if v.open { 1.0 } else { 0.0 }, v.tone.r, v.tone.g, v.tone.b])
+}
+const COVER: str = """
+    float4 shade(float2 uv, float2 px, constant Frame &f, texture2d<float> a, texture2d<float> b) {
+        float2 q = (uv - float2(0.5, 0.5)) * float2(f.size.x / f.size.y, 1.0);
+        float ang = atan2(q.y, q.x);
+        float r = length(q) + 0.028 * sin(ang * 3.0 + f.time * 1.3) + 0.016 * sin(ang * 7.0 - f.time * 1.9);
+        float soft = 0.30;
+        float k = f.p[0];
+        float hole = f.p[1];
+        float edge = mix(k, 1.0 - k, hole) * (1.1 + 2.0 * soft) - soft;
+        float inside = 1.0 - smoothstep(edge - soft, edge + soft, r);
+        float al = mix(inside, 1.0 - inside, hole);
+        float3 c = float3(f.p[2], f.p[3], f.p[4]) * (1.10 - 0.42 * length(q));
+        return float4(c * al, al);
+    }
+"""
+
+/// The world at the camera's depth, with what slides `a` and `b` put in it. They may be the same one.
+fn picture(s: State, a: stage.Slide<State>, b: stage.Slide<State>, shot: stage.Shot, mut g: stage.Gfx) {
+    let depth = depth_of(shot.cam)
+    let first = in_depth(s, a, g, depth)
+    let second = a.key != b.key && in_depth(s, b, g, depth)
+    world(s, mut g, shot, depth) { mut sp =>
+        if first { furnish(s, a, mut sp) }
+        if second { furnish(s, b, mut sp) }
+    }
+}
+fn in_depth(s: State, slide: stage.Slide<State>, g: stage.Gfx, depth: u32) -> bool { depth_of(view_of(s, slide, g).cam) == depth }
+fn furnish(s: State, slide: stage.Slide<State>, mut sp: stage.Space) {
+    if slide.scene is .Some(h) {
+        let set = h.set
+        set(s, mut sp)
+        return
+    }
+    let tall = 2.0 * BOARD_AWAY * std.f32.tan(rad(BOARD_FOV) * 0.5)
+    sp.panel(slide.key, board_at(slide.key), tall * 1920.0 / 1080.0, tall)
+}
+
+/// Runs the real navigation and scene callbacks without a window.
+priv fn ride(mut s: State, dt: f32, hits: u32) {
+    let g = stage.Gfx.new(stage.Input { dt, hits })
+    let route: Vec<stage.Slide<State>> = [when_slide(), equation_slide(), cell_slide(), split_slide()]
+    s.nav.step(route, mut g)
+    direct(mut s, route, mut g)
+}
+test "another press redirects the picture on screen, in a flight and in a dive" {
+    let s = State {}
+    ride(mut s, 0.016, 0)
+    ride(mut s, 0.016, stage.key_bit(.Right))
+    ride(mut s, 0.15, 0)
+    let before = s.flight.shown
+    assert before.alpha > 0.0 && before.alpha < 1.0
+    // The next slide is a dive away, but it starts from here.
+    ride(mut s, 0.016, stage.key_bit(.Right))
+    let after = s.flight.shown
+    assert s.nav.at == stage.wire.id("cell") && after.key == stage.wire.id("when")
+    assert after.alpha == before.alpha && after.shot.cam.eye == before.shot.cam.eye && after.veil == before.veil
+    // Turned back with the canvas half covered, the cover carries on from where it was.
+    ride(mut s, 0.7, 0)
+    let half = s.flight.shown
+    assert half.veil > 0.05 && half.veil < 0.95 && depth_of(half.shot.cam) == 0
+    ride(mut s, 0.016, stage.key_bit(.Left))
+    assert s.flight.shown.veil == half.veil && s.flight.shown.shot.cam.eye == half.shot.cam.eye
+    ride(mut s, DIVE, 0)
+    assert s.nav.at == stage.wire.id("equation") && s.nav.from == 0 && s.flight.shown.key == 0
+}
+test "a dive lands exactly on the slide it was sent to" {
+    let s = State {}
+    let g = stage.Gfx.new(stage.Input {})
+    let p = view_of(s, equation_slide(), g)
+    let q = view_of(s, cell_slide(), g)
+    let end = dive(p, q, 0, 1, DIVE, View {})
+    assert end.veil == 0.0 && end.shot.cam.eye == q.cam.eye && end.shot.cam.shift == q.cam.shift
+    assert dive(p, q, 0, 1, UNDER, View {}).veil == 1.0
+}

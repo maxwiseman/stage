@@ -4,16 +4,28 @@
 @group(0) @binding(12) var environment: texture_2d<f32>;
 
 fn probeCount() -> i32 {return max(1,i32(textureDimensions(lighting).y)/32);}
-fn probeIndex() -> f32 {return max(view.data[6].y,0.);}
-fn sunE() -> vec3f { return textureLoad(lighting,vec2i(i32(probeIndex()),32*probeCount()),0).rgb; }
-fn groundE() -> vec3f { return textureLoad(lighting,vec2i(i32(probeIndex())+probeCount(),32*probeCount()),0).rgb; }
+// Two skies can share one number: the first, 32 times the second, and the share of the second.
+fn probeIndex() -> f32 {let i = floor(max(view.data[6].y,0.)); return i-32.*floor(i/32.);}
+fn probeNext() -> f32 {return floor(max(view.data[6].y,0.)/32.);}
+fn probeFade() -> f32 {return fract(max(view.data[6].y,0.));}
+fn probeRow(column:i32) -> vec3f {
+    let row = 32*probeCount();
+    let one = textureLoad(lighting,vec2i(i32(probeIndex())+column,row),0).rgb;
+    if probeFade()<=0. {return one;}
+    return mix(one,textureLoad(lighting,vec2i(i32(probeNext())+column,row),0).rgb,probeFade());
+}
+fn sunE() -> vec3f { return probeRow(0); }
+fn groundE() -> vec3f { return probeRow(probeCount()); }
 
 // Diffuse light arriving from the whole sphere, already divided by pi. The
 // lower half carries light returned by the surrounding ground.
 fn irradiance(n: vec3f) -> vec3f {
     let u = atan2(n.x,-n.z)/TAU+.5;
     let v = clamp(acos(clamp(n.y,-1.0,1.0))/PI,.5/32.0,31.5/32.0);
-    return textureSampleLevel(lighting,tile,vec2f(u,(v+probeIndex())*32.0/f32(textureDimensions(lighting).y)),0).rgb;
+    let tall = 32.0/f32(textureDimensions(lighting).y);
+    let one = textureSampleLevel(lighting,tile,vec2f(u,(v+probeIndex())*tall),0).rgb;
+    if probeFade()<=0. {return one;}
+    return mix(one,textureSampleLevel(lighting,tile,vec2f(u,(v+probeNext())*tall),0).rgb,probeFade());
 }
 
 fn skyUV(d: vec3f) -> vec2f {
@@ -27,8 +39,10 @@ fn skySize() -> vec2f {
 }
 fn sampleSky(uv: vec2f, lod: f32) -> vec3f {
     let edge = .5*exp2(ceil(lod))/skySize().y;
-    let at = vec2f(uv.x,(clamp(uv.y,edge,1.0-edge)+probeIndex())/f32(probeCount()));
-    return textureSampleLevel(environment,tile,at,lod).rgb;
+    let y = clamp(uv.y,edge,1.0-edge);
+    let one = textureSampleLevel(environment,tile,vec2f(uv.x,(y+probeIndex())/f32(probeCount())),lod).rgb;
+    if probeFade()<=0. {return one;}
+    return mix(one,textureSampleLevel(environment,tile,vec2f(uv.x,(y+probeNext())/f32(probeCount())),lod).rgb,probeFade());
 }
 // Level 0 is a mirror, level 6 is fully rough.
 fn sky(d: vec3f, lod: f32) -> vec3f { return sampleSky(skyUV(d),lod); }

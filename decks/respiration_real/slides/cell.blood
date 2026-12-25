@@ -1,0 +1,53 @@
+/// Inside a leaf cell: it has chloroplasts and mitochondria.
+namespace respiration_real
+
+fn cell_slide() -> stage.Slide<State> {
+    stage.Slide { key: "cell", title: "Plant cells have both", draw: cell_words, ui: .Some(cell_ui), scene: .Some(stage.Scene { tick: cell_tick, shot: cell_shot, set: cell_set }), notes: """
+        We went in through a leaf. This is one cell with its top cut off, and its neighbours around it. The sizes are not to scale. A real vacuole takes up most of the cell, and real mitochondria are smaller still.
+
+        Look at the chloroplast, then at the mitochondrion. The chloroplast makes sugar using light. The mitochondrion breaks sugar down to make ATP. A plant needs both: one fills the pantry, the other cooks.
+
+        Root cells have no working chloroplasts at all. They live on sugar sent down from the leaves.
+        """ }
+}
+/// What the camera looks at now, on its way to the part picked.
+@derive(Copy) @repr(C)
+pub struct Tour { pub pick: u32 = 0, pub at: math.Vec3 = math.Vec3 { x: 1000.0, y: 0.7, z: 0.0 }, pub dist: f32 = 25.0, pub shift: f32 = 0.23 }
+fn cell_goal(pick: u32) -> Tour {
+    match pick {
+        1 => Tour { pick, at: stage.v3(1000.75, 0.75, 2.35), dist: 9.0, shift: 0.24 }
+        2 => Tour { pick, at: stage.v3(1002.75, 0.75, 1.55), dist: 7.6, shift: 0.24 }
+        _ => Tour {}
+    }
+}
+fn cell_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.cell = Tour {} }
+    let to = cell_goal(st.cell.pick)
+    let c = st.cell
+    stage.chase(mut c.dist, to.dist, 1.1, in.dt)
+    stage.chase(mut c.shift, to.shift, 1.1, in.dt)
+    stage.chase(mut c.at.x, to.at.x, 1.1, in.dt)
+    stage.chase(mut c.at.y, to.at.y, 1.1, in.dt)
+    stage.chase(mut c.at.z, to.at.z, 1.1, in.dt)
+    st.cell = c
+}
+fn cell_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let c = st.cell
+    let near = 1.0 - stage.span(c.dist, 8.0, 17.0)
+    // The shadows have to reach as far as the neighbours that are in the picture.
+    stage.Shot { reach: 24.0, ..view(c.at, c.dist, -0.22 + 0.10 * near, 0.72 + 0.05 * near, c.shift, 24.0, 26.0 + 14.0 * near) }
+}
+fn cell_set(st: State, mut s: stage.Space) {}
+fn cell_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.cell.pick
+    scrim(st, mut g)
+    headline(st, mut g, if p == 1 { "Chloroplasts\nmake sugar" } else if p == 2 { "Mitochondria\nuse it" } else { "Plant cells\nhave both" }, 104.0)
+    copy(st, mut g, LEFT + 4.0, 322.0, if p == 1 { "They need light,\nso only by day." } else if p == 2 { "They turn sugar into ATP,\nday and night." } else { "Chloroplasts make sugar.\nMitochondria turn it\ninto ATP." })
+    if st.nav.from == 0 && p == 0 && std.f32.abs(st.cell.dist - 25.0) < 1.0 {
+        label(st, mut g, stage.v3(1000.75, 1.05, 2.35), -50.0, 160.0, "Chloroplast")
+        label(st, mut g, stage.v3(1002.75, 1.0, 1.55), 40.0, 190.0, "Mitochondrion")
+        label(st, mut g, stage.v3(1000.6, 1.95, -0.6), 60.0, -230.0, "Vacuole")
+        label(st, mut g, stage.v3(996.45, 1.55, -1.2), 70.0, -190.0, "Nucleus")
+    }
+}
+fn cell_ui(mut st: State, mut g: stage.Gfx) { st.cell.pick = g.segments("cell-part", stage.rect(wide(g) * 0.5 - 450.0, 944.0, 900.0, 76.0), "Whole cell\nChloroplast\nMitochondrion", st.cell.pick, tabs: true) }

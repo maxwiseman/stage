@@ -1,6 +1,6 @@
 // Dynamic resources for the indexed passes in engine/scene.blood.
 // Included in the device adapter to share its queue, encoder and pipelines.
-enum { HEADER = 208, ROW = 44, PART = 48, BUCKETS = 521, FIRST = 48, FLAT = 1<<24 };
+enum { HEADER = 208, ROW = 48, PART = 48, BUCKETS = 521, FIRST = 48, FLAT = 1<<24 };
 // Row flags in engine/scene.blood. A mapped image uses bits 5 and 6 of its
 // sampler flags for linear data and a mip chain.
 enum { NO_CAST = 1, BARE = 8, MASKED = 64, HILL = 128, OUT_WIDE = 256, OUT_NEAR = 512, OUT_FAR = 1024, LINEAR = 32, MIPS = 64 };
@@ -252,7 +252,7 @@ fail:
 // base color map, and a physical surface reads all three.
 static unsigned mesh_bindings(unsigned id) {
     if (id==51 || id==53 || id==59 || id==62 || id==63 || id==70) return 3;
-    return id==57 || id==58 ? 5 : 1;
+    return id==57 || id==58 || id==74 ? 5 : 1;
 }
 static bool skips(StageScene *s, unsigned id, const float *r) {
     unsigned flags=r[19];
@@ -267,7 +267,7 @@ static bool skips(StageScene *s, unsigned id, const float *r) {
         case 49: case 64: return !(flags&BARE);
         case 69: return !(flags&HILL);
         case 70: return r[27]; // What is behind the camera still shows in a reflection.
-        default: return r[26] || (id==53 || id==58)!=(bool)r[27];
+        default: return r[26] || r[27]!=(id==53 || id==58 ? 1 : id==74 || id==75 ? 2 : 0);
     }
 }
 

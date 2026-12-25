@@ -12,6 +12,10 @@ pub enum Quality { Auto, Low, Medium, High }
 @derive(Copy)
 pub struct Probe {
     pub index: u32 = 0
+    /// Fade towards a second captured sky, for time passing. `fade` runs from 0 to 1. Bake both with the sun in
+    /// the same column, as `sun_u` holds for the two.
+    pub to: u32 = 0
+    pub fade: f32 = 0.0
     pub sun_u: f32 = 0.5
     pub sky_gain: f32 = 1.0
     pub reflection_gain: f32 = 1.0

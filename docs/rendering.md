@@ -30,7 +30,7 @@ g.scene(g.full(), camera, world) { mut space =>
 | `bloom` | Three downsampled glare levels, with halation when film is enabled |
 | `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
 | `shutter` | Camera and object motion blur, in seconds of exposure |
-| `Camera.blur` and `Camera.sharp` | Aperture sampling outside the focus distance |
+| `Camera.blur` and `Camera.sharp` | Aperture sampling outside the focus distance. Above 6 a wider pass takes over, up to 120, for macro shots |
 | `probe` | HDR sky, diffuse irradiance and rough reflections |
 
 [History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
@@ -43,7 +43,7 @@ For a photoreal scene use a panorama up to 4096 × 2048. A sky with a visible la
 
 ## Photoreal scenes
 
-A `probe` switches ordinary models and materials to physically based shading. [Inertia in a forest](../decks/inertia_real/README.md) uses everything below without any shader of its own.
+A `probe` switches ordinary models and materials to physically based shading. [Inertia in a forest](../decks/inertia_real/README.md) and [Respiration](../decks/respiration_real/README.md) use everything below without any shader of their own.
 
 ```blood
 let air = stage.World {
@@ -58,9 +58,18 @@ let air = stage.World {
 - **Grass** is `Space.meadow`: blades in four rings around the camera that sway, dry out in patches and leave gaps. To grow it on banks, mark the land mesh `hill: true` and give `Meadow.rise`, the highest it gets. Land takes on the color of its grass from afar.
 - **Reflections.** `surroundings` captures the scene from 1.3 m above `focus`, out to 126° from straight up, and blurs it for rough surfaces. A second product is the light that arrives from every side, which shades the subject. It leaves out whatever stands within 3.7 m, so a car does not reflect itself. Things up to 12 m away shift as a reflection moves across the subject, and beyond that the capture is used as it is.
 - **Mirrors.** `Mat.mirror` suits water, ice and polish that lie level. The composite follows each reflected ray through the depth picture, and takes the capture where the ray leaves the screen.
+- **Glass, jelly and water.** `Mat.inside: stage.Inside { glass: 1.0 }` makes a closed shape solid. It bends the picture behind it by `bend` and takes on the material's color with depth, and `rough` frosts it. Build a tank or a jar from separate panes. Glass shows only what is on the screen, and not other glass behind it. It casts a thin shadow.
+- **Flesh, leaves and wax.** `Inside { soak: 0.2 }` lets sunlight travel that far through a shape, so thin parts glow against the sun. The thickness comes from the shadow maps. The shape has to cast shadows and lie within `reach`.
+- **Wet ground.** `Inside { wet: .Some(y) }` darkens and polishes everything below a height, for a rising tide or a flooded pot.
+- **Time of day.** `Probe { index, to, fade }` fades between two captured skies. Bake them with the sun in the same column, turn `World.sun` along, and set the exposure for both. See `light_at` in [the garden](../decks/respiration_real/garden.blood).
+- **A place of its own.** A sky can be painted too. Give it color where the camera looks and plain light behind the camera, as `painted` in [sky.py](../tools/respiration_real/sky.py) does. `World.sun` must point at the sun in the picture.
 - **Exposure** is yours to set. A camera that turns from the sun towards it needs about twice as much. See `world` in [the forest deck](../decks/inertia_real/world.blood).
 
 Each of `far_shadows` and `surroundings` draws the scene's geometry again, so give distant trees few triangles. The capture shrinks to 256² at Low.
+
+### Making models from numbers
+
+Three tools in `tools/gpu` serve any deck. [`surface.py`](../tools/gpu/surface.py) turns a block of distances into a smooth mesh and reduces it. [`write_glb.py`](../tools/gpu/write_glb.py) saves arrays as a `.glb`; `Glb(compact=True)` packs positions and normals into a third of the space. [`sources.py`](../tools/gpu/sources.py) downloads pinned files. [`cell.py`](../tools/respiration_real/cell.py) and [`proteins.py`](../tools/respiration_real/proteins.py) are examples.
 
 ## Procedural geometry
 

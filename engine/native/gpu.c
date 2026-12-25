@@ -14,7 +14,7 @@
 #endif
 #include <zlib.h>
 
-enum { SLOTS = 100, PASSES = 80, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
+enum { SLOTS = 110, PASSES = 90, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
 typedef struct {
     WGPUTexture texture;
     WGPUTextureView view;
@@ -479,7 +479,7 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
     }
     if (g->scene) {
         // Optional probe textures have fixed bindings even for analytic skies.
-        if (plan[29] >= 0 && (!g->assets[12].texture || plan[29] >= g->assets[56].height/32)) {
+        if (plan[29] >= 0 && (!g->assets[12].texture || (unsigned)plan[29]%32 >= g->assets[56].height/32 || plan[29]/32 >= g->assets[56].height/32)) {
             fprintf(stderr,"stage: missing HDR probe %g in the deck's gpu/assets.stagepack\n",plan[29]);
             return NULL;
         }

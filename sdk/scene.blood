@@ -15,7 +15,8 @@ pub struct Camera {
     pub near: f32 = 0.1
     pub far: f32 = 400.0
     /// Lens blur for what is out of focus: about how many canvas units wide a far-away point gets. 0 is
-    /// sharp everywhere and 6 is gentle.
+    /// sharp everywhere and 6 is gentle. Above 6 a second pass takes over that can blur by up to 120, like a
+    /// macro lens, and turns bright points into discs.
     pub blur: f32 = 0.0
     /// The distance in focus. 0 focuses on `at`.
     pub sharp: f32 = 0.0
@@ -201,7 +202,26 @@ pub struct Mat {
     pub mirror: bool = false
     /// Photographed texture for ground, roads and walls. Start from `stage.skinned`.
     pub skin: Option<Skin> = .None
+    pub inside: Inside = Inside {}
 }
+/// What happens to light below a surface. Lengths are in scene units. Needs `World.probe`.
+@derive(Copy)
+pub struct Inside {
+    /// Solid glass, gel or water. It bends what is behind it, and light has taken on `color` after travelling this
+    /// far. 0 is not glass. Give it closed shapes, and `rough` for frosting.
+    pub glass: f32 = 0.0
+    /// How strongly glass bends light: 1.33 for water, 1.5 for glass.
+    pub bend: f32 = 1.5
+    /// How far sunlight travels through flesh, wax or jelly before most of it is gone. Thin parts then glow when
+    /// the sun is behind them. The shape has to cast shadows.
+    pub soak: f32 = 0.0
+    /// Soaked up to this height in the world: darker, and shiny.
+    pub wet: Option<f32> = .None
+}
+priv fn Inside.plain(i: Inside) -> bool { i.glass <= 0.0 && i.soak <= 0.0 && i.wet is .None }
+priv fn Inside.words(i: Inside) -> [f32; 4] { [i.glass, i.bend, i.soak, if i.wet is .Some(y) { y + WET } else { 0.0 }] }
+/// Added to a waterline so that 0 can stand for dry.
+priv const WET: f32 = 4096.0
 /// The maps of a material in a `.glb`, laid over the world itself every `tile` metres. `part` names an
 /// outermost object that wears it. Like `mottle`, it stays put in the world. `World.probe` brings out its relief.
 @derive(Copy)
@@ -259,7 +279,7 @@ pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, b
         w.fog, w.exposure, w.bloom, if w.clear { 1.0 } else { 0.0 }, cam.near, cam.far, w.focus.x, w.focus.y, w.focus.z, w.reach,
         w.sun_soft, w.crease_radius, w.crease, w.vignette, cam.blur, cam.focus(), w.time, w.drift,
         match w.quality { .Auto => -1.0, .Low => 0.0, .Medium => 1.0, .High => 2.0 },
-        if w.film { 1.0 } else { 0.0 }, w.shutter, w.shafts, if w.probe is .Some(_) { probe.index.to_f32() } else { -1.0 }, probe.sun_u, w.grain,
+        if w.film { 1.0 } else { 0.0 }, w.shutter, w.shafts, if w.probe is .Some(_) { (probe.index + 32 * probe.to).to_f32() + std.f32.clamp(probe.fade, 0.0, 1.0) * 0.999 } else { -1.0 }, probe.sun_u, w.grain,
         if w.contact_shadows { 1.0 } else { 0.0 }, if w.near_shadows { 1.0 } else { 0.0 },
         probe.sky_gain, probe.reflection_gain,
         if w.far_shadows { 1.0 } else { 0.0 }, w.wind, w.canopy, if w.surroundings { 1.0 } else { 0.0 },
@@ -311,10 +331,13 @@ priv fn put(mut s: Space, id: u32, at: math.Vec3, size: math.Vec3, p: Mat) {
 priv fn put_axes(mut s: Space, id: u32, x: math.Vec3, y: math.Vec3, z: math.Vec3, t: math.Vec3, p: Mat) {
     let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 }) + (if p.hill { 128.0f32 } else { 0.0f32 }) + (if p.mirror { 2048.0f32 } else { 0.0f32 })
     let c = p.color
-    let size: f32 = if p.skin is .Some(_) { 28.0 } else { 24.0 }
+    let plain = p.inside.plain()
+    let size: f32 = if !plain { 32.0 } else if p.skin is .Some(_) { 28.0 } else { 24.0 }
     let row = [stage.wire.MESH, size, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
     for v in row { s.words.push(v) }
     if p.skin is .Some(k) { for v in [k.path.to_f32(), k.part.to_f32(), k.tile, 1.0] { s.words.push(v) } }
+    else if !plain { for _ in 0..4 { s.words.push(0.0) } }
+    if !plain { for v in p.inside.words() { s.words.push(v) } }
 }
 
 /// Makes sure the app has the shape called `name`, building it the first time only.
@@ -345,6 +368,7 @@ pub struct Look {
     pub fogged: bool = true
     /// False shows its colours as they are, without light or reflections, for stars and glows.
     pub shaded: bool = true
+    pub inside: Inside = Inside {}
 }
 /// Places a 3D model from a `.glb` file in the deck's folder, with its own materials, painted colours and colour
 /// textures. `part` names one outermost object in the file, placed by its own origin; "" places the whole
@@ -356,9 +380,11 @@ pub fn Space.model(mut s: Space, path: str, part: str, p: Look = Look {}) {
     s.bytes.push_str(part)
     let m = s.m
     let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 })
-    let row = [stage.wire.MODEL, 24.0, m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.t.x, m.t.y, m.t.z,
+    let plain = p.inside.plain()
+    let row = [stage.wire.MODEL, if plain { 24.0 } else { 28.0 }, m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.t.x, m.t.y, m.t.z,
         p.tint.r, p.tint.g, p.tint.b, p.tint.a, flags, p.soft, p.glow, at.to_f32(), path.len().to_f32(), name.to_f32(), part.len().to_f32(), 0.0]
     for v in row { s.words.push(v) }
+    if !plain { for v in p.inside.words() { s.words.push(v) } }
 }
 
 /// Your own shape. `build` runs once per `name`, so put anything that changes its form in the name.

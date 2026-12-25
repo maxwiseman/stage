@@ -1,0 +1,20 @@
+/// The running order, one slide a line. The app adds a line here when you accept a suggested slide, so keep it
+/// to one `name_slide()` per line, where `name` is the slide's key with `_` for `-`.
+namespace respiration_real
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        title_slide()
+        when_slide()
+        equation_slide()
+        cell_slide()
+        split_slide()
+        folds_slide()
+        krebs_slide()
+        chain_slide()
+        tally_slide()
+        day_slide()
+        flood_slide()
+        recap_slide()
+    ]
+}

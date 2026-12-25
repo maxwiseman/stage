@@ -204,7 +204,7 @@ export class StageGPU {
       this.bind.clear();
     }
     if (length>1) {
-      if (a[29] >= (this.probeCount ?? 0)) throw Error("Missing HDR probe in gpu/assets.stagepack");
+      if (Math.max(a[29] % 32, Math.floor(a[29] / 32)) >= (this.probeCount ?? 0)) throw Error("Missing HDR probe in gpu/assets.stagepack");
       for (const id of [12,56]) {
         if (!resources[id]) {
           if (a[29]>=0) throw Error("Missing HDR probe in gpu/assets.stagepack");

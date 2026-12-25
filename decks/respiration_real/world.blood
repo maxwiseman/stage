@@ -1,0 +1,187 @@
+/// The three depths, their light, and the things that live there. Depths lie 1000 apart along x.
+namespace respiration_real
+
+const CARBON: stage.Color = stage.Color { r: 0.11, g: 0.12, b: 0.13 }
+const OXYGEN: stage.Color = stage.Color { r: 0.80, g: 0.10, b: 0.07 }
+const HYDROGEN: stage.Color = stage.Color { r: 0.92, g: 0.92, b: 0.89 }
+/// ATP, charged and spent.
+const GOLD: stage.Color = stage.Color { r: 1.0, g: 0.70, b: 0.13 }
+const SPENT: stage.Color = stage.Color { r: 0.42, g: 0.35, b: 0.27 }
+/// Electron carriers: NADH and FADH₂.
+const BLUE: stage.Color = stage.Color { r: 0.24, g: 0.56, b: 1.0 }
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+fn rad(degrees: f32) -> f32 { degrees / 360.0 * stage.TAU }
+fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+/// A repeatable random number from 0 to 1.
+fn dice(n: u32) -> f32 {
+    let k = (n.to_u64() * 2654435761 + 1013904223) % 4294967296
+    let m = ((k ^ (k >> 15)) * 2246822519) % 4294967296
+    ((m ^ (m >> 13)) % 65536).to_f32() / 65536.0
+}
+
+/// 0 is the garden, 1 a leaf cell, 2 a mitochondrion.
+fn depth_of(c: stage.Camera) -> u32 { std.f32.clamp(std.f32.round(c.at.x / 1000.0), 0.0, 2.0).to_u32() }
+/// The place in a depth where a dive goes in: a leaf, then a mitochondrion.
+fn door(depth: u32) -> math.Vec3 { if depth == 0 { stage.v3(0.21, 0.42, 0.17) } else { stage.v3(1002.3, 0.9, 1.9) } }
+/// The colour of the thing being entered.
+fn tone_of(depth: u32) -> stage.Color { if depth == 1 { stage.rgb(0x35702b) } else { stage.rgb(0xb8402a) } }
+
+/// A long lens `dist` from a point.
+fn view(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, shift: f32, fov: f32 = 24.0, blur: f32 = 2.0) -> stage.Shot {
+    let cam = stage.orbit(at, dist, yaw, pitch, fov)
+    stage.Shot { cam: stage.Camera { shift, blur, ..cam }, focus: at, reach: dist * 0.42 }
+}
+/// The captured skies. The first seven are real, and `light_at` picks from them. In the last two, the fluid inside a
+/// cell and a mitochondrion glows from above. All have their sun in one column.
+const SUN_U: f32 = 0.50024
+fn sky(index: u32, to: u32 = 0, fade: f32 = 0.0) -> Option<stage.Probe> { .Some(stage.Probe { index, to, fade, sun_u: SUN_U }) }
+
+/// Everything a depth always holds, and what `set` adds for the slides on screen. The plant, the cell and the
+/// mitochondrion are here, not in the slides, so that flying between two slides never draws one twice.
+fn world(st: State, mut g: stage.Gfx, shot: stage.Shot, depth: u32, set: (mut stage.Space) -> ()) {
+    let base = stage.World { ambient: 1.0, focus: shot.focus, reach: shot.reach, near_shadows: true, film: true, vignette: 0.14, grain: 0.35, time: g.t }
+    let light = light_at(st.hour)
+    let air = if depth == 0 {
+        stage.World {
+            probe: sky(light.from, light.to, light.fade), sun: light.sun, sun_soft: 0.016, exposure: light.exposure, fog: 0.004, bloom: 0.07
+            far_shadows: true, surroundings: true, contact_shadows: true, crease: 0.9, crease_radius: 0.10, wind: 0.6, ..base
+        }
+    } else if depth == 1 {
+        stage.World { probe: .Some(stage.Probe { index: 7, sun_u: SUN_U, sky_gain: 0.60 }), contact_shadows: true, sun: stage.v3(-0.3812, 0.7316, -0.5652), sun_soft: 0.08, exposure: stage.mix(0.58, 1.1, stage.span(shot.cam.at.y, 8.0, 20.0)), crease: 0.9, crease_radius: 0.5, bloom: 0.10, ..base }
+    } else {
+        stage.World { probe: sky(8), sun: stage.v3(-0.5581, 0.706, 0.436), sun_soft: 0.08, exposure: 1.0, crease: 0.9, crease_radius: 0.5, bloom: 0.12, ..base }
+    }
+    let cam = if depth == 0 { stage.Camera { near: 0.05, far: 300.0, ..shot.cam } } else { stage.Camera { near: 0.3, far: 500.0, ..shot.cam } }
+    g.scene(g.full(), cam, air) { mut s =>
+        if depth == 0 {
+            garden(mut s)
+            tank(mut s, st.flood.level)
+            s.group(y: SOIL_Y + 0.004) { mut s => plant(mut s, st.flood.wilt) }
+        } else if depth == 1 {
+            if s.cam.at.y < CYTOSOL - 4.0 { cell_body(mut s) }
+            if s.cam.at.y > 6.0 { cytosol(mut s) }
+        } else if depth == 2 {
+            if s.cam.at.y > -20.0 && s.cam.at.y < 20.0 { mitochondrion(mut s) }
+            if s.cam.at.y > 6.0 { matrix(mut s) }
+        }
+        set(mut s)
+    }
+}
+
+/// The leaf cell, cut open from above, among its neighbours. `tools/respiration_real/cell.py` makes it, and its fluid
+/// has room where these stand.
+fn cell_body(mut s: stage.Space) {
+    let flesh = stage.Inside { soak: 0.22 }
+    s.group(x: 1000.0) { mut s =>
+        s.model(CELL, "walls", inside: stage.Inside { soak: 0.55 })
+        s.model(CELL, "gel", tint: stage.rgb(0xd6d9a4), inside: stage.Inside { soak: 0.34 })
+        s.group(x: -3.35, y: 0.72, z: -0.95, yaw: 0.45, pitch: 0.15) { mut s =>
+            s.model(CELL, "nucleus", inside: flesh)
+            s.model(CELL, "sheets", inside: stage.Inside { soak: 0.10 })
+        }
+        let greens = [(0.75f32, 2.35f32, -0.12f32), (4.35, 0.1, 1.5), (-1.75, 2.45, 0.15), (-4.15, 1.15, 1.35), (3.65, -2.15, 0.3), (1.3, -2.7, 0.05), (-1.35, -2.75, -0.1)]
+        for i in 0..7u32 {
+            let p = greens[i.to_u64()]
+            s.group(x: p.0, y: 0.60 + 0.02 * sin(s.t * 0.7 + i.to_f32() * 2.0), z: p.1, yaw: p.2 + 0.03 * sin(s.t * 0.4 + i.to_f32())) { mut s => s.model(CELL, if i < 2 { "open" } else { "whole" }, inside: flesh) }
+        }
+        // Those of the neighbours.
+        for i in 0..42u32 {
+            let c = [(-11.0f32, 0.3f32), (11.1, -0.2), (-5.4, -7.4), (5.7, -7.6), (0.2, -14.9), (-5.8, 7.6), (5.3, 7.5)][(i % 7).to_u64()]
+            let a = (i / 7).to_f32() * 1.05 + dice(i) * 0.5
+            s.group(x: c.0 + 4.0 * cos(a), y: 0.60, z: c.1 + 2.4 * sin(a), yaw: 1.57 - a + 0.4 * dice(i + 40)) { mut s => s.model(CELL, "whole", inside: flesh) }
+        }
+        let mites = [(2.75f32, 1.55f32, 0.35f32, 0.165f32), (-3.1, 2.4, -0.4, 0.13), (3.0, -1.05, 0.9, 0.12), (4.0, 1.9, -0.7, 0.12), (-0.2, -2.05, 0.2, 0.12), (-4.7, -0.3, 1.2, 0.11), (-0.55, 1.35, 0.1, 0.12)]
+        for i in 0..7u32 {
+            let p = mites[i.to_u64()]
+            s.group(x: p.0, y: 0.60 + 0.02 * sin(s.t * 0.9 + i.to_f32()), z: p.1, yaw: p.2 + 0.05 * sin(s.t * 0.5 + i.to_f32() * 1.3), pitch: -0.95, scale: p.3) { mut s =>
+                if i == 0 {
+                    s.model(MITO, "body", inside: flesh)
+                    s.model(MITO, "studs")
+                } else { s.model(MITO, "small", inside: flesh) }
+            }
+        }
+        s.group(x: -1.75, y: 0.78, z: 1.15, yaw: 0.5, roll: 0.15) { mut s => s.model(CELL, "stack", inside: stage.Inside { soak: 0.12 }) }
+        s.group(x: 0.40, y: 0.98, z: -0.50) { mut s => s.model(CELL, "vacuole", tint: stage.rgb(0xdff2e6), inside: stage.Inside { glass: 3.5, bend: 1.22 }) }
+    }
+}
+const CELL: str = "models/cell.glb"
+/// The fluid between the organelles, high above the cell, where it is quiet enough to follow a molecule.
+const CYTOSOL: f32 = 34.0
+fn cytosol(mut s: stage.Space) {
+    let flesh = stage.Inside { soak: 0.2 }
+    let far = [(5.4f32, 5.0f32, -14.0f32, 3.0f32), (-4.6, -6.7, -15.0, 3.2), (9.8, -7.6, -19.0, 3.4), (-3.5, 8.2, -24.0, 3.2), (13.0, 4.2, -27.0, 4.0), (-15.0, 0.5, -26.0, 3.6)]
+    for i in 0..6u32 {
+        let p = far[i.to_u64()]
+        let w = i.to_f32() * 1.7
+        s.group(x: 1000.0 + p.0, y: CYTOSOL + p.1 + 0.3 * sin(s.t * 0.3 + w), z: p.2, yaw: (if i % 3 == 1 { 0.5 * sin(w * 3.0) } else { w }) + 0.1 * sin(s.t * 0.2 + w), pitch: 0.9 + 0.3 * sin(w), roll: 0.4 * cos(w), scale: p.3) { mut s =>
+            if i % 3 == 1 { s.group(pitch: -1.2, scale: 0.26) { mut s => s.model(MITO, "small", inside: flesh) } } else { s.model(CELL, if i == 0 { "open" } else { "whole" }, inside: flesh) }
+        }
+    }
+    for i in 0..26u32 {
+        let y = std.f32.fract(dice(i + 60) + s.t * 0.006 * (0.5 + dice(i))) * 22.0 - 11.0
+        s.ball(stage.v3(1000.0 - 14.0 + 28.0 * dice(i + 20), CYTOSOL + y, -4.0 - 14.0 * dice(i + 90)), 0.10 + 0.30 * dice(i + 130) * dice(i + 7), stage.Mat { color: stage.rgb(0xd8f0b0), rough: 0.1, coat: 1.0, casts: false })
+    }
+}
+
+/// The mitochondrion, cut open from the front. `tools/respiration_real/mito.py` makes it.
+fn mitochondrion(mut s: stage.Space) {
+    let flesh = stage.Inside { soak: 0.16 }
+    s.group(x: 2000.0, y: 0.06 * sin(s.t * 0.6), roll: 0.10, yaw: 0.02 * sin(s.t * 0.4)) { mut s =>
+        s.model(MITO, "body", inside: flesh)
+        s.model(MITO, "studs", inside: flesh)
+        s.model(MITO, "matrix")
+        for i in 0..3u32 { s.lamp(stage.v3(-3.2 + i.to_f32() * 3.2, 0.1, 1.5), 3.6, stage.rgb(0xffb070), 0.5) }
+    }
+    // Others drift behind it.
+    for i in 0..4u32 {
+        let p = [(21.0f32, 4.6f32, -26.0f32), (13.0, -10.0, -20.0), (33.0, 14.0, -36.0), (9.0, 15.0, -34.0)][i.to_u64()]
+        s.group(x: 2000.0 + p.0, y: p.1 + 0.3 * sin(s.t * 0.3 + i.to_f32()), z: p.2, yaw: dice(i + 3) * 1.6 - 0.8, roll: dice(i + 9) * 2.0 - 1.0, pitch: -0.3) { mut s => s.model(MITO, "small", inside: flesh) }
+    }
+}
+const MITO: str = "models/mito.glb"
+/// The inner membrane with its machines, from `proteins.py`, which also makes the enzymes.
+const MEMBRANE: str = "models/membrane.glb"
+/// In between the folds, high above the mitochondrion, where it is quiet enough to follow a molecule.
+const MATRIX: f32 = 40.0
+fn matrix(mut s: stage.Space) {
+    let flesh = stage.Inside { soak: 0.9 }
+    s.group(x: 2004.0, y: MATRIX + 1.0, z: -26.0, yaw: 0.25, roll: 0.35 + 0.01 * sin(s.t * 0.3), scale: 6.0) { mut s =>
+        s.model(MITO, "body", casts: false, inside: flesh, tint: stage.rgb(0xc08d84))
+        s.model(MITO, "studs", casts: false, inside: flesh, tint: stage.rgb(0xd08860))
+    }
+    // Other proteins wander by.
+    for i in 0..14u32 {
+        let w = i.to_f32() * 1.7
+        s.group(x: 1994.0 + 18.0 * dice(i + 20) + 0.2 * sin(s.t * 0.3 + w), y: MATRIX - 5.0 + 10.0 * dice(i + 60) + 0.2 * cos(s.t * 0.25 + w), z: -4.0 - 9.0 * dice(i + 90), yaw: w + 0.1 * s.t, pitch: w * 2.0, scale: 1.0 + 0.5 * dice(i)) { mut s => s.model(CYCLE, ENZYMES[(i % 8).to_u64()], casts: false) }
+    }
+}
+/// Where a point of its model is in the world.
+fn mito_at(x: f32, y: f32, z: f32) -> math.Vec3 { stage.v3(2000.0 + x * cos(0.10) - y * sin(0.10), x * sin(0.10) + y * cos(0.10), z) }
+
+// ---------------------------------------------------------------------------------------------- Small things
+
+fn atom(mut s: stage.Space, at: math.Vec3, r: f32, color: stage.Color, casts: bool = true) { s.ball(at, r, stage.Mat { color, rough: 0.30, coat: 0.9, casts }) }
+fn bond(mut s: stage.Space, a: math.Vec3, b: math.Vec3, r: f32 = 0.09, casts: bool = true) { if r > 0.004 { s.rod(a, b, r, stage.Mat { color: stage.rgb(0xb9b8b0), rough: 0.35, metal: 0.6, casts }) } }
+/// Molecules are drawn at the origin of the current group, about one unit across.
+fn co2(mut s: stage.Space) {
+    atom(mut s, math.Vec3.ZERO, 0.27, CARBON)
+    atom(mut s, stage.v3(-0.42, 0.0, 0.0), 0.24, OXYGEN)
+    atom(mut s, stage.v3(0.42, 0.0, 0.0), 0.24, OXYGEN)
+}
+fn o2(mut s: stage.Space) {
+    atom(mut s, stage.v3(-0.21, 0.0, 0.0), 0.25, OXYGEN)
+    atom(mut s, stage.v3(0.21, 0.0, 0.0), 0.25, OXYGEN)
+}
+fn water(mut s: stage.Space) {
+    atom(mut s, math.Vec3.ZERO, 0.26, OXYGEN)
+    atom(mut s, stage.v3(-0.26, -0.20, 0.0), 0.16, HYDROGEN)
+    atom(mut s, stage.v3(0.26, -0.20, 0.0), 0.16, HYDROGEN)
+}
+/// An ATP, or with `charge` at 0 the ADP left when it is spent.
+fn atp(mut s: stage.Space, at: math.Vec3, r: f32, charge: f32 = 1.0, casts: bool = true) {
+    s.ball(at, r, stage.Mat { color: SPENT.mix(GOLD, charge), rough: 0.22, coat: 1.0, glow: 0.12 * charge, casts })
+}
+/// A loaded electron carrier.
+fn carrier(mut s: stage.Space, at: math.Vec3, r: f32) { s.ball(at, r, stage.Mat { color: BLUE, rough: 0.22, coat: 1.0, glow: 0.18 }) }

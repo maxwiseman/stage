@@ -51,10 +51,16 @@ fn farLight(p:vec3f) -> vec3f {
 }
 struct Cutout { @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) @interpolate(flat) cut:f32 }
 fn cutout(clip:vec3f, i:u32, j:u32) -> Cutout {
-    return Cutout(vec4f(clip,1.),vec2f(geometry[i].p.w,geometry[i].n.w),scene.items[j].extra.w);
+    let o = scene.items[j];
+    return Cutout(vec4f(clip,1.),vec2f(geometry[i].p.w,geometry[i].n.w),select(o.extra.w,3.,o.inside.x>0.));
 }
 fn keep(f:Cutout) -> f32 {
-    if textureSample(baseMap,baseFilter,f.uv).a<f.cut*.8 {discard;}
+    // Browsers only allow this outside a branch.
+    let clear = textureSample(baseMap,baseFilter,f.uv).a < f.cut*.8;
+    // Glass lets half the light by. The shadow filter evens out the holes.
+    let hole = (u32(f.clip.x)+u32(f.clip.y))%2u == 0u;
+    let glass = f.cut > 2.;
+    if (glass && hole) || (!glass && clear) {discard;}
     return 1.;
 }
 @vertex fn vs59(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j)),i,j);}
@@ -264,6 +270,13 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     if (flags&2u)!=0u {
         return Lit(vec4f((base*(1.+o.material.z))*scene.ground.w*alpha,alpha),0.,0.);
     }
+    // Below a waterline, with a ragged edge where water creeps up.
+    var damp = 0.;
+    if o.inside.w>0. {
+        let line = o.inside.w-4096.+(cloudNoise(vec2f(f.p.x-f.p.z,f.p.y)*23.)-.5)*.022;
+        damp = 1.-smoothstep(line-.003,line+.009,f.p.y);
+        base = mix(base,pow(max(base,vec3f(0.)),vec3f(1.18))*.52,damp);
+    }
     if (flags&128u)!=0u {base = overgrown(base,f.p);}
     var n = m.n;
     // Keep a bent normal from pointing away from the eye.
@@ -276,7 +289,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     let nh = sat(dot(n,h));
     let vh = sat(dot(v,h));
     let curve = min(.18,.5*(dot(bent1,bent1)+dot(bent2,bent2)));
-    let rough = sqrt(sqrt(sat(sq(sq(m.rough))+curve)));
+    let rough = sqrt(sqrt(sat(sq(sq(mix(m.rough,min(m.rough,.40),damp)))+curve)));
     let soft = o.extra.y;
     let f0 = mix(vec3f(.04),base,m.metal);
     let diffuse = base*(1.-m.metal);
@@ -297,10 +310,26 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
         let wrap = max(0.,(nl+soft)/sq(1.+soft))-max(0.,nl)/sq(1.+soft)*1.;
         direct += diffuse*sqrt(max(diffuse,vec3f(.0001)))*sunE()*mix(vis,1.,.25)*max(0.,wrap)/PI;
     }
+    // Thick flesh, wax and jelly. Light that has crossed them takes on their colour, and blue is lost first.
+    let soak = o.inside.z;
+    // Kept apart from the direct light, as small shadows on the surface don't stop it.
+    var crossed = vec3f(0.);
+    if soak>0. {
+        let tint = pow(max(diffuse,vec3f(0.)),vec3f(.62));
+        let deep = travelled(f.p-ng*soak*.12,soak*.8,turn)/soak;
+        let gone = exp(-(1.2-tint)*deep);
+        let past = .30+.70*sq(sat(.5-.5*dot(v,l)));
+        // It also carries light around the edge of the shade.
+        let wide = 1.+.45*tint;
+        let round = max(vec3f(0.),(nl+.45*tint)/(wide*wide))*exp(-.9*deep);
+        direct *= .4;
+        crossed = diffuse*sunE()*round*.69/PI+tint*gone*sunE()*past*.8/PI;
+    }
     var shine = fresnel*lobe(nh,nv,max(onto,1.e-3),rough)*beam*onto;
     // Ambient light. Reflections below the horizon see lit ground.
     var fill = irradiance(n);
     if soft>0. && o.extra.w!=0. {fill = mix(fill,irradiance(-n)*1.0,.35*soft);}
+    if soak>0. {fill = mix(fill,irradiance(-n),.3);}
     let r = reflect(-v,n);
     let ab = splitSum(rough,nv);
     let horizon = sq(sat(1.+1.2*dot(r,ng)));
@@ -342,6 +371,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
         let sheen = (.04+.96*schlick(vh))*coat*lobe(ch,cv,max(onto2,1.e-3),lacquer)*onto2*beam;
         let keep = 1.-cf;
         direct *= keep;
+        crossed *= keep;
         ambient *= keep;
         shine = shine*keep+sheen;
         spec = spec*keep+mirroredLight(f.p,cr,lacquer)*veil*cf*sq(sat(1.+1.2*dot(cr,ng)));
@@ -360,7 +390,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     }
     let glow = base*o.material.z;
     let through = alpha;
-    var rgb = (direct+ambient+glow)*through+shine+spec;
+    var rgb = (direct+ambient+crossed+glow)*through+shine+spec;
     // Glass keeps its reflections at any opacity.
     alpha = max(alpha,sat(energy(f0*ab.x+ab.y)+coat*.04));
     if !over {alpha = 1.;}
