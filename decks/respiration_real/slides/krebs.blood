@@ -1,0 +1,148 @@
+/// Pyruvate oxidation and the Krebs cycle: the carbons leave one by one as CO₂.
+namespace respiration_real
+
+fn krebs_slide() -> stage.Slide<State> {
+    stage.Slide { key: "krebs", title: "The carbon leaves as CO₂", draw: krebs_words, ui: .Some(krebs_ui), scene: .Some(stage.Scene { tick: krebs_tick, shot: krebs_shot, set: krebs_set }), notes: """
+        The two pyruvates are in the matrix now. Press Turn once for each. Follow the carbons.
+
+        At the gate a pyruvate loses its first carbon as CO₂. The other two join a four-carbon molecule, which makes six. Going around, two more carbons leave as CO₂, and we are back to four, ready for the next.
+
+        Each pyruvate gives 3 CO₂, 4 NADH, 1 FADH₂ and 1 ATP. After two turns all six carbons of the glucose are gone.
+
+        So the CO₂ a plant gives off was sugar a moment ago. And very little ATP has been made so far. Nearly all the energy is in the blue carriers. What happens to them?
+
+        The shapes on the ring are the real enzymes, from citrate synthase at the top, drawn to one scale. The one at the upper left is the first part of the pyruvate dehydrogenase, which is the gate.
+
+        In plants this step makes ATP directly. Animals often make GTP, which is worth the same.
+        """ }
+}
+/// Finished turns, and the seconds into the current one, or negative between them.
+@derive(Copy) @repr(C)
+pub struct Krebs { pub turns: u32 = 0, pub t: f32 = -1.0 }
+const TURN: f32 = 7.4
+const RING_R: f32 = 1.62
+fn krebs_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.krebs = if in.preview() { Krebs { turns: 1, t: 3.75 } } else { Krebs {} } }
+    if st.krebs.t < 0.0 || in.preview() { return }
+    st.krebs.t += in.dt
+    if st.krebs.t >= TURN { st.krebs = Krebs { turns: st.krebs.turns + 1 } }
+}
+const CYCLE: str = "models/cycle.glb"
+const ENZYMES: [str; 8] = ["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7"]
+/// When each product leaves, in seconds into a turn, and where on the ring, in turns clockwise from the top. The
+/// first CO₂ and NADH come off at the gate, before the ring.
+@derive(Copy, Eq)
+enum Gas { Co2, Nadh, Fadh, Atp }
+fn events() -> Vec<(f32, f32, Gas)> {
+    [
+        (1.0, -1.0, .Co2), (1.25, -1.0, .Nadh)
+        (3.55, 0.25, .Co2), (3.75, 0.25, .Nadh)
+        (4.12, 0.375, .Co2), (4.32, 0.375, .Nadh)
+        (4.70, 0.50, .Atp), (5.27, 0.625, .Fadh), (6.42, 0.875, .Nadh)
+    ]
+}
+fn made(k: Krebs, what: Gas) -> u32 {
+    let n: u32 = 0
+    for e in events() { if e.2 == what { n += k.turns + (if k.t >= e.0 { 1 } else { 0 }) } }
+    n
+}
+fn on_ring(turn: f32) -> math.Vec3 { stage.v3(sin(turn * stage.TAU) * RING_R, cos(turn * stage.TAU) * RING_R, 0.0) }
+/// How far around the ring the molecule is.
+fn krebs_turn(t: f32) -> f32 { if t < 2.4 { 0.0 } else { 1.0 * stage.span(t, 2.4, 4.6) } }
+fn krebs_at() -> math.Vec3 { stage.v3(2000.0, MATRIX, 0.0) }
+fn krebs_shot(st: State, g: stage.Gfx) -> stage.Shot { view(krebs_at(), 17.0, 0.06, 0.10, 0.40, 24.0, 100.0) }
+fn krebs_set(st: State, mut s: stage.Space) {
+    let k = st.krebs
+    let p = krebs_at()
+    let t = k.t
+    s.group(x: p.x, y: p.y, z: p.z) { mut s =>
+        // The eight enzymes, in order from the top, and a thin track that the molecule follows past them.
+        let flesh = stage.Inside { soak: 0.12 }
+        for i in 0..8u32 {
+            let a = i.to_f32() / 8.0
+            let q = on_ring(a).scale(1.10)
+            // The one at work leans in.
+            let busy = if t >= 2.4 { std.f32.max(0.0, 1.0 - std.f32.abs(krebs_turn(t) - a) * 11.0) } else if t > 1.4 && i == 0 { stage.span(t, 1.6, 0.8) } else { 0.0 }
+            s.group(x: q.x, y: q.y, z: -0.62 + 0.03 * sin(s.t * 0.7 + i.to_f32() * 1.9), roll: 0.0 - a * stage.TAU + 0.05 * sin(s.t * 0.5 + i.to_f32()), yaw: 0.10 * sin(s.t * 0.35 + i.to_f32() * 1.3), scale: 1.0 + 0.10 * smooth(busy)) { mut s => s.model(CYCLE, ENZYMES[i.to_u64()], inside: flesh) }
+        }
+        s.group(z: 0.06, pitch: stage.TAU * 0.25) { mut s => s.ring(math.Vec3.ZERO, RING_R, 0.022, stage.Mat { color: CREAM, rough: 0.4, glow: 0.5, casts: false }) }
+        for i in 0..4u32 {
+            let a = 0.1875 + i.to_f32() * 0.25
+            let q = on_ring(a).add(stage.v3(0.0, 0.0, 0.06))
+            let d = on_ring(a + 0.25).normalize_or_zero()
+            s.arrow(q.sub(d.scale(0.13)), q.add(d.scale(0.13)), 0.045, stage.Mat { color: CREAM, rough: 0.4, glow: 0.5, casts: false })
+        }
+        s.group(x: -2.25, y: 2.08, z: -0.62, yaw: 0.2 * sin(s.t * 0.3), roll: 0.05 * sin(s.t * 0.5), scale: 1.0 + 0.10 * (if t >= 0.0 { smooth(std.f32.max(0.0, 1.0 - std.f32.abs(t - 1.2) * 1.6)) } else { 0.0 })) { mut s => s.model(CYCLE, "gate", inside: flesh) }
+        // The molecule on the ring: four carbons, six once two have joined, then five and four again.
+        let turn = krebs_turn(t)
+        let n: u32 = if t < 2.4 { 4 } else if t < 3.6 { 6 } else if t < 4.6 { 5 } else { 4 }
+        let last = math.Vec3.ZERO
+        for j in 0..n {
+            let a = turn + (j.to_f32() - (n.to_f32() - 1.0) * 0.5) * 0.052
+            let zig: f32 = if j % 2 == 0 { 0.09 } else { -0.09 }
+            let q = on_ring(a)
+            let at = q.add(q.normalize_or_zero().scale(zig)).add(stage.v3(0.0, 0.0, 0.12))
+            if j > 0 { bond(mut s, last, at, 0.07) }
+            atom(mut s, at, 0.225, CARBON)
+            last = at
+        }
+        // Pyruvates waiting on the left, and the one going in.
+        let waiting = 2 - std.num.min(k.turns + (if t >= 0.0 { 1 } else { 0 }), 2)
+        for i in 0..waiting { trio(mut s, stage.v3(-3.05, 0.85 - (i + 2 - waiting).to_f32() * 1.0 + 0.04 * sin(s.t + i.to_f32()), 0.0), 3) }
+        if t >= 0.0 && t < 2.4 {
+            let gate = stage.v3(-2.45, 2.0, 0.12)
+            let from = stage.v3(-3.05, 0.85 - k.turns.to_f32() * 1.0, 0.0)
+            let q = if t < 1.0 { from.lerp(gate, stage.ease_in_out(stage.span(t, 0.0, 1.0))) } else { gate.lerp(stage.v3(-0.25, RING_R + 0.02, 0.12), stage.ease_in_out(stage.span(t, 1.4, 1.0))) }
+            trio(mut s, q, if t < 1.0 { 3 } else { 2 })
+        }
+        // What comes off flies outwards and is gone.
+        if t >= 0.0 {
+            for e in events() {
+                let u = stage.span(t, e.0, 1.7)
+                if u <= 0.0 || u >= 1.0 { continue }
+                let from = if e.1 < 0.0 { stage.v3(-2.5, 2.05, 0.3) } else { on_ring(e.1) }
+                let way = if e.1 < 0.0 { stage.v3(if e.2 == .Co2 { -0.9 } else { 0.35 }, 0.75, 0.3) } else { on_ring(e.1).normalize_or_zero().add(stage.v3(0.25, 0.15, 0.35)) }
+                let at = from.add(way.scale(0.35 + 1.45 * stage.ease_out(u)))
+                let size = stage.ease_out(stage.span(u, 0.0, 0.15)) * (1.0 - smooth(stage.span(u, 0.7, 0.3)))
+                match e.2 {
+                    .Co2 => { s.group(x: at.x, y: at.y, z: at.z, roll: 0.4 + u, yaw: u, scale: 1.05 * size) { mut s => co2(mut s) } }
+                    .Atp => atp(mut s, at, 0.24 * size)
+                    _ => carrier(mut s, at, 0.24 * size)
+                }
+            }
+        }
+    }
+}
+/// `n` carbons in a short chain.
+fn trio(mut s: stage.Space, at: math.Vec3, n: u32) {
+    let last = math.Vec3.ZERO
+    for i in 0..n {
+        let q = at.add(stage.v3((i.to_f32() - 1.0) * 0.46, if i % 2 == 0 { 0.09 } else { -0.09 }, 0.0))
+        if i > 0 { bond(mut s, last, q, 0.07) }
+        atom(mut s, q, 0.225, CARBON)
+        last = q
+    }
+}
+fn krebs_words(mut st: State, mut g: stage.Gfx) {
+    let k = st.krebs
+    scrim(st, mut g, 1200.0)
+    headline(st, mut g, if k.turns >= 2 { "All six carbons\nare gone" } else { "The carbon\nleaves as CO₂" }, 104.0)
+    copy(st, mut g, LEFT + 4.0, 322.0, "Krebs cycle, in the matrix")
+    let y: f32 = 430.0
+    count(st, mut g, LEFT, y, "${made(k, .Co2)}", "CO₂ released", OXYGEN)
+    count(st, mut g, LEFT + 270.0, y, "${made(k, .Atp)}", "ATP", GOLD)
+    count(st, mut g, LEFT, y + 180.0, "${made(k, .Nadh)}", "NADH", BLUE)
+    count(st, mut g, LEFT + 270.0, y + 180.0, "${made(k, .Fadh)}", "FADH₂", BLUE)
+}
+fn krebs_ui(mut st: State, mut g: stage.Gfx) {
+    let r = low_left(340.0)
+    let k = st.krebs
+    if k.t >= 0.0 { return }
+    if k.turns < 2 {
+        if g.main_button("turn", r, if k.turns == 0 { "Turn" } else { "Second turn" }, symbol: "arrow.clockwise", tint: EMBER) { st.krebs.t = 0.0 }
+    } else if g.button("krebs-again", r, "Again", symbol: "arrow.counterclockwise") { st.krebs = Krebs {} }
+}
+test "two turns use up the six carbons of a glucose" {
+    let k = Krebs { turns: 2 }
+    assert made(k, .Co2) == 6 && made(k, .Nadh) == 8 && made(k, .Fadh) == 2 && made(k, .Atp) == 2
+}

@@ -29,7 +29,9 @@ priv fn same_casters(scene: [f32], outside: u32, mut saved: [f32]) -> bool {
         }
         // Mesh key, alpha map and cutoff. Animated casters also depend on wind and time.
         let sway = if outside == SKY_SKIP { 0.0f32 } else { scene[at+41]*scene[73] }
-        for v in [scene[at+24],scene[at+25],scene[at+23],(flags & MASKED).to_f32(),sway,if sway > 0.0 { scene[54] } else { 0.0 }] {
+        // Glass and alpha-cutout leaves share the masked pass, but cast different patterns.
+        let mask = if scene[at+44] > 0.0 { 2.0f32 } else if (flags & MASKED) != 0 { 1.0f32 } else { 0.0f32 }
+        for v in [scene[at+24],scene[at+25],scene[at+23],mask,sway,if sway > 0.0 { scene[54] } else { 0.0 }] {
             if v != saved[cursor] { same = false }
             saved[cursor] = v
             cursor += 1
@@ -81,48 +83,60 @@ fn reuse_maps(scene: [f32], active: u32, side: u32, real: bool, mut saved: [f32]
 }
 
 test "directional sky ignores wind and sun, but follows blockers and the snapped grid" {
-    let scene = [0.0f32;296]
-    let saved = [0.0f32;592]
-    scene[208+41] = 1.0
+    let scene = [0.0f32;304]
+    let saved = [0.0f32;608]
+    scene[HEADER+41] = 1.0
     scene[73] = 0.5
-    scene[252+19] = SKY_SKIP.to_f32()
+    scene[HEADER+STRIDE+19] = SKY_SKIP.to_f32()
     let maps = SKY_GRID | WIDE_MAP
     assert reuse_maps(scene,maps,1024,true,mut saved) == 0
     scene[54] += 1.0
     assert reuse_maps(scene,maps,1024,true,mut saved) == SKY_GRID
     scene[16] = 1.0
-    scene[252+9] = 3.0
+    scene[HEADER+STRIDE+9] = 3.0
     assert reuse_maps(scene,maps,2048,true,mut saved) == SKY_GRID
     scene[76] += 2.0
     assert reuse_maps(scene,maps,2048,true,mut saved) == WIDE_MAP
-    scene[208+9] = 3.0
+    scene[HEADER+9] = 3.0
     assert reuse_maps(scene,maps,2048,true,mut saved) == 0
     assert reuse_maps(scene,maps,2048,true,mut saved) == maps
     assert reuse_maps(scene,SHADE_GRID | WIDE_MAP,2048,true,mut saved) == WIDE_MAP
     assert reuse_maps(scene,maps,2048,true,mut saved) == WIDE_MAP
 }
 
+test "turning a masked caster into glass updates sun and sky shadows" {
+    let scene = [0.0f32;256]
+    let saved = [0.0f32;512]
+    let maps = WIDE_MAP | SKY_GRID
+    scene[HEADER+19] = MASKED.to_f32()
+    assert reuse_maps(scene,maps,1024,true,mut saved) == 0
+    assert reuse_maps(scene,maps,1024,true,mut saved) == maps
+    scene[HEADER+44] = 0.25
+    assert reuse_maps(scene,maps,1024,true,mut saved) == 0
+    assert reuse_maps(scene,maps,1024,true,mut saved) == maps
+}
+
 test "shadow reuse follows caster membership, lighting, wind and map resolution" {
-    let scene = [0.0f32;296]
-    let saved = [0.0f32;592]
+    let scene = [0.0f32;304]
+    let saved = [0.0f32;608]
     // The first caster is only in the far cascade. The second never casts.
-    scene[208+19] = 768.0
-    scene[252+19] = 1.0
+    scene[HEADER+19] = 768.0
+    scene[HEADER+STRIDE+19] = 1.0
     assert reuse_maps(scene,15,1024,true,mut saved) == 0
     scene[0] = 5.0
     scene[54] = 1.0
-    scene[252+9] = 3.0
+    scene[HEADER+STRIDE+9] = 3.0
     assert reuse_maps(scene,15,1024,true,mut saved) == 15
-    scene[208+9] = 2.0
+    scene[HEADER+9] = 2.0
     assert reuse_maps(scene,15,1024,true,mut saved) == 3
-    scene[208+19] = 64.0
-    scene[208+41] = 1.0
+    scene[HEADER+19] = 64.0
+    scene[HEADER+41] = 1.0
     scene[73] = 0.5
     assert reuse_maps(scene,15,1024,true,mut saved) == 0
     scene[54] += 0.1
     assert reuse_maps(scene,15,1024,true,mut saved) == 0
     assert reuse_maps(scene,15,1024,true,mut saved) == 15
-    scene[208+23] = 0.5
+    scene[HEADER+23] = 0.5
     assert reuse_maps(scene,15,1024,true,mut saved) == 0
     scene[16] = 1.0
     assert reuse_maps(scene,15,1024,true,mut saved) == 0

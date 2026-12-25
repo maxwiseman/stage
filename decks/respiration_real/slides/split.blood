@@ -1,0 +1,86 @@
+/// Glycolysis: a six-carbon sugar becomes two three-carbon pyruvates.
+namespace respiration_real
+
+fn split_slide() -> stage.Slide<State> {
+    stage.Slide { key: "split", title: "Glycolysis splits the sugar", draw: split_words, ui: .Some(split_ui), scene: .Some(stage.Scene { tick: split_tick, shot: split_shot, set: split_set }), notes: """
+        We are still in the cytosol, in between the organelles. Only the carbons are drawn: six in a glucose.
+
+        Press Split. The cell pays 2 ATP first, like striking a match. Then it earns 4 back, so the net gain is 2. Two NADH carry off high-energy electrons for later.
+
+        What is left is two pyruvates with three carbons each. No carbon has been lost yet, and no oxygen has been used. Most of the energy is still in the pyruvate.
+
+        In reality this takes ten steps, each with its own enzyme.
+        """ }
+}
+/// Seconds since the split began, or negative before it.
+@derive(Copy) @repr(C)
+pub struct Split { pub t: f32 = -1.0 }
+const SPLIT_LONG: f32 = 5.6
+fn split_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.split.t = if in.preview() { SPLIT_LONG } else { -1.0 } }
+    if st.split.t >= 0.0 && !in.preview() { st.split.t = std.f32.min(st.split.t + in.dt, SPLIT_LONG) }
+}
+fn split_at() -> math.Vec3 { stage.v3(1000.6, CYTOSOL, 0.0) }
+fn split_shot(st: State, g: stage.Gfx) -> stage.Shot { stage.Shot { reach: 24.0, ..view(split_at(), 16.0, -0.10, 0.12, 0.38, 24.0, 80.0) } }
+fn split_set(st: State, mut s: stage.Space) {
+    let t = st.split.t
+    let p = split_at()
+    // Face the camera, so that rows are level on screen.
+    s.group(x: p.x, y: p.y, z: p.z, yaw: -0.10, pitch: -0.12) { mut s =>
+        let apart = stage.ease_in_out(stage.span(t, 1.5, 1.3))
+        let shake = 0.05 * sin(t * 46.0) * stage.span(t, 0.9, 0.5) * (1.0 - stage.span(t, 1.5, 0.2))
+        for half in 0..2u32 {
+            let side: f32 = if half == 0 { -1.0 } else { 1.0 }
+            let x = side * (1.02 + 1.10 * apart)
+            let bob = 0.05 * sin(s.t * 1.1 + half.to_f32() * 2.0)
+            s.group(x: x + shake, y: 0.45 + bob, roll: side * 0.14 * apart) { mut s =>
+                let last = math.Vec3.ZERO
+                for k in 0..3u32 {
+                    let at = stage.v3((k.to_f32() - 1.0) * 0.68, if (k + half) % 2 == 0 { 0.15 } else { -0.15 }, 0.0)
+                    if k > 0 { bond(mut s, last, at, 0.10) }
+                    atom(mut s, at, 0.36, CARBON)
+                    last = at
+                }
+            }
+            // Two ATP go in, one at each end, and are spent.
+            let near = stage.ease_in_out(stage.span(t, 0.0 + half.to_f32() * 0.12, 0.9))
+            let gone = 1.0 - stage.span(t, 1.5, 0.5)
+            if gone > 0.0 { atp(mut s, stage.v3(side * 2.6, -1.25, 0.6).lerp(stage.v3(side * 2.35, 0.55, 0.35), near), 0.25 * gone, 1.0 - stage.span(t, 0.85, 0.35)) }
+            // Each half then pays back two ATP and loads one carrier.
+            for k in 0..3u32 {
+                let out = stage.ease_out(stage.span(t, 2.9 + k.to_f32() * 0.55 + half.to_f32() * 0.15, 0.8))
+                if out <= 0.0 { continue }
+                let at = stage.v3(x, 0.4, 0.4).lerp(stage.v3(side * 2.12 + (k.to_f32() - 1.0) * 0.72, -1.25 + 0.04 * sin(s.t * 1.4 + k.to_f32()), 0.4), out)
+                if k < 2 { atp(mut s, at, 0.25 * out) } else { carrier(mut s, at, 0.25 * out) }
+            }
+        }
+        // The one bond that breaks.
+        let snap = 1.0 - stage.span(t, 1.45, 0.12)
+        if snap > 0.0 { bond(mut s, stage.v3(-0.34 + shake, 0.60, 0.0), stage.v3(0.34 + shake, 0.30, 0.0), 0.10 * snap) }
+    }
+}
+fn split_words(mut st: State, mut g: stage.Gfx) {
+    let t = st.split.t
+    scrim(st, mut g, 1000.0)
+    headline(st, mut g, "Glycolysis\nsplits the sugar", 104.0)
+    copy(st, mut g, LEFT + 4.0, 322.0, "In the cytosol, without oxygen")
+    let done = stage.span(t, 4.7, 0.5)
+    if done > 0.0 {
+        g.fade(done) { mut g =>
+            count(st, mut g, LEFT, 440.0, "2", "ATP gained: 4 made, 2 spent", GOLD)
+            count(st, mut g, LEFT, 610.0, "2", "NADH, loaded with electrons", BLUE)
+        }
+    }
+    if st.nav.from == 0 {
+        if t < 1.4 { under(st, mut g, split_at().add(stage.v3(0.0, -0.75, 1.0)), "Glucose, 6 carbons", 38.0) }
+        else if t > 2.8 {
+            for side in [-1.0f32, 1.0] { under(st, mut g, split_at().add(stage.v3(side * 2.12, 1.35, 0.0)), "Pyruvate, 3 carbons", 34.0) }
+        }
+    }
+}
+fn split_ui(mut st: State, mut g: stage.Gfx) {
+    let r = low_left(280.0)
+    if st.split.t < 0.0 {
+        if g.main_button("split", r, "Split", symbol: "scissors", tint: EMBER) { st.split.t = 0.0 }
+    } else if st.split.t >= SPLIT_LONG && g.button("split-again", r, "Again", symbol: "arrow.counterclockwise") { st.split.t = -1.0 }
+}

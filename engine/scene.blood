@@ -1,9 +1,9 @@
 /// A portable display list. Platforms supply resource handles, never camera
-/// matrices or materials. A row is eleven vec4s, directly usable as WGSL storage.
+/// matrices or materials. A row is twelve vec4s, directly usable as WGSL storage.
 namespace stage_engine
 
 const HEADER: u64 = 208
-const STRIDE: u64 = 44
+const STRIDE: u64 = 48
 priv const PART: u64 = 48
 // Row flags. The first six belong to the SDK. Masked surfaces need their
 // texture in a shadow pass, and each shadow map skips what lies outside it.
@@ -20,6 +20,8 @@ priv struct Draw {
     row: [f32;28] = [0.0f32;28]
     // Tile size in metres for a mapped surface, sway, normal strength, spare.
     more: [f32;4] = [0.0f32,0.0,1.0,0.0]
+    // How far glass and light reach below the surface, how much it bends, and a waterline.
+    inside: [f32;4] = [0.0f32,0.0,0.0,0.0]
     source: u64 = 0
     recentered: bool = false
     order: f64 = 0.0
@@ -108,8 +110,18 @@ priv fn item(m: [f32], paint: [f32], geo: f32, image: f32) -> Draw {
     d
 }
 
+/// Glass needs the passes that a probe turns on. Elsewhere it is a clear film.
+priv fn within(mut d: Draw, a: [f32], real: bool) {
+    for j in 0..4u64 { d.inside[j] = a[j] }
+    // Glass casts a thin shadow, which the masked shadow passes draw.
+    if real && a[0] > 0.0 { d.row[19] = (d.row[19].to_u32() | MASKED).to_f32() }
+    if !real && a[0] > 0.0 {
+        d.inside[0] = 0.0
+        d.row[15] = std.f32.min(d.row[15],0.35)
+    }
+}
 priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
-    let obj = Draw { row: d.row, more: d.more, source: draws.len() }
+    let obj = Draw { row: d.row, more: d.more, inside: d.inside, source: draws.len() }
     // Recentering affects motion only. Keep it out of the GPU material and sort key.
     let material = d.row[19].to_u32()
     obj.recentered = (material & (LAWN | RECENTERED)) != 0
@@ -143,7 +155,11 @@ priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
     }
     // Sort solid instances by mesh and state for one indexed draw per run.
     // Transparent surfaces are drawn back to front after the opaque pass.
-    if d.row[15] < 0.999 || d.row[23] < 0.0 {
+    // Glass is solid, but needs the finished picture behind it.
+    if d.inside[0] > 0.0 {
+        obj.row[27] = 2.0
+        obj.order = d.row[24].to_f64()*4096.0+obj.row[19].to_f64()+obj.row[26].to_f64()*2048.0
+    } else if d.row[15] < 0.999 || d.row[23] < 0.0 {
         obj.row[27] = 1.0
         obj.order = 10000000000.0-std.num.min(1000000000.0,p.sub(eye).len2())
     } else {
@@ -159,6 +175,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
     if words.len() < SCENE_WORDS || out.len() < HEADER || models.len()%PART != 0 { return 0 }
     configure(words,mut out)
     let draws: Vec<Draw> = []
+    let real = words[56] >= 0.0
     let i = SCENE_WORDS
     let labels = 0u64
     let lamps = 0u64
@@ -170,10 +187,11 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
         let a = words[i..i+n.to_u64()]
         i += n.to_u64()
         if op == 36.0 { break }
-        if op == 31.0 && (n == 24.0 || n == 28.0) {
+        if op == 31.0 && (n == 24.0 || n == 28.0 || n == 32.0) {
             let d = item(a[1..13],a[13..24],a[0],0.0)
             // A skin borrows the maps and finish of a part in a model file.
-            if n == 28.0 {
+            if n == 32.0 { within(mut d,a[28..32],real) }
+            if n >= 28.0 && a[26] > 0.0 {
                 let found = false
                 for part in 0..models.len()/PART {
                     let m = models[part*PART..(part+1)*PART]
@@ -202,7 +220,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
                 for j in 0..8u64 { out[64+j] = a[5+j] }
                 out[75] = a[13]
             }
-        } else if op == 37.0 && n == 24.0 {
+        } else if op == 37.0 && (n == 24.0 || n == 28.0) {
             let path = resource(text,a[19],a[20])
             let name = resource(text,a[21],a[22])
             let found = false
@@ -219,6 +237,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
                 d.row[19] = (a[16].to_u32() | (if d.row[23] > 0.0 { MASKED } else { 0 })).to_f32()
                 d.row[21] = std.num.max(a[17],m[37])
                 d.more = [0.0,m[45],m[44],0.0]
+                if n == 28.0 { within(mut d,a[24..28],real) }
                 place(mut draws,out,d,m[40..44])
             }
             if !found { out[62] += 1.0 }
@@ -246,7 +265,10 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
             out[dest+28+j] = if keep { previous[src+j] } else { row[j] }
             previous[src+j] = row[j]
         }
-        for j in 0..4u64 { out[dest+40+j] = draws[k].more[j] }
+        for j in 0..4u64 {
+            out[dest+40+j] = draws[k].more[j]
+            out[dest+44+j] = draws[k].inside[j]
+        }
         // The bounds slide under the camera. Keep real changes in height.
         if draws[k].recentered {
             out[dest+28+9] = row[9]
@@ -265,13 +287,13 @@ test "recentered ground keeps world motion separate from camera motion" {
     let pose = SCENE_WORDS+3
     for flags in [17.0f32,4097.0,65.0,1.0] {
         let prior = [0.0f32;14]
-        let out = [0.0f32;252]
+        let out = [0.0f32;256]
         words[pose+19] = flags
         for step in [0.0f32,1.0] {
             words[pose+9] = step
             words[pose+10] = step*0.5
             words[pose+11] = step*2.0
-            assert stage_scene(words,[],[],[],mut prior,mut out) == 252
+            assert stage_scene(words,[],[],[],mut prior,mut out) == 256
         }
         let old = HEADER+28
         assert out[old+10] == 0.0

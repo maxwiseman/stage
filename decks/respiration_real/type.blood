@@ -1,0 +1,134 @@
+/// Words, readouts and controls. They are laid out on a canvas at least 1920 wide and shrink together on a
+/// narrower screen.
+namespace respiration_real
+
+const INK: stage.Color = stage.Color { r: 0.075, g: 0.196, b: 0.165 }
+const CREAM: stage.Color = stage.Color { r: 1.0, g: 0.975, b: 0.92 }
+const LEFT: f32 = 104.0
+fn face() -> stage.Font { .Named { family: "Gill Sans" } }
+
+/// The width of the canvas that words are laid out on.
+fn wide(g: stage.Gfx) -> f32 { std.f32.max(g.w, 1920.0) }
+
+/// The colour of words.
+fn ink(st: State) -> stage.Color { CREAM }
+
+/// Gill Sans has no subscripts of its own, so a line with ₂ or its like in it is set in pieces.
+fn words(mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32, weight: f32, color: stage.Color, align: stage.Align = .Left, anchor: stage.Anchor = .Top) {
+    let look = stage.Type { size, weight, color, font: face(), align, anchor, tracking: if size > 60.0 { -0.015 } else { 0.0 }, leading: if size > 60.0 { 1.0 } else { 1.22 } }
+    if !has_low(say) {
+        g.text(x, y, say, look)
+        return
+    }
+    let lines = say.split("\n")
+    for i in 0..lines.len() { line(mut g, x, y + i.to_f32() * size * look.leading, lines[i].clone(), look) }
+}
+/// The digit a subscript stands for, or 10.
+fn low_digit(c: u32) -> u32 { if c >= 0x2080 && c <= 0x2089 { c - 0x2080 } else { 10 } }
+fn has_low(say: str) -> bool {
+    for c in say.chars() { if low_digit(c) < 10 { return true } }
+    false
+}
+fn line(mut g: stage.Gfx, x: f32, y: f32, say: str, look: stage.Type) {
+    // Runs of plain words and of subscripts take turns, starting with plain words.
+    let runs: Vec<str> = [""]
+    let low = false
+    let at: u64 = 0
+    for c in say.chars() {
+        let d = low_digit(c)
+        let long: u64 = if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        if (d < 10) != low {
+            low = !low
+            runs.push("")
+        }
+        let last = runs.len() - 1
+        if d < 10 { runs[last].push("$d") } else { runs[last].push(say[at..at + long].clone()) }
+        at += long
+    }
+    let small = stage.Type { size: look.size * 0.62, align: .Left, ..look }
+    let plain = stage.Type { align: .Left, ..look }
+    let total: f32 = 0.0
+    for i in 0..runs.len() { if runs[i].len() > 0 { total += g.measure(runs[i], if i % 2 == 0 { plain } else { small }).x } }
+    let px = x - total * match look.align { .Left => 0.0, .Center => 0.5, .Right => 1.0 }
+    let drop = look.size * match look.anchor { .Top => 0.50, .Middle => 0.20, .Baseline => 0.16 }
+    for i in 0..runs.len() {
+        let run = runs[i].clone()
+        if run.len() == 0 { continue }
+        let as_ = if i % 2 == 0 { plain } else { small }
+        g.text(px, if i % 2 == 0 { y } else { y + drop }, run, as_)
+        px += g.measure(run, as_).x
+    }
+}
+/// Shade falling in from the left and the top, so that words can be read on a busy picture. `to` is how far it reaches.
+fn scrim(st: State, mut g: stage.Gfx, to: f32 = 1150.0) {
+    let c = match depth_of(st.lens) { 0 => stage.rgb(0x0a0d06), 1 => stage.rgb(0x04140a), _ => stage.rgb(0x03101a) }
+    g.rect(stage.rect(-200.0, -600.0, to + 200.0, 2400.0), fill: c.fade(0.66), fill_to: .Some(c.fade(0.0)), angle: 0.0)
+    g.rect(stage.rect(-200.0, -200.0, wide(g) + 400.0, 560.0), fill: c.fade(0.30), fill_to: .Some(c.fade(0.0)), angle: stage.TAU * 0.25)
+}
+fn headline(st: State, mut g: stage.Gfx, say: str, size: f32 = 96.0) { words(mut g, LEFT, 78.0, say, size, 600.0, ink(st)) }
+fn copy(st: State, mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32 = 42.0) { words(mut g, x, y, say, size, 400.0, ink(st).fade(0.86)) }
+/// A number with its name underneath.
+fn count(st: State, mut g: stage.Gfx, x: f32, y: f32, value: str, name: str, color: stage.Color) {
+    g.circle(x + 15.0, y + 47.0, 15.0, fill: color)
+    words(mut g, x + 46.0, y, value, 84.0, 600.0, ink(st))
+    words(mut g, x + 48.0, y + 92.0, name, 32.0, 400.0, ink(st).fade(0.86))
+}
+
+/// Where a point of the scene is on the canvas that words are laid out on.
+fn pin(st: State, g: stage.Gfx, p: math.Vec3) -> math.Vec3 {
+    g.project(st.lens, p, g.full())
+}
+/// A name beside a thing in the scene, joined to it by a thin line. `dx, dy` is where the words go from there.
+fn label(st: State, mut g: stage.Gfx, p: math.Vec3, dx: f32, dy: f32, say: str, size: f32 = 36.0) {
+    let q = pin(st, g, p)
+    if q.z < 0.0 { return }
+    let c = ink(st)
+    g.line(q.x, q.y, q.x + dx, q.y + dy, 2.5, c.fade(0.8))
+    g.circle(q.x, q.y, 6.5, fill: c)
+    let left = dx < 0.0
+    let level = std.f32.abs(dx) > std.f32.abs(dy) * 0.4
+    if level { words(mut g, q.x + dx + (if left { -14.0 } else { 14.0 }), q.y + dy, say, size, 600.0, c, if left { .Right } else { .Left }, .Middle) }
+    else { words(mut g, q.x + dx, q.y + dy + (if dy < 0.0 { -28.0 } else { 28.0 }), say, size, 600.0, c, .Center, .Middle) }
+}
+/// Words under a thing in the scene.
+fn under(st: State, mut g: stage.Gfx, p: math.Vec3, say: str, size: f32, weight: f32 = 600.0, dy: f32 = 0.0) {
+    let q = pin(st, g, p)
+    if q.z > 0.0 { words(mut g, q.x, q.y + dy, say, size, weight, ink(st), .Center, .Middle) }
+}
+
+/// The glass bar of controls along the bottom, `w` wide, in the middle or starting at `x`. `body` writes on the
+/// glass, and has to write something.
+fn console(mut g: stage.Gfx, w: f32, body: (mut stage.Gfx, stage.Rect) -> ()) -> stage.Rect { console_at(mut g, (wide(g) - w) * 0.5, w, body) }
+fn console_at(mut g: stage.Gfx, x: f32, w: f32, body: (mut stage.Gfx, stage.Rect) -> ()) -> stage.Rect {
+    let r = stage.rect(x, 920.0, w, 108.0)
+    g.glass("console", r, radius: 54.0, dark: false) { mut g => body(mut g, r) }
+    r
+}
+/// What a control does, at its left.
+fn tag(mut g: stage.Gfx, x: f32, r: stage.Rect, say: str, room: f32, size: f32 = 34.0) {
+    g.fit_text(x, r.cy(), room, say, size: size, weight: 600.0, font: face(), color: INK, anchor: .Middle)
+}
+/// Where the bar's button goes, at its right end.
+fn act(r: stage.Rect, w: f32) -> stage.Rect { stage.rect(r.x + r.w - w - 12.0, r.y + 12.0, w, 84.0) }
+const LEAF: stage.Color = stage.Color { r: 0.09, g: 0.44, b: 0.25 }
+
+/// The time of day a slide wants in the garden.
+fn hour_for(st: State, key: str) -> f32 {
+    if key == "when" { return when_hour(st.when) }
+    if key == "day" { return st.day.hour }
+    if key == "flood" { 8.6 } else if key == "recap" { 17.5 } else { 16.4 }
+}
+/// Moves the light towards the hour of the slide being shown, the short way around the clock. Only a flight has to
+/// catch up. After that the light keeps to the slide's own time.
+fn turn_clock(mut st: State, key: str, flying: bool, dt: f32) {
+    let to = hour_for(st, key)
+    let gap = to - st.hour
+    gap -= std.f32.round(gap / 24.0) * 24.0
+    if flying { stage.chase(mut st.hour, st.hour + gap, 0.35, dt) } else { st.hour = to }
+    st.hour = std.f32.fract(st.hour / 24.0) * 24.0
+}
+
+/// The main action in the darker depths, where a green button would not stand out.
+const EMBER: stage.Color = stage.Color { r: 0.80, g: 0.27, b: 0.17 }
+/// Where a slide with words on the left keeps its one button.
+fn low_left(w: f32) -> stage.Rect { stage.rect(LEFT, 880.0, w, 92.0) }

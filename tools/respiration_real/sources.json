@@ -1,0 +1,202 @@
+{
+ "proteins/7ar7.cif.gz": {
+  "url": "https://files.rcsb.org/download/7ar7.cif.gz",
+  "sha256": "df623993f3b4616c74f779d6326e0582a0473871fcdffbd2b73c013b25f8b2d0"
+ },
+ "proteins/7jrg.cif.gz": {
+  "url": "https://files.rcsb.org/download/7jrg.cif.gz",
+  "sha256": "26c35fa857781350d2ed98b90f31d528fcf20fb415910be0f03d5ce2bfe76fcf"
+ },
+ "proteins/7jro.cif.gz": {
+  "url": "https://files.rcsb.org/download/7jro.cif.gz",
+  "sha256": "50756b3a54b5bcbedf23d8d0005237c33d7a53718f5ef370b75d5c1c8df4b394"
+ },
+ "proteins/6zpo.cif.gz": {
+  "url": "https://files.rcsb.org/download/6zpo.cif.gz",
+  "sha256": "43dfcc64dcdeeb82aede5356fd1cd0222f1090bf3b561bd1e2d5ee5db3b734e7"
+ },
+ "proteins/1ccr.cif.gz": {
+  "url": "https://files.rcsb.org/download/1ccr.cif.gz",
+  "sha256": "854b477df6e3d185ef18939918107df4af40fb0327b85bb254c31a7884f8c94a"
+ },
+ "potted_plant_02/potted_plant_02.gltf": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/potted_plant_02/potted_plant_02_2k.gltf",
+  "md5": "9161f84da94065f5b3888347c0f275ce"
+ },
+ "potted_plant_02/textures/potted_plant_02_leaves_diff_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_leaves_diff_2k.jpg",
+  "md5": "96aa3bba976e762eedced66d9832c2a5"
+ },
+ "potted_plant_02/textures/potted_plant_02_leaves_nor_gl_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_leaves_nor_gl_2k.jpg",
+  "md5": "c187345d2875a28be93e61db4dd61558"
+ },
+ "potted_plant_02/textures/potted_plant_02_pot_diff_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_pot_diff_2k.jpg",
+  "md5": "d7c6055680866af21f73e14a57bbd7d3"
+ },
+ "potted_plant_02/potted_plant_02.bin": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/potted_plant_02/potted_plant_02.bin",
+  "md5": "cdbd4619b2596c9c469ad34676085fa8"
+ },
+ "potted_plant_02/textures/potted_plant_02_leaves_rough_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_leaves_rough_2k.jpg",
+  "md5": "0b1e1d0c38da3a5d73dc1274fc739fa0"
+ },
+ "potted_plant_02/textures/potted_plant_02_pot_nor_gl_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_pot_nor_gl_2k.jpg",
+  "md5": "0b333cfc921defac311dc9232f2f01b9"
+ },
+ "potted_plant_02/textures/potted_plant_02_pot_rough_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/potted_plant_02/potted_plant_02_pot_rough_2k.jpg",
+  "md5": "08a89ef59d4fd0b19a925cc4d2c512af"
+ },
+ "wooden_picnic_table/wooden_picnic_table.gltf": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/wooden_picnic_table/wooden_picnic_table_2k.gltf",
+  "md5": "9421ec959f6447e5edbf2551b5cc6754"
+ },
+ "wooden_picnic_table/wooden_picnic_table.bin": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/wooden_picnic_table/wooden_picnic_table.bin",
+  "md5": "5d52db76187b9990c328f79612eafe5b"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_bottom_diff_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_bottom_diff_2k.jpg",
+  "md5": "1b7f3fc4cd25d3bd3f70fbc3d79abcda"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_top_arm_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_top_arm_2k.jpg",
+  "md5": "2d15a3d29e030399e103b281cd5d3ade"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_bottom_nor_gl_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_bottom_nor_gl_2k.jpg",
+  "md5": "fefd4371897586469d15c90e61bf2636"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_top_nor_gl_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_top_nor_gl_2k.jpg",
+  "md5": "3b39af73bd852ee53836ea8decb2ab12"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_bottom_arm_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_bottom_arm_2k.jpg",
+  "md5": "1d2d2b4aabb1de0081fa3ab46ca332fb"
+ },
+ "wooden_picnic_table/textures/wooden_picnic_table_top_diff_2k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wooden_picnic_table/wooden_picnic_table_top_diff_2k.jpg",
+  "md5": "95fc5e6a6ebc1c9f6ce36689bf748403"
+ },
+ "planter_pot_clay/planter_pot_clay.gltf": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/planter_pot_clay/planter_pot_clay_1k.gltf",
+  "md5": "1c78fcfd6144747c97e2b822a6229c0d"
+ },
+ "planter_pot_clay/textures/planter_pot_clay_diff_1k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/planter_pot_clay/planter_pot_clay_diff_1k.jpg",
+  "md5": "6823eb18ca73c8cdcb3cbc04704c443b"
+ },
+ "planter_pot_clay/planter_pot_clay.bin": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/planter_pot_clay/planter_pot_clay.bin",
+  "md5": "93aa55f6378a47c3e2d03eb5b98da8b0"
+ },
+ "planter_pot_clay/textures/planter_pot_clay_arm_1k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/planter_pot_clay/planter_pot_clay_arm_1k.jpg",
+  "md5": "ec397ae29f1f52292cbc9482037c11c4"
+ },
+ "planter_pot_clay/textures/planter_pot_clay_nor_gl_1k.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/planter_pot_clay/planter_pot_clay_nor_gl_1k.jpg",
+  "md5": "269b48d6a5038e97acf9d670b7381b3a"
+ },
+ "excavated_soil_wall/color.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/excavated_soil_wall/excavated_soil_wall_diff_2k.jpg",
+  "md5": "101206598b1560b20d7926c61a8cbd5f"
+ },
+ "excavated_soil_wall/normal.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/excavated_soil_wall/excavated_soil_wall_nor_gl_2k.jpg",
+  "md5": "4317ca90d956a836e51f2f5ea51a05a5"
+ },
+ "excavated_soil_wall/arm.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/excavated_soil_wall/excavated_soil_wall_arm_2k.jpg",
+  "md5": "eedb9fa5e98a1e0fe19d213023c02d16"
+ },
+ "excavated_soil_wall/height.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/excavated_soil_wall/excavated_soil_wall_disp_2k.jpg",
+  "md5": "336a9f3606d08551c34ca4788e416577"
+ },
+ "farm_soil/color.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/farm_soil/farm_soil_diff_2k.jpg",
+  "md5": "e3e04001c421396999827980615096b0"
+ },
+ "farm_soil/normal.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/farm_soil/farm_soil_nor_gl_2k.jpg",
+  "md5": "8401c6563fdfc601c118aecda0db0239"
+ },
+ "farm_soil/arm.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/farm_soil/farm_soil_arm_2k.jpg",
+  "md5": "d8324692c76df1a7246359842ebfc8c5"
+ },
+ "farm_soil/height.jpg": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/farm_soil/farm_soil_disp_2k.jpg",
+  "md5": "fa76120863c176194f21c4f97ecb049d"
+ },
+ "qwantani_moon_noon_puresky/qwantani_moon_noon_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_moon_noon_puresky_2k.hdr",
+  "md5": "fac6b0b47d6c40059df5718cfe8d0dd1"
+ },
+ "qwantani_dawn_puresky/qwantani_dawn_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_dawn_puresky_2k.hdr",
+  "md5": "4cb126e77a8f28c6ea0638f2ca471366"
+ },
+ "qwantani_sunrise_puresky/qwantani_sunrise_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_sunrise_puresky_2k.hdr",
+  "md5": "b5d5244221b3571199032dae0d9d6c5c"
+ },
+ "qwantani_morning_puresky/qwantani_morning_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_morning_puresky_2k.hdr",
+  "md5": "87dfe2068bbf9ad2dc9b4ee1c95ce30c"
+ },
+ "qwantani_noon_puresky/qwantani_noon_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_noon_puresky_2k.hdr",
+  "md5": "a316dccf04a17de5581240ed172790f0"
+ },
+ "qwantani_late_afternoon_puresky/qwantani_late_afternoon_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_late_afternoon_puresky_2k.hdr",
+  "md5": "29e6be57b9ce3ead992131fdd2eff285"
+ },
+ "qwantani_sunset_puresky/qwantani_sunset_puresky.hdr": {
+  "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_sunset_puresky_2k.hdr",
+  "md5": "b918af5fefb341535961ffdad5fab7bc"
+ },
+ "proteins/1cts.cif.gz": {
+  "url": "https://files.rcsb.org/download/1cts-assembly1.cif.gz",
+  "sha256": "7e331ed33fe55926e2339a5f4a3ed27c246c396506270f4a55c528a862009b1e"
+ },
+ "proteins/7acn.cif.gz": {
+  "url": "https://files.rcsb.org/download/7acn-assembly1.cif.gz",
+  "sha256": "893d7c09323d0147027ee3809a3d51cc440e2db75998636c305f93c3924195ac"
+ },
+ "proteins/6kdf.cif.gz": {
+  "url": "https://files.rcsb.org/download/6kdf-assembly1.cif.gz",
+  "sha256": "54f7a894507972e987dbc11f3f0a6feda98628244c340e5890e4e78929ef99ba"
+ },
+ "proteins/2jgd.cif.gz": {
+  "url": "https://files.rcsb.org/download/2jgd-assembly1.cif.gz",
+  "sha256": "2537a0f79798e5431c4039f5ba2c9877909c7d0891fba8e736b205954eb8bc36"
+ },
+ "proteins/1cqi.cif.gz": {
+  "url": "https://files.rcsb.org/download/1cqi-assembly1.cif.gz",
+  "sha256": "32d4aa88dbb9f94680813c4c55f99873e187e6d51470959ca8df375892beb59f"
+ },
+ "proteins/1zoy.cif.gz": {
+  "url": "https://files.rcsb.org/download/1zoy-assembly1.cif.gz",
+  "sha256": "9294dedfd04124d52fb9872de0c31f67623c48d09f06afba64b51d2d3bed5c25"
+ },
+ "proteins/1fuo.cif.gz": {
+  "url": "https://files.rcsb.org/download/1fuo-assembly1.cif.gz",
+  "sha256": "ce99da9be2273ef5f9e20ae7ebacfec24bdf2b3849dbcb3e493207b27a25b17e"
+ },
+ "proteins/1mld.cif.gz": {
+  "url": "https://files.rcsb.org/download/1mld-assembly1.cif.gz",
+  "sha256": "ee9dd33fe36a547dd221ba59f118ce1ad98a5a7921b94d8d83cf105bd993b632"
+ },
+ "proteins/1ni4.cif.gz": {
+  "url": "https://files.rcsb.org/download/1ni4-assembly1.cif.gz",
+  "sha256": "1354c696a29798376be34ece8f7be4abebbece6976492ec8b4d1407c84e82bbe"
+ }
+}

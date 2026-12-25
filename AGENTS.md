@@ -27,7 +27,7 @@ The canvas is always 1080 units tall and `g.w` wide (1920 at 16:9). In 3D, `+y` 
 | Fitting, annotations and picking | `g.fit`, `cam.zoom`, `g.project`, `g.project_direction`, `g.local`, `cam.plane` |
 | Native controls and panels | `g.glass`, `g.button`, `g.main_button`, `g.play_button`, `g.slider`, `g.segments`, `g.toggle` |
 | 3D with light, shadow and solid type | `g.scene` with `model`, `block`, `ball`, `can`, `arrow`, `text`, `mesh`, `lawn`, `lamp` |
-| [Photoreal scenes](docs/rendering.md#photoreal-scenes) | `World.probe`, `surroundings`, `canopy`, `far_shadows`, `stage.skinned`, `s.meadow`, `Mat.mirror`. Example: `decks/inertia_real` |
+| [Photoreal scenes](docs/rendering.md#photoreal-scenes) | `World.probe`, `surroundings`, `canopy`, `far_shadows`, `stage.skinned`, `s.meadow`, `Mat.mirror`, `Mat.inside` for glass, wet soil and light through leaves. Examples: `decks/inertia_real`, `decks/respiration_real` |
 | A slide as a picture inside 3D | `g.layer`, then `panel` in a scene |
 | Custom effects | `g.shader` with Metal source |
 | Motion | `stage.play`, `stage.toggle_play`, `stage.span`, `ease_*`, `chase`, `Spring`, and the `motion`, `noise` and `math` packages |
@@ -69,7 +69,7 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 - Place real models with `s.model("models/truck.glb", "wheel")` instead of building things from blocks and balls. `decks/inertia/models/make.py` makes this deck's with Blender. Any tool that exports `.glb` works, and a changed file reloads while presenting.
 - Give surfaces a reason to look real: `mottle` for ground and roads, `soft` for leaves and rubber, `coat` for car paint.
 - `s.lawn` grows grass everywhere except through things marked `bare`.
-- Use `g.scene` for every 3D view. Temporal antialiasing and automatic quality are built in. Start with `stage.World {}` and enable [extra effects](docs/rendering.md) selectively. `Camera.blur` around 3 separates a subject from the background. Keep `render_cost` at its default unless a whole deck has an unusual GPU workload.
+- Use `g.scene` for every 3D view. Temporal antialiasing and automatic quality are built in. Start with `stage.World {}` and enable [extra effects](docs/rendering.md) selectively. `Camera.blur` around 3 separates a subject from the background, and 20 to 120 gives the shallow focus of a macro lens. Keep `render_cost` at its default unless a whole deck has an unusual GPU workload.
 - Keep headlines over sky or open ground, not over trees.
 - Prefer one world with a place for each slide, and fly between them.
 

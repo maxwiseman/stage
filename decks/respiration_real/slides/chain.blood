@@ -1,0 +1,170 @@
+/// The electron transport chain and ATP synthase, running on a proton gradient. Take the oxygen away and it stops.
+namespace respiration_real
+
+fn chain_slide() -> stage.Slide<State> {
+    stage.Slide { key: "chain", title: "Protons drive a turbine", draw: chain_words, ui: .Some(chain_ui), scene: .Some(stage.Scene { tick: chain_tick, shot: chain_shot, set: chain_set }), notes: """
+        We are at the inner membrane. Above it is the narrow space between the membranes, below it the matrix.
+
+        The blue carriers drop off their electrons on the left. As the electrons pass along the purple pumps, the pumps push protons up. It is a dam: protons pile up on top and can only get back down through the gold turbine, ATP synthase. It really turns, and each full turn makes 3 ATP.
+
+        Oxygen waits at the end of the chain. It takes the used electrons, picks up protons and becomes water.
+
+        Now switch the oxygen off. Ask first: what will stop, and in which order? The electrons have nowhere to go, so the pumps stop. The turbine keeps going for a moment on the protons already up there, and then it stops too.
+
+        The model is slowed down. A real one turns around a hundred times a second. The third complex in the numbering, complex II, takes FADH₂ and pumps nothing, so it is left out. Plants also have a bypass, the alternative oxidase, which makes heat instead of ATP. Skunk cabbage uses it to melt snow.
+        """ }
+}
+/// `drive` follows the oxygen switch, `charge` is how full the space above is, 0 to 1. `pumped` and `flowed` count
+/// protons, up at each pump and down through the turbine.
+@derive(Copy) @repr(C)
+pub struct Chain { pub oxygen: bool = true, pub still: bool = false, pub drive: f32 = 1.0, pub charge: f32 = 0.75, pub pumped: f32 = 0.0, pub flowed: f32 = 0.0, pub rate: f32 = 0.0 }
+/// What the turbine needs before it moves.
+const LEAST: f32 = 0.22
+/// One frame of the dam: pumping gets harder as it fills, and the flow through the turbine grows with the pressure.
+fn Chain.step(mut c: Chain, dt: f32) {
+    stage.chase(mut c.drive, if c.oxygen { 1.0 } else { 0.0 }, 0.8, dt)
+    let up = c.drive * std.f32.max(0.0, 1.45 - c.charge) * 10.0
+    c.rate = std.f32.max(0.0, (c.charge - LEAST) / (1.0 - LEAST)) * 10.0
+    c.pumped += up / 3.0 * dt
+    c.flowed += c.rate * dt
+    c.charge = std.f32.clamp(c.charge + (up - c.rate) * 0.034 * dt, 0.0, 1.0)
+}
+fn chain_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.chain = Chain {} }
+    st.chain.step(if in.preview() { 0.0 } else { std.f32.min(in.dt, 0.1) })
+}
+const CHAIN_Y: f32 = -40.0
+fn chain_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, CHAIN_Y - 1.25, 0.0), 31.5, 0.0, 0.12, 0.0, 24.0, 115.0) }
+/// Where the machines stand along the membrane. `tools/respiration_real/proteins.py` leaves gaps for them there, and
+/// draws them all to one scale: a unit is 4 nm.
+const PUMPS: [f32; 3] = [-5.35, -1.05, 2.15]
+const TURBINE: f32 = 5.75
+fn proton(mut s: stage.Space, at: math.Vec3, size: f32) { if size > 0.02 { s.ball(at, 0.105 * size, stage.Mat { color: stage.rgb(0xf6f3e6), rough: 0.25, coat: 0.6, glow: 0.55, casts: false }) } }
+/// The way of an electron: from the carrier down the long arm of complex I, where the real iron clusters are, through
+/// the oily middle of the membrane to complex III, over to complex IV on a cytochrome c, and into oxygen.
+fn electron_path() -> Vec<math.Vec3> {
+    [
+        stage.v3(-7.9, -3.0, 1.75), stage.v3(-7.2, -2.3, 1.85), stage.v3(-6.7, -1.4, 1.75), stage.v3(-6.1, -0.45, 1.6), stage.v3(-4.0, 0.0, 1.6), stage.v3(-1.6, 0.0, 1.45)
+        stage.v3(-1.35, 0.95, 1.45), stage.v3(-0.6, 1.45, 1.2), stage.v3(1.3, 1.50, 1.2), stage.v3(2.0, 0.70, 1.25), stage.v3(2.0, 0.10, 1.25)
+    ]
+}
+const LEGS: f32 = 10.0
+fn electron_at(u: f32) -> math.Vec3 {
+    let path = electron_path()
+    let k = std.f32.clamp(u, 0.0, LEGS - 0.001)
+    let i = k.to_u64()
+    path[i].lerp(path[i + 1], smooth(k - i.to_f32()))
+}
+fn chain_set(st: State, mut s: stage.Space) {
+    let c = st.chain
+    s.group(x: 2000.0, y: CHAIN_Y) { mut s =>
+        s.model(MEMBRANE, "lipids", inside: stage.Inside { soak: 0.12 })
+        let flesh = stage.Inside { soak: 0.30 }
+        s.group(x: PUMPS[0]) { mut s => s.model(MEMBRANE, "one", inside: flesh) }
+        s.group(x: PUMPS[1]) { mut s => s.model(MEMBRANE, "three", inside: flesh) }
+        s.group(x: PUMPS[2]) { mut s => s.model(MEMBRANE, "four", inside: flesh) }
+        s.group(x: TURBINE) { mut s =>
+            s.model(MEMBRANE, "stator", inside: flesh)
+            s.group(yaw: c.flowed / 10.0 * stage.TAU) { mut s => s.model(MEMBRANE, "rotor", inside: flesh) }
+        }
+        // Other folds behind this one, far out of focus.
+        let dim = stage.rgb(0x66737f)
+        s.group(x: 1.5, y: 5.6, z: -17.0, yaw: 0.20, roll: 0.06, scale: 1.1) { mut s => s.model(MEMBRANE, "far", casts: false, tint: dim) }
+        s.group(x: -3.0, y: -9.0, z: -25.0, yaw: -0.24, roll: -0.05, scale: 1.4) { mut s => s.model(MEMBRANE, "far", casts: false, tint: dim) }
+        // Protons held above, and the few below.
+        for i in 0..64u32 {
+            let here = stage.span(c.charge * 64.0, i.to_f32(), 1.5)
+            let w = i.to_f32() * 1.7
+            proton(mut s, stage.v3(-9.0 + 17.4 * dice(i + 10) + 0.18 * sin(s.t * 0.8 + w), 1.35 + 1.15 * dice(i + 200) + 0.12 * sin(s.t * 1.1 + w * 1.3), -1.6 + 3.2 * dice(i + 400)), here)
+        }
+        for i in 0..12u32 { proton(mut s, stage.v3(-4.4 + 8.2 * dice(i + 700) + 0.2 * sin(s.t * 0.7 + i.to_f32()), -2.2 - 1.2 * dice(i + 800), -0.9 + 1.8 * dice(i + 900)), 0.8) }
+        // On their way up through the pumps, and down past the rotor.
+        for k in 0..3u32 {
+            for j in 0..3u32 {
+                let u = std.f32.fract(c.pumped / 3.0 + j.to_f32() / 3.0 + k.to_f32() * 0.21)
+                let out: f32 = if k == 2 { 1.05 } else { 1.45 }
+                proton(mut s, stage.v3(PUMPS[k.to_u64()] + 0.5 + 0.30 * sin(u * 3.0 + k.to_f32()), stage.mix(-1.3, 1.5, u), out + 0.1 * sin(u * 3.1)), std.f32.min(1.0, sin(u * 3.1415) * 2.5) * smooth(c.drive))
+            }
+        }
+        for j in 0..4u32 {
+            let u = std.f32.fract((c.flowed + j.to_f32() * 2.5) / 10.0)
+            proton(mut s, stage.v3(TURBINE + 0.72, stage.mix(1.5, -1.2, u), 0.95), std.f32.min(1.0, sin(u * 3.1415) * 2.5) * stage.span(c.rate, 0.0, 1.0))
+        }
+        // Electrons, and the cytochromes that ferry them between the last two pumps.
+        for j in 0..9u32 {
+            let u = std.f32.fract(c.pumped * 0.09 + j.to_f32() / 9.0) * LEGS
+            let ends = std.f32.min(1.0, std.f32.min(u, LEGS - u) * 3.0)
+            if ends > 0.05 { s.ball(electron_at(u), 0.085 * ends, stage.Mat { color: BLUE, glow: 4.0, casts: false }) }
+        }
+        for j in 0..2u32 {
+            // Over with an electron and back without.
+            let u = std.f32.fract(c.pumped * 0.045 + j.to_f32() * 0.5 + 0.12)
+            let there = smooth(stage.span(u, 0.0, 0.45)) - smooth(stage.span(u, 0.5, 0.45))
+            s.group(x: stage.mix(-0.75, 1.45, there), y: 1.42 + 0.30 * sin(there * 3.1415) + (if u > 0.5 { 0.45 * sin(there * 3.1415) } else { 0.0 }), z: 0.55 - (if u > 0.5 { 0.8 * sin(there * 3.1415) } else { 0.0 }), yaw: 1.0 + 0.6 * there + j.to_f32(), roll: 0.3 * sin(s.t * 0.6 + j.to_f32())) { mut s => s.model(MEMBRANE, "cytochrome", inside: flesh) }
+        }
+        // Loaded carriers arrive on the left, and dock.
+        for j in 0..2u32 {
+            let u = std.f32.fract(c.pumped * 0.11 + j.to_f32() * 0.5)
+            carrier(mut s, stage.v3(stage.mix(-10.2, -8.35, stage.ease_out(u)), -3.15 + 0.1 * sin(s.t + j.to_f32()), 1.2), 0.24 * std.f32.min(1.0, sin(u * 3.1415) * 3.0))
+        }
+        // Oxygen comes in under the last pump and leaves as water.
+        for j in 0..2u32 {
+            let u = std.f32.fract(c.pumped * 0.16 + j.to_f32() * 0.5)
+            let size = 0.62 * std.f32.min(1.0, sin(u * 3.1415) * 3.0) * smooth(c.drive)
+            if size > 0.02 {
+                s.group(x: 1.75 - 0.25 * (1.0 - u), y: stage.mix(-3.1, -1.05, u), z: 1.0, roll: s.t * 0.7, scale: size) { mut s => o2(mut s) }
+                s.group(x: 2.65 + 0.6 * u, y: stage.mix(-1.05, -3.0, u), z: 1.0, roll: 0.4 * sin(s.t), scale: size) { mut s => water(mut s) }
+            }
+        }
+        // Spent ATP goes into the head, and charged ATP comes out.
+        for j in 0..3u32 {
+            let u = std.f32.fract((c.flowed * 0.3 + j.to_f32()) / 3.0)
+            let size = 0.21 * std.f32.min(1.0, sin(u * 3.1415) * 3.0) * stage.span(c.rate, 0.0, 1.0)
+            if size > 0.01 {
+                atp(mut s, stage.v3(stage.mix(3.7, 4.6, u), stage.mix(-3.4, -3.0, u), 1.2), size, 0.0)
+                atp(mut s, stage.v3(stage.mix(6.8, 9.3, u), stage.mix(-2.8, -3.2, u) + 0.3 * sin(u * 3.0), 1.2), size)
+            }
+        }
+    }
+}
+fn chain_words(mut st: State, mut g: stage.Gfx) {
+    let c = st.chain
+    headline(st, mut g, if c.oxygen { "Protons drive a turbine" } else { "No oxygen, no flow" })
+    copy(st, mut g, LEFT + 4.0, 188.0, if c.oxygen { "Electrons power the pumps. Protons flow back through ATP synthase." } else { "With nothing to take the electrons, the whole chain stops." }, 40.0)
+    if st.nav.from != 0 { return }
+    let y = CHAIN_Y
+    under(st, mut g, stage.v3(1996.9, y - 4.98, 0.6), "Pumps", 36.0)
+    under(st, mut g, stage.v3(2002.1, y - 4.98, 0.6), if c.oxygen { "O₂ to H₂O" } else { "O₂ missing" }, 36.0)
+    under(st, mut g, stage.v3(2006.0, y - 4.98, 0.6), "ATP synthase", 36.0)
+    let q = pin(st, g, stage.v3(2009.0, y + 0.0, 1.0))
+    words(mut g, wide(g) - LEFT, q.y - 190.0, "Between\nmembranes", 32.0, 400.0, ink(st), .Right, .Middle)
+    words(mut g, wide(g) - LEFT, q.y + 200.0, "Matrix", 32.0, 400.0, ink(st), .Right, .Middle)
+}
+fn chain_ui(mut st: State, mut g: stage.Gfx) {
+    let c = st.chain
+    let r = console(mut g, 1240.0) { mut g, r =>
+        tag(mut g, r.x + 42.0, r, "Oxygen", 124.0)
+        tag(mut g, r.x + 332.0, r, "Protons held back", 270.0)
+        let bar = stage.rect(r.x + 630.0, r.cy() - 12.0, 230.0, 24.0)
+        g.rect(bar, fill: INK.fade(0.16), radius: 12.0)
+        g.rect(stage.rect(bar.x, bar.y, std.f32.max(24.0, bar.w * c.charge), 24.0), fill: LEAF, radius: 12.0)
+        let n = std.f32.round(c.rate * 0.3 * 10.0).to_u32()
+        tag(mut g, r.x + 894.0, r, "${n / 10}.${n % 10} ATP a second", 304.0)
+    }
+    st.chain.oxygen = g.toggle("oxygen", stage.rect(r.x + 176.0, r.y + 24.0, 120.0, 60.0), c.oxygen, "Oxygen")
+}
+test "without oxygen the turbine runs down, and starts again when it returns" {
+    let c = Chain {}
+    for _ in 0..600 { c.step(0.0166) }
+    let steady = c.rate
+    assert steady > 5.0
+    c.oxygen = false
+    for _ in 0..20 { c.step(0.0166) }
+    // The pumps stop first.
+    assert c.rate > steady * 0.8
+    for _ in 0..1500 { c.step(0.0166) }
+    assert c.rate < 0.2 && c.charge < LEAST + 0.05
+    c.oxygen = true
+    for _ in 0..900 { c.step(0.0166) }
+    assert std.f32.abs(c.rate - steady) < 0.3
+}

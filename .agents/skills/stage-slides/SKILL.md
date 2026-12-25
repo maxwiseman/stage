@@ -56,7 +56,7 @@ Choose extras only where they help. Use `crease: 0.8` for contact with the floor
 
 If the floor under a roof looks as bright as the open ground when the sun is low, try `World.sky_shadows: true` with a probe and `canopy: 0.7`. The default canopy estimates shade from the sun maps. The directional option measures the sky in five directions. Give moving props `blocks_sky: false` when only their sun shadow matters. Keep `focus` steady to reuse the 2 m grid. Check both ends of a sun sweep and move the roof away, as in [the lighting fixture](../../../tools/renderer/deck.blood).
 
-For a blank procedural scene, check the GPU log and the deck’s pack. The player combines engine and deck WGSL in one namespace. A duplicate `haze` or `canopy` prevented Coast from starting. The shared functions are now named `sceneHaze` and `sceneCanopy`. Check for duplicate functions and missing shader entry points with `./stage validate decks/coast dunes`. Only a real GPU run can check the full shader and pipeline. Run `python3 tools/gpu/bindings.py --write` and test both `./stage shot decks/coast /tmp/coast.png "wait 2"` and `./stage web decks/coast`. Check all three cameras and both skies. A binding type mismatch between vertex and fragment stages occurred when reading the probe texture dimensions from a vertex shader that needed only an index. Read the index from view uniforms and sample the filtered texture in the fragment stage.
+For a blank procedural scene, check the GPU log and the deck’s pack. The player combines engine and deck WGSL in one namespace. Duplicate helpers named `haze`, `canopy` or `travelled` prevented Coast from starting. The engine uses `sceneHaze`, `sceneCanopy` and `sceneLightDistance`. When combining shader changes, keep pass IDs and texture slots distinct in the planner, WGSL, native and web adapters. Verify both glass and shadows with `./stage shot decks/respiration_real /tmp/cell.png "go cell, wait 3"` and `./tools/check-renderer.sh`. Check for duplicate functions and missing shader entry points with `./stage validate decks/coast dunes`. Only a real GPU run can check the full shader and pipeline. Run `python3 tools/gpu/bindings.py --write` and test both `./stage shot decks/coast /tmp/coast.png "wait 2"` and `./stage web decks/coast`. Check all three cameras and both skies. A binding type mismatch between vertex and fragment stages occurred when reading the probe texture dimensions from a vertex shader that needed only an index. Read the index from view uniforms and sample the filtered texture in the fragment stage.
 
 When the grass or road shows diagonal stripes, inspect Inertia’s opening slide. A periodic wave in `mottle` used to create visible bands. Keep the grain nonperiodic and compare the surface during motion and in a still.
 
@@ -78,6 +78,9 @@ The browser is stricter than the Mac player, so a shader that works in `shot` ca
 - `'textureSample' must only be called from uniform control flow`: a derivative (`textureSample`, `fwidth`, `dpdx`) sits in a branch or after an early `return`. Take it before the branch, or use `textureSampleLevel`.
 - A pipeline fails with too many sampled textures: a fragment stage may read 16. Reuse one that is already bound.
 - `set`, `cast` and `from` are reserved words in WGSL.
+- `parsed as template list`: `f(a<b, c>d)` reads as a template. Name each comparison with `let` first.
+
+Export any deck with `./stage export DECK --web` and open it after a change to a shader. One bad line stops every 3D deck, and none of the native checks show it.
 
 If grass casts smudges or no shadow at all, look at the dunes from close up. A blade is a few millimetres wide, so a shadow map with centimetre texels loses it, and a search for blockers that finds none must still compare depths before it calls the ground lit. Widen each blade to about one texel of the tile it is drawn into. If shadows are sharp but pale, check the `sun share` that `tools/coast/pack.py` prints: a clear day is about 0.8. A dark fuzzy rim behind thin blades means `grounded` takes them for thick objects.
 
@@ -95,7 +98,7 @@ For Coast pacing, keep the audience window visible, wait 20 seconds **after** th
 
 ### Photoreal scenes
 
-[Inertia in a forest](../../../decks/inertia_real/README.md) is the reference. The [rendering guide](../../../docs/rendering.md#photoreal-scenes) lists the settings. Render a still after every change of light or material and look at it at full size. `STAGE_SHOT_SAMPLES=4` is enough to judge light, and 24 to judge grain, edges and thin grass.
+[Inertia in a forest](../../../decks/inertia_real/README.md) is the reference for a landscape, and [Respiration](../../../decks/respiration_real/README.md) for glass, flesh, macro shots and the time of day. The [rendering guide](../../../docs/rendering.md#photoreal-scenes) lists the settings. Render a still after every change of light or material and look at it at full size. `STAGE_SHOT_SAMPLES=4` is enough to judge light, and 24 to judge grain, edges and thin grass.
 
 What decides whether a scene looks real, in the order to check it:
 
@@ -117,6 +120,10 @@ Known problems and their causes:
 - **A slide goes missing and an old PNG stays.** One wrong path or part name in `s.model` drops the whole scene. Delete the PNG before a shot, and read the log.
 - **Distant trees turn red with their leaves.** In the last level of detail the wood is part of the crown's picture. Give it a picture of its own, as `turns` in [trees.py](../../../tools/inertia_real/trees.py) does.
 - **Foliage looks grey from above.** A card stands for many leaves, so it must shine less than one leaf. Compare it with the shine turned off before you make the texture brighter.
+- **Flesh or a leaf is evenly pale, as if it were lit from inside.** `soak` finds no thickness. The model has `casts: false`, or part of it lies outside `reach`. A straight edge between pale and dark across the ground is the end of the shadow map: raise `reach` in the slide's shot, and turn on `near_shadows` for detail.
+- **Everything in a colored light looks the same color.** Light that is all green or blue leaves nothing for a surface to show. Paint the color only where the camera looks, and light the subject with plain light from behind the camera. Then lower `exposure` before you make colors stronger.
+- **Glass is a smear, or a dark ring.** Each pane must be a closed shape of its own. A strong `bend` on a round shape picks up things from outside the picture, so use 1.2 to 1.35 for large blobs.
+- **A small thing looks large.** Raise `Camera.blur` to 30 or more, and put something out of focus both near and far.
 - **A shader function or variable is defined twice.** All files in `engine/shaders` and a deck's `gpu` folder form one module. Search for a name before adding it.
 
 After changing a scan or its script, rebuild the model and check its size. Keep downloaded sources out of Git, pin their checksums in `sources.json`, and record the author and license in the deck's README. Material under CC BY needs credit there.

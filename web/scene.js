@@ -1,7 +1,7 @@
 // Device resources for engine/scene.blood. Mesh zero is a panel. Negative
 // keys identify compiled GLB pieces. Positive keys belong to the deck.
 const HEADER = 208,
-  ROW = 44,
+  ROW = 48,
   PART = 48,
   FLAT = 1 << 24;
 // Row flags in engine/scene.blood, then image flags in tools/gpu/models.py.
@@ -265,7 +265,7 @@ export class Scene {
     if (id === 49 || id === 64) return !(flags & BARE);
     if (id === 69) return !(flags & HILL);
     if (id === 70) return !!rows[at + 27];
-    return rows[at + 26] || (id === 53 || id === 58) !== !!rows[at + 27];
+    return rows[at + 26] || rows[at + 27] !== (id === 53 || id === 58 ? 1 : id === 81 || id === 82 ? 2 : 0);
   }
   draw(pass, pipeline, id) {
     const rows = new Float32Array(
@@ -298,7 +298,7 @@ export class Scene {
       if (!sets[id]) {
         const entries = [{ binding: 0, resource: { buffer: m.vertices } }];
         // Panels own a single image. Model parts refer to a set of maps.
-        const count = [51, 53, 59, 62, 63, 70, 75, 76, 77, 78, 79].includes(id) ? 3 : id === 57 || id === 58 ? 5 : 1;
+        const count = [51, 53, 59, 62, 63, 70, 75, 76, 77, 78, 79].includes(id) ? 3 : id === 57 || id === 58 || id === 81 ? 5 : 1;
         if (count > 1) {
           const names = image < 0 ? this.skins[-image - 1] : [image, FLAT, 0];
           const maps = names?.map((n) => this.maps.get(n));

@@ -224,7 +224,7 @@ Open the PNG and check the log for `slide trapped`. A trapped slide can still sa
 
 | Path | Contents |
 | --- | --- |
-| [`decks/`](decks) | Example presentations, including [Inertia’s models and Blender script](decks/inertia/models) and a [photoreal Inertia](decks/inertia_real) |
+| [`decks/`](decks) | Example presentations, including [Inertia’s models and Blender script](decks/inertia/models) and photoreal versions of [Inertia](decks/inertia_real) and [Respiration](decks/respiration_real) |
 | [`sdk/`](sdk) | Drawing, motion, input, controls and physics for [deck authors](AGENTS.md) |
 | [`host/`](host) | Native player, presenter view and [agent protocol](docs/agent-protocol.md) |
 | [`host/native/`](host/native) | AppKit windows, 2D compositing and Metal queue sharing |

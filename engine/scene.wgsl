@@ -6,6 +6,7 @@ struct Object3 {
     material: vec4f, extra: vec4f, keys: vec4f,
     oldA: vec4f, oldB: vec4f, oldC: vec4f,
     more: vec4f, // Tile size of a mapped surface, sway, normal and occlusion strength
+    inside: vec4f, // Reach of glass, its index, reach of soaked light, waterline
 }
 struct SceneData {
     eye: vec4f, right: vec4f, up: vec4f, forward: vec4f,

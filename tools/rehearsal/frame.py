@@ -198,7 +198,7 @@ class Inspector:
                     name = f"mesh/{int(a[0])}"
                     if a[0] not in self.meshes:
                         raise ValueError(f"Unknown {name}")
-                    if len(a) == 28 and (a[24], a[25]) not in self.parts:
+                    if len(a) >= 28 and a[26] > 0 and (a[24], a[25]) not in self.parts:
                         raise ValueError(f"Missing model skin on {name}")
                     if validate_only:
                         continue

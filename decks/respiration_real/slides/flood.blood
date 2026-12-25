@@ -1,0 +1,85 @@
+/// Roots in flooded soil run out of oxygen and fall back on fermentation.
+namespace respiration_real
+
+fn flood_slide() -> stage.Slide<State> {
+    stage.Slide { key: "flood", title: "Roots need air", draw: flood_words, ui: .Some(flood_ui), scene: .Some(stage.Scene { tick: flood_tick, shot: flood_shot, set: flood_set }), notes: """
+        Roots do not make sugar or oxygen. Leaves send the sugar down, and the oxygen comes from air in the gaps between crumbs of soil.
+
+        Ask: why does an overwatered houseplant wilt, though it has plenty of water? Then flood the soil.
+
+        Water fills the gaps, and oxygen moves about ten thousand times more slowly through water than through air. The electron transport chain stops, as we saw. The roots fall back on fermentation, which gets only 2 ATP from a glucose and leaves ethanol behind. With so little energy they cannot keep taking up water and minerals, and the leaves droop.
+
+        Rice copes because it has air channels running down from its leaves to its roots. Digging and earthworms help other plants by keeping the soil open.
+        """ }
+}
+@derive(Copy) @repr(C)
+pub struct Flood { pub on: bool = false, pub pad: bool = false, pub level: f32 = 0.0, pub wilt: f32 = 0.0, pub fed: f32 = 0.0 }
+fn Flood.recover(mut f: Flood, dt: f32) {
+    f.on = false
+    stage.chase(mut f.level, 0.0, 1.0, dt)
+    stage.chase(mut f.wilt, 0.0, 1.0, dt)
+}
+fn flood_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin { st.flood = Flood {} }
+    if in.preview() {
+        st.flood = Flood { on: true, level: 1.0, wilt: 0.6 }
+        return
+    }
+    let f = st.flood
+    f.level = std.f32.clamp(f.level + (if f.on { in.dt } else { 0.0 - in.dt }) / 2.6, 0.0, 1.0)
+    // The leaves follow slowly.
+    stage.chase(mut f.wilt, if f.level >= 1.0 { 0.85 } else { 0.0 }, if f.on { 7.0 } else { 3.5 }, in.dt)
+    f.fed += in.dt * stage.mix(1.0, 0.25, smooth(f.level))
+    st.flood = f
+}
+fn flood_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.27, 0.10), 2.0, -0.10, 0.07, 0.46, 24.0, 60.0) }
+fn flood_set(st: State, mut s: stage.Space) {
+    let f = st.flood
+    let line = water_y(f.level)
+    // Oxygen in the air pockets, until the water gets there.
+    for p in pores() {
+        let dry = 1.0 - stage.span(line, p.1 - 0.012, 0.014)
+        if dry <= 0.02 { continue }
+        let i = (std.f32.abs(p.0 * 270.0 + p.1 * 610.0)).to_u32()
+        for k in 0..2u32 {
+            let w = s.t * 0.9 + i.to_f32() + k.to_f32() * 3.0
+            s.group(x: p.0 + sin(w) * p.2 * 0.38 + (k.to_f32() - 0.5) * 0.010, y: p.1 + cos(w * 1.3) * p.3 * 0.25, z: TANK_D - 0.005, roll: w, scale: 0.0115 * dry) { mut s => o2(mut s) }
+        }
+    }
+    // ATP made along the roots: a steady stream, or a trickle.
+    let sites = [(-0.103f32, 0.092f32), (0.118, 0.032), (0.022, 0.161), (-0.207, 0.032), (-0.010, 0.033), (-0.086, 0.199), (0.100, 0.119), (0.031, 0.091), (-0.136, 0.031), (-0.050, 0.136), (-0.071, 0.034), (-0.048, 0.083), (-0.021, 0.192), (-0.098, 0.141)]
+    for i in 0..28u32 {
+        let less = smooth(f.level)
+        if i % 14 != 0 && less >= 1.0 { continue }
+        let p = sites[(i % 14).to_u64()]
+        let u = std.f32.fract(f.fed * 0.34 + dice(i + 31))
+        let size = 0.0062 * std.f32.min(1.0, sin(u * 3.1415) * 2.4) * (if i % 14 == 0 { 1.0 } else { 1.0 - less })
+        if size > 0.0004 { atp(mut s, stage.v3(p.0 + 0.010 * sin(u * 5.0 + i.to_f32()), p.1 + 0.055 * u, TANK_D + 0.014 + 0.03 * u), size) }
+    }
+}
+fn flood_words(mut st: State, mut g: stage.Gfx) {
+    let f = st.flood
+    let wet = f.level > 0.55
+    scrim(st, mut g)
+    headline(st, mut g, if wet { "No air, very\nlittle energy" } else { "Roots need air" }, 104.0)
+    copy(st, mut g, LEFT + 4.0, if wet { 322.0 } else { 218.0 }, if wet { "Oxygen can hardly move through water.\nThe roots switch to fermentation." } else { "They respire with oxygen from\ngaps in the soil." })
+    let n = std.f32.round(stage.mix(30.0, 2.0, smooth(f.level))).to_u32()
+    count(st, mut g, LEFT, 510.0, if n > 2 { "About $n" } else { "Only 2" }, "ATP from each glucose", GOLD)
+    let dry = 1.0 - stage.span(f.level, 0.0, 0.3)
+    if dry > 0.0 {
+        g.fade(dry) { mut g =>
+            g.circle(LEFT + 15.0, 706.0, 15.0, fill: OXYGEN)
+            words(mut g, LEFT + 48.0, 706.0, "Oxygen in the gaps", 32.0, 400.0, ink(st).fade(0.86), .Left, .Middle)
+        }
+    }
+    if wet {
+        g.fade(stage.span(f.level, 0.55, 0.3)) { mut g => copy(st, mut g, LEFT + 48.0, 652.0, "and ethanol, which builds up", 36.0) }
+    }
+}
+fn flood_ui(mut st: State, mut g: stage.Gfx) {
+    let f = st.flood
+    let r = low_left(360.0)
+    if f.on {
+        if g.button("drain", r, "Let it drain", symbol: "wind") { st.flood.on = false }
+    } else if g.main_button("flood", r, "Flood the soil", symbol: "drop.fill", tint: stage.rgb(0x2577c4)) { st.flood.on = true }
+}
