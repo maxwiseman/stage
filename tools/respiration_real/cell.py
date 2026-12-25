@@ -65,7 +65,7 @@ def walls(glb):
     side, cut, line = hexes("5f8a34", "dcdc9c", "7d9a48")
     c = side*(1-flat[:, None])+flat[:, None]*(cut*(1-.6*rings[:, None])+line*.6*rings[:, None])
     c = c*(.45+.55*smooth(p[:, 1], -.6, .9))[:, None]*(.93+.07*b.at(lumps, p))[:, None]
-    p, n, c, t = reduce(p, n, np.clip(c, 0, 1), t, 170000)
+    p, n, c, t = reduce(p, n, np.clip(c, 0, 1), t, 230000)
     glb.node("walls", [(glb.material("wall", rough=.45, coat=.3), p, n, None, t, c)])
 
 
@@ -122,7 +122,7 @@ def sea(glb):
         k = np.arange(x.size).reshape(x.shape)
         q = np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]], -1)[use[:-1, :-1] & use[1:, 1:]]
         t = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
-        p, n, c, t = reduce(np.stack([x, h, z], -1).reshape(-1, 3), n, np.clip(c, 0, 1).reshape(-1, 3), t, 150000 if first else 80000)
+        p, n, c, t = reduce(np.stack([x, h, z], -1).reshape(-1, 3), n, np.clip(c, 0, 1).reshape(-1, 3), t, 210000 if first else 150000)
         parts.append((skin, p, n, None, t, c))
     glb.node("gel", parts)
 
