@@ -115,8 +115,8 @@ def skies(pack, sources):
     lookup = np.zeros((footer+2, 64, 4))
     maps = []
     for i, (name, hdr, setup) in enumerate(sources):
-        if hdr.shape != (1024,2048,3):
-            raise ValueError(f"{name} must be a 2048 x 1024 RGB panorama")
+        if hdr.shape not in ((1024,2048,3), (2048,4096,3)) or hdr.shape != sources[0][1].shape:
+            raise ValueError(f"{name} must be an RGB panorama of 2048 x 1024 or 4096 x 2048, like the others in its pack")
         clear, sun, probe, down = measure(hdr, setup)
         maps.append(glossy(clear, probe, setup))
         lookup[32*i:32*i+32, :, :3] = irradiance(probe)

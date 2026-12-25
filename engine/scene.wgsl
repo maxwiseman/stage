@@ -5,6 +5,7 @@ struct Object3 {
     a: vec4f, b: vec4f, c: vec4f, tint: vec4f,
     material: vec4f, extra: vec4f, keys: vec4f,
     oldA: vec4f, oldB: vec4f, oldC: vec4f,
+    more: vec4f, // Tile size of a mapped surface, sway, normal and occlusion strength
 }
 struct SceneData {
     eye: vec4f, right: vec4f, up: vec4f, forward: vec4f,
@@ -75,7 +76,7 @@ fn sceneVisibility(p: vec3f, normal: vec3f) -> f32 {
 @fragment fn fs50(@builtin(position) pixel:vec4f) -> Surface {
     if scene.north.w>.5 {return stationarySurface(vec4f(0.));}
     let d = direction(pixel.xy);
-    if view.data[6].y>=0. {return stationarySurface(vec4f(atmosphere(d),1));}
+    if view.data[6].y>=0. {return stationarySurface(vec4f(veiled(d)*scene.ground.w,1));}
     let air = mix(scene.horizon.xyz,scene.sky.xyz,smoothstep(-.07,.57,d.y));
     return stationarySurface(vec4f(sceneLinear(air)*scene.ground.w,1.));
 }

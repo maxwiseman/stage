@@ -2,7 +2,7 @@
 /// adapters know about native handles. The same plan drives Metal and WebGPU.
 namespace stage_engine
 
-const SCENE_WORDS: u64 = 63
+const SCENE_WORDS: u64 = 67
 const UNIFORMS: u64 = 64
 const OUTPUT: u32 = 3
 const DISPLAY: u32 = 1
@@ -153,7 +153,11 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         out[27] = a[60]
         out[31] = a[61]
         out[39] = a[62]
+        // A probe turns on physically based surfaces, masked shadows and meadow
+        // grass. Scenes with an analytic sky keep their lighter passes.
+        let real = a[56] >= 0.0
         let grass = false
+        let meadow = false
         let geometry = false
         let start = 0u64
         let split = 0u64
@@ -164,7 +168,10 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
             let op = a[i]
             let n = a[i+1].to_u64()
             i += 2
-            if op == 38.0 { grass = true }
+            if op == 38.0 {
+                grass = true
+                meadow = real && n > 5
+            }
             if op == 31.0 || op == 34.0 || op == 35.0 || op == 37.0 { geometry = true }
             if op == 39.0 && n >= 18 && a[i] == quality {
                 if start != 0 || !(a[i+17] >= 0.0 && a[i+17] <= (n-18).to_f32()) { return 0 }
@@ -191,25 +198,66 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
             p.target(81,4,side,side)
             p.target(82,DEPTH,side,side)
             p.draw(48,81,82,32,0,0,[80])
+            if real { p.draw(59,81,82,33,0,0,[80]) }
             let near = if a[60] > 0.0 { side } else { 1u32 }
             p.target(88,DEPTH,near,near)
             if near > 1 {
                 p.target(87,4,near,near)
                 p.draw(54,87,88,32,0,0,[80])
+                if real { p.draw(62,87,88,33,0,0,[80]) }
             }
+            if real {
+                let far = if a[63] > 0.0 { side } else { 1u32 }
+                p.target(89,DEPTH,far,far)
+                if far > 1 {
+                    p.draw(60,81,89,32,0,0,[80])
+                    p.draw(63,81,89,33,0,0,[80])
+                }
+            }
+        }
+        // A panorama of what stands around the subject, and two blurred copies for rougher surfaces.
+        let around = if real && geometry && a[66] > 0.0 { if quality < 0.5 { 256u32 } else { 512u32 } } else { 1u32 }
+        p.target(92,HDR,around,around)
+        p.target(94,HDR,(around+3)/4,(around+3)/4)
+        p.target(95,HDR,(around+15)/16,(around+15)/16)
+        p.target(96,HDR,if around > 1 { 16 } else { 1 },if around > 1 { 16 } else { 1 })
+        if around > 1 {
+            p.target(93,DEPTH,around,around)
+            p.draw(70,92,93,34,0,0,[0, 12, 19, 31, 56, 80, 82, 88, 89, 94])
+            p.draw(71,94,0,2,3,1,[1, 92])
+            p.draw(72,95,0,2,3,1,[1, 94])
+            p.draw(73,96,0,0,3,1,[0, 1, 12, 19, 56, 80, 92, 94, 95])
         }
         if grass {
             p.target(85,4,1024,1024)
             p.draw(49,85,0,32,0,0,[80])
+            if meadow {
+                p.target(84,4,1024,1024)
+                p.draw(64,84,0,32,0,0,[80])
+                p.target(91,HDR,1024,1024)
+                p.draw(69,91,0,32,0,0,[80])
+            }
         }
         p.draw(50,5,6,2,3,1,[0, 12, 19, 56, 80])
         if !layer(mut p,a[start..split],w,h,false) { return 0 }
-        if geometry { p.draw(51,5,6,33,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
-        if grass { p.draw(52,5,6,1,3,if h <= 360 { 16000 } else { 98000 },[0, 31, 80, 82, 85, 88]) }
-        if geometry { p.draw(53,5,6,49,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if geometry && real { p.draw(57,5,6,33,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96]) }
+        if geometry && !real { p.draw(51,5,6,33,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if meadow {
+            // Blade counts for rings of increasing distance and coarser shape.
+            let share = if h <= 360 { 6u32 } else if quality < 0.5 { 3u32 } else if quality < 1.5 { 2u32 } else { 1u32 }
+            p.draw(56,5,6,1,33,120000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
+            p.draw(65,5,6,1,21,120000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
+            p.draw(66,5,6,1,9,160000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
+            p.draw(67,5,6,1,9,160000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
+        } else if grass { p.draw(52,5,6,1,3,if h <= 360 { 16000 } else { 98000 },[0, 31, 80, 82, 85, 88]) }
+        if geometry && real { p.draw(58,5,6,49,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96]) }
+        if geometry && !real { p.draw(53,5,6,49,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
         if !layer(mut p,a[split..end],w,h,true) { return 0 }
-        if mist { p.draw(40,66,0,0,3,1,[0, 6]) }
-        p.draw(17,23,0,0,3,1,[0, 1, 5, 6, 9, 56, 66])
+        // With a far shadow map the mist is lit by the real shape of the trees.
+        if mist && real && geometry && a[63] > 0.0 {
+            p.draw(68,66,0,0,3,1,[0, 6, 31, 80, 82, 88, 89])
+        } else if mist { p.draw(40,66,0,0,3,1,[0, 6]) }
+        p.draw(17,23,0,0,3,1,[0, 1, 5, 6, 9, 12, 19, 56, 66, 80, 86, 92, 94, 95])
         p.draw(34,61,0,0,3,1,[0, 1, 6, 23, 60, 86])
         if a[36] > 0.0 {
             p.target(33,HDR,(w+3)/4,(h+3)/4)
@@ -228,7 +276,8 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
 }
 
 test "a plain scene reconstructs at display size without scheduling the optical effects" {
-    let a = [0.0f32;63]
+    let a = [0.0f32;67]
+    a[56] = -1.0
     let words = [0.0f32;2048]
     let n = stage_plan(3024,1728,1.0,0.76,a,mut words)
     assert n > 0

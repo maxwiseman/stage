@@ -35,9 +35,12 @@ static bool decodeImage(void *scene, int32_t key, const void *bytes, size_t n, u
     NSMutableData *pixels = [NSMutableData dataWithLength:w*h*4];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(pixels.mutableBytes,w,h,8,w*4,space,kCGImageAlphaPremultipliedLast);
+    if (!ctx) { CGColorSpaceRelease(space); return false; }
+    // Normal, roughness and metal maps hold numbers. An embedded colour profile must not change them.
+    CGImageRef raw = flags & 32 ? CGImageCreateCopyWithColorSpace(rep.CGImage,space) : NULL;
     CGColorSpaceRelease(space);
-    if (!ctx) return false;
-    CGContextDrawImage(ctx,CGRectMake(0,0,w,h),rep.CGImage);
+    CGContextDrawImage(ctx,CGRectMake(0,0,w,h),raw ? raw : rep.CGImage);
+    CGImageRelease(raw);
     CGContextRelease(ctx);
     uint8_t *p = pixels.mutableBytes;
     for (NSUInteger i=0;i<w*h;i++,p+=4)
@@ -794,7 +797,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 if (!replay && n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
                 break;
             case OP_SCENE: {
-                if (n != 63) break;
+                if (n != SCENE_WORDS) break;
                 size_t stop = skipTo(c, i, OP_SCENE, OP_SCENE_END);
                 float w = a[2], h = a[3];
                 // The mirror runs on the same queue before the next audience

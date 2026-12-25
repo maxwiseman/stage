@@ -1,0 +1,231 @@
+/// The same push on a light duck and a heavy one.
+namespace inertia_real
+
+/// The slide itself.
+fn push_slide() -> stage.Slide<State> {
+    stage.Slide { key: "push", title: "Heavy things are stubborn", draw: push_words, ui: .Some(push_ui), scene: .Some(stage.Scene { site: stage.wire.id("ice"), tick: push_tick, shot: push_shot, set: push_set, physics: .Some(push_physics) }), notes: """
+        Two ducks on ice. One is rubber, one is solid gold. Both get exactly the same push.
+
+        Ask who will win, then press Push. Then change how heavy the gold duck is and push again.
+
+        More stuff means more inertia: harder to start, and harder to stop.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Push { pub heavy: f32 = 10.0, pub clock: f32 = -1.0, pub a: f32 = 0.0, pub va: f32 = 0.0, pub b: f32 = 0.0, pub vb: f32 = 0.0, pub look: f32 = 0.0 }
+
+const ICE_X: f32 = 60.0
+const ICE_Z: f32 = -150.0
+/// The push: this many newtons on each duck, for this long. The rubber duck has a mass of 1 kg.
+const SHOVE: f32 = 15.0
+const SHOVE_TIME: f32 = 0.3
+const ICE_GRIP: f32 = 0.09
+const LANE: f32 = 2.1
+
+fn push_tick(mut st: State, in: stage.Input, begin: bool) {
+    run_masses(mut st, in, begin, st.original_mass)
+}
+pub fn run_masses(mut st: State, in: stage.Input, begin: bool, kg: f32) {
+    let p = st.push
+    if begin { p = Push { heavy: kg, clock: if in.preview() { 0.0 } else { -1.0 } } }
+    if begin && in.preview() {
+        p.clock = 0.8
+        p.a = 2.8
+        p.b = 2.8 / kg
+    } else if p.clock >= 0.0 {
+        if in.motion("rubber") is .Some(a) {
+            p.a = a.at.z
+            p.va = if a.velocity.z < 0.01 { 0.0 } else { a.velocity.z }
+        }
+        if in.motion("gold") is .Some(b) {
+            p.b = b.at.z
+            p.vb = b.velocity.z
+        }
+    }
+    stage.chase(mut p.look, p.a * 0.42, 0.35, in.dt)
+    if begin { p.look = p.a * 0.42 }
+    st.push = p
+}
+fn push_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let k = st.push.look
+    // Pull back faster than we pan to keep both springs and the fast duck in view.
+    let cam = stage.Camera {
+        eye: stage.v3(ICE_X - 12.7 - k * 1.3, 6.1 + k * 0.75, ICE_Z - 1.0 + k * 0.57)
+        at: stage.v3(ICE_X, 1.15 + k * 0.1, ICE_Z + 2.6 + k * 0.67), fov: 34.0
+    }
+    stage.Shot { cam, focus: stage.v3(ICE_X, 0.0, ICE_Z + 3.0 + k), reach: 18.0 }
+}
+/// A toy boxing glove on a spring. `out` is how far it has punched.
+priv fn puncher(mut s: stage.Space, out: f32, color: stage.Color) {
+    let steel = stage.Mat { color: stage.rgb(0xd4d6d8), rough: 0.22, metal: 1.0 }
+    s.block(stage.v3(0.0, 0.5, -2.6), stage.v3(1.2, 1.0, 0.7), 0.03, stage.Mat { color: stage.rgb(0xf2e2cc), ..stage.skinned(stage.skin("models/rink.glb", "planks", 1.3)) })
+    // One continuous coil, shared by both gloves. Stretch it along the lane as the glove moves.
+    s.mesh("glove spring", stage.v3(0.0, 0.5, -2.275), stage.v3(1.0, 1.0, 1.0 + out / 1.275), steel) { mut m =>
+        for i in 0..163u32 {
+            let t = i.to_f32() / 162.0
+            let a = t * stage.TAU * 9.0
+            let radial = stage.v3(sin(a), cos(a), 0.0)
+            let across = stage.v3(-0.132 * cos(a), 0.132 * sin(a), 1.0).normalize_or_zero()
+            let center = radial.scale(0.17).add(stage.v3(0.0, 0.0, 1.275 * t))
+            for j in 0..11u32 {
+                let b = j.to_f32() * stage.TAU / 10.0
+                let n = radial.scale(cos(b)).add(across.scale(sin(b)))
+                let _ = m.vert(center.add(n.scale(0.026)), n)
+            }
+        }
+        m.grid(0, 163, 11)
+    }
+    s.group(y: 0.5, z: -0.9 + out) { mut s =>
+        s.can(stage.v3(0.0, 0.0, 0.0), 0.05, 0.05, steel)
+        s.group(pitch: stage.TAU * 0.25) { mut s => s.can(stage.v3(0.0, -0.02, 0.0), 0.24, 0.24, stage.matte(CREAM)) }
+        s.egg(stage.v3(0.0, 0.03, 0.27), stage.v3(0.36, 0.33, 0.3), stage.Mat { color, rough: 0.45, coat: 0.35 })
+        s.egg(stage.v3(0.26, 0.16, 0.2), stage.v3(0.13, 0.13, 0.2), stage.Mat { color, rough: 0.45, coat: 0.35 })
+    }
+}
+/// Everything here that never moves: a frozen pool in the shade of the trees, and the last of the snow around it.
+fn push_place(mut s: stage.Space) {
+    s.group(x: ICE_X, z: ICE_Z) { mut s =>
+        let ice = stage.Mat { color: stage.rgb(0xd6dcdc), bare: true, casts: false, mirror: true, ..stage.skinned(stage.skin("models/rink.glb", "ice", 6.0)) }
+        s.mesh("ice sheet", stage.v3(0.0, 0.1, 11.0), math.Vec3.ONE, ice) { mut m =>
+            m.face(stage.v3(-4.9, 0.0, 17.2), stage.v3(4.9, 0.0, 17.2), stage.v3(4.9, 0.0, -17.2), stage.v3(-4.9, 0.0, -17.2))
+        }
+        let snow = stage.Mat { bare: true, soft: 0.25, color: stage.Color { r: 0.96, g: 1.0, b: 1.07 }, ..stage.skinned(stage.skin("models/rink.glb", "snow", 1.9)) }
+        s.mesh("snow bank", stage.v3(0.0, 0.0, 11.0), math.Vec3.ONE, snow) { mut m => snow_bank(mut m, 4.55, 16.8) }
+        let line = stage.Mat { color: stage.rgb(0xdfeef2), rough: 0.5, casts: false }
+        for m in 1..14 { s.block(stage.v3(0.0, 0.101, m.to_f32() * 2.0), stage.v3(8.6, 0.004, 0.05), 0.001, line) }
+        s.block(stage.v3(0.0, 0.101, 0.62), stage.v3(8.6, 0.004, 0.14), 0.001, stage.Mat { color: stage.rgb(0x7c0f0a), rough: 0.5, casts: false })
+    }
+}
+/// How high the snow lies `out` metres outside the edge of the ice, `k` of the way around.
+priv fn snow_height(out: f32, k: f32) -> f32 {
+    let a = k * stage.TAU
+    let lump = 0.5 + 0.22 * sin(a * 13.0) + 0.16 * sin(a * 29.0 + 1.0) + 0.14 * sin(a * 53.0 + out * 3.0)
+    let shape = soft(out, -0.7, 0.35) * (1.0 - soft(out, 0.45, 1.0 + 1.1 * lump))
+    0.085 + (0.07 + 0.34 * lump) * shape - 0.42 * soft(out, 0.6, 2.2)
+}
+/// A low ridge around a rectangle with rounded corners.
+priv fn snow_bank(mut m: stage.Mesh, half: f32, long: f32) {
+    let round: f32 = 2.2
+    let n: u32 = 220
+    let rows: u32 = 13
+    let first = (m.verts.len() / 6).to_u32()
+    let straight_x = (half - round) * 2.0
+    let straight_z = (long - round) * 2.0
+    let arc = round * stage.TAU * 0.25
+    let whole = (straight_x + straight_z + arc * 2.0) * 2.0
+    for i in 0..(n + 1) {
+        // Walk around: one side, one corner, four times.
+        let d = i.to_f32() / n.to_f32() * whole
+        let at = math.Vec3.ZERO
+        let face: f32 = 0.0
+        for q in 0..4u32 {
+            let side = if q % 2 == 0 { straight_z } else { straight_x }
+            let turn = q.to_f32() * stage.TAU * 0.25
+            let cx = (if q == 0 || q == 3 { 1.0f32 } else { -1.0f32 })
+            let cz = (if q < 2 { 1.0f32 } else { -1.0f32 })
+            if d <= side + 0.0001 {
+                // Each side starts at the end of the last corner.
+                let f = stage.v3(cos(turn), 0.0, sin(turn))
+                let start = stage.v3((if q == 0 { half } else if q == 1 { half - round } else if q == 2 { 0.0 - half } else { round - half }), 0.0, (if q == 0 { round - long } else if q == 1 { long } else if q == 2 { long - round } else { 0.0 - long }))
+                at = start.add(stage.v3(0.0 - f.z, 0.0, f.x).scale(d))
+                face = turn
+                break
+            }
+            d -= side
+            if d <= arc + 0.0001 || q == 3 {
+                let a = turn + d / round
+                at = stage.v3(cx * (half - round) + cos(a) * round, 0.0, cz * (long - round) + sin(a) * round)
+                face = a
+                break
+            }
+            d -= arc
+        }
+        let normal = stage.v3(cos(face), 0.0, sin(face))
+        for j in 0..rows {
+            let out = -0.75 + j.to_f32() * 0.25
+            let k = (i % n).to_f32() / n.to_f32()
+            let h = snow_height(out, k)
+            let slope = (snow_height(out + 0.1, k) - snow_height(out - 0.1, k)) / 0.2
+            let along = (snow_height(out, k + 0.002) - snow_height(out, k - 0.002)) / (0.004 * whole)
+            let up = stage.v3(0.0, 1.0, 0.0).sub(normal.scale(slope)).sub(stage.v3(0.0 - normal.z, 0.0, normal.x).scale(along)).normalize_or_zero()
+            let _ = m.vert(at.add(normal.scale(out)).add(stage.v3(0.0, h, 0.0)), up)
+        }
+    }
+    m.grid(first, n + 1, rows)
+}
+fn push_set(st: State, mut s: stage.Space) {
+    let p = st.push
+    s.group(x: ICE_X, z: ICE_Z) { mut s =>
+        let q = stage.span(p.clock, 0.0, SHOVE_TIME)
+        let back = 1.0 - stage.ease_in_out(stage.span(p.clock, 0.6, 0.6))
+        s.group(x: LANE, y: 0.1) { mut s => puncher(mut s, std.f32.min(0.5 * SHOVE * SHOVE_TIME * SHOVE_TIME * q * q, 0.7) * back, stage.rgb(0x8a120c)) }
+        s.group(x: 0.0 - LANE, y: 0.1) { mut s => puncher(mut s, std.f32.min(0.5 * SHOVE / p.heavy * SHOVE_TIME * SHOVE_TIME * q * q, 0.7) * back, stage.rgb(0x8a120c)) }
+        s.group(x: LANE, y: 0.1, z: p.a) { mut s => duck(mut s, false) }
+        s.group(x: 0.0 - LANE, y: 0.1, z: p.b) { mut s => duck(mut s, true) }
+    }
+}
+fn push_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.push
+    let times = std.f32.round(p.heavy).to_u32()
+    let still = p.clock > 1.0 && p.va == 0.0
+    headline(mut g, if still { "Same push. $times times heavier,\nso $times times slower." } else { "One is rubber. One is solid gold.\nSame push for both." }, 84.0)
+    if st.nav.from == 0 && p.clock < 0.0 {
+        let cam = push_shot(st, g).cam
+        tag(mut g, cam.project(stage.v3(ICE_X + LANE, 0.55, ICE_Z + 2.7), g.full()), "Rubber")
+        tag(mut g, cam.project(stage.v3(ICE_X - LANE, 0.55, ICE_Z + 2.9), g.full()), "Gold, $times times heavier")
+    }
+}
+fn push_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.push
+    let times = std.f32.round(p.heavy).to_u32()
+    let y = g.h - 168.0
+    g.glass("push bar", stage.rect(g.w * 0.5 - 590.0, y - 20.0, 1180.0, 128.0), radius: 64.0, dark: false) { mut g =>
+        g.text(g.w * 0.5 - 535.0, y + 44.0, "Gold duck", size: 34.0, weight: 700.0, font: .Rounded, color: INK, anchor: .Middle)
+        g.text(g.w * 0.5 + 285.0, y + 44.0, "×$times", size: 44.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle, align: .Right)
+    }
+    let heavy = std.f32.round(g.slider("heavy", stage.rect(g.w * 0.5 - 340.0, y + 14.0, 520.0, 60.0), p.heavy, 2.0, 20.0, "How heavy the gold duck is", BLUE))
+    if heavy != p.heavy {
+        st.push = Push { heavy, look: p.look }
+        if st.nav.at == stage.wire.id("push") { st.original_mass = heavy }
+    }
+    if p.clock < 0.0 {
+        if g.main_button("push", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Push", symbol: "hand.point.right.fill", tint: RED) { st.push.clock = 0.0 }
+    } else if g.button("reset", stage.rect(g.w * 0.5 + 325.0, y, 240.0, 88.0), "Again", symbol: "arrow.counterclockwise") { st.push = Push { heavy: p.heavy, look: p.look } }
+}
+/// A small label hanging over a point.
+fn tag(mut g: stage.Gfx, at: math.Vec3, words: str) {
+    if at.z < 0.0 { return }
+    let w = g.measure(words, size: 34.0, weight: 700.0, font: .Rounded).x + 48.0
+    g.rect(stage.rect(at.x - w * 0.5, at.y - 60.0, w, 58.0), fill: INK, radius: 29.0)
+    g.text(at.x, at.y - 31.0, words, size: 34.0, weight: 700.0, font: .Rounded, align: .Center, anchor: .Middle)
+}
+
+test "dragging within a mass step preserves the push until the selected mass changes" {
+    let s = State { push: Push { heavy: 4.0, clock: 0.7, a: 2.0, look: 0.5 } }
+    let input = stage.Input { n_ctl: 1 }
+    input.ctl[0] = stage.wire.Ctl { id: stage.wire.id("heavy"), value: 4.35, event: 1 }
+    let g = stage.Gfx.new(input)
+    push_ui(mut s, mut g)
+    assert s.push.heavy == 4.0 && s.push.clock == 0.7 && s.push.a == 2.0
+    input.ctl[0].value = 4.71
+    let next = stage.Gfx.new(input)
+    push_ui(mut s, mut next)
+    assert s.push.heavy == 5.0 && s.push.clock < 0.0 && s.push.a == 0.0 && s.push.look == 0.5
+}
+
+/// Submit one pair for the whole frame, even during a two-camera flight.
+/// Both punchers deliver the same impulse over SHOVE_TIME. The remainder
+/// on the last frame prevents a longer frame from delivering a larger kick.
+fn push_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.push
+    if p.clock < 0.0 { return }
+    g.simulation("ice", g.dt, reset: reset || p.clock == 0.0)
+    let dt = std.f32.clamp(SHOVE_TIME - p.clock, 0.0, g.dt)
+    s.push.clock += g.dt
+    let kick = stage.v3(0.0, 0.0, SHOVE * dt)
+    let grip: f32 = if dt > 0.0 { 0.0 } else { ICE_GRIP }
+    let _ = g.body("ice", stage.v3(0.0, -0.5, 10.0), kind: .Fixed, size: stage.v3(9.0, 1.0, 36.0), friction: grip)
+    let _ = g.body("rubber", stage.v3(LANE, 0.5, 0.0), friction: grip, impulse: kick)
+    let _ = g.body("gold", stage.v3(0.0 - LANE, 0.5, 0.0), mass: p.heavy, friction: grip, impulse: kick)
+}

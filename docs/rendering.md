@@ -3,7 +3,7 @@
 Stage compiles its [Blood engine](../engine/package.blood) independently of decks. Both native and web players send the same SDK commands to it. The host draws 2D layers, controls and text, and the shared engine handles 3D scenes and physics. A 2D deck can use physics without starting WebGPU in the browser.
 
 - [Scene preparation](../engine/scene.blood) resolves model parts, cameras, lighting, culling and draw order. The [pass planner](../engine/plan.blood) schedules shadow, ground mask, sky, opaque, lawn, transparent and postprocessing passes. [WGSL](../engine/scene.wgsl) runs unchanged on both devices.
-- [Model preparation](../tools/gpu/models.py) compiles a deck’s GLBs into a content-addressed SGM1 file. It stores geometry, transforms, material factors and embedded PNG or JPEG images. An edit to a GLB rebuilds the pack on the next deck reload.
+- [Model preparation](../tools/gpu/models.py) compiles a deck’s GLBs into a content-addressed SGM2 file. It stores geometry, transforms, material factors and embedded PNG or JPEG images for base color, normals, occlusion, roughness and metal. An image shared by several materials is stored once. An edit to a GLB rebuilds the pack on the next deck reload.
 - [Physics](../engine/physics.blood) runs once per committed frame. Keep one zeroed `stage_worlds_size()` allocation per live deck. Preserve it on a compatible reload, clear it for a reset and omit previews and measurement retries. Pass the command stream to `stage_simulate` even on an empty frame to retire omitted worlds. Its result is a count of 11-float poses for the next input, up to 32. The solver supports upright boxes and cylinders, rolling spheres, driven surfaces, free particles, tethers, gravity and XY rails. Flat faces transmit torque through friction. Planar bodies can pitch and tumble, using up to six local discs to contact the rail. A moving object’s facing comes from its rotation, while a travel arrow follows velocity.
 - **Host integration.** Forward physics commands unchanged using the length in each header. A [BODY](../sdk/physics.blood) payload contains 27 floats, followed by five more for an optional tether or three per contact disc for a planar body (shape flag 8). Rebuild the engine and decks together when the command layout changes. Allocate fresh world storage after replacing the engine.
 
@@ -20,10 +20,13 @@ g.scene(g.full(), camera, world) { mut space =>
 
 | Setting | Work it enables |
 | --- | --- |
-| `crease` and `crease_radius` | Screen-space ambient occlusion accumulated across frames |
+| `crease` and `crease_radius` | Screen-space ambient occlusion accumulated across frames. A radius above 1 also darkens the broad space under cars and bushes |
 | `contact_shadows` | Short rays toward the sun to shade small gaps |
 | `near_shadows` | A second shadow map around the central third of `reach` |
-| `shafts` and `fog` | Quarter-resolution screen-space light shafts in mist |
+| `far_shadows` | A third shadow map six times as wide as `reach`, for trees and buildings around the subject |
+| `canopy` | Four wide shadow taps that hide the sky wherever something keeps the sun out |
+| `surroundings` | The scene drawn once more around `focus`, for reflections and shade that match it |
+| `shafts` and `fog` | Quarter-resolution light shafts in mist. With `far_shadows` they are measured through the shadow maps, and otherwise read from the picture |
 | `bloom` | Three downsampled glare levels, with halation when film is enabled |
 | `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
 | `shutter` | Camera and object motion blur, in seconds of exposure |
@@ -35,6 +38,29 @@ g.scene(g.full(), camera, world) { mut space =>
 ## Lighting assets
 
 Install NumPy and OpenCV for Python and run `python3 tools/gpu/probes.py sky.hdr --out decks/example/gpu/assets.stagepack` with a 2048 × 1024 floating point panorama. Supply multiple input paths to bake several skies. The tool prints each index, sun vector and horizontal coordinate. Set `World.sun` and `probe: .Some(stage.Probe { index: 0, sun_u: 0.5 })` with the printed values. The brightest point must be the sun. When combining other assets, call `skies` on the same `Pack` before saving it.
+
+For a photoreal scene use a panorama up to 4096 × 2048. A sky with a visible landscape is fine: haze and trees cover its horizon.
+
+## Photoreal scenes
+
+A `probe` switches ordinary models and materials to physically based shading. [Inertia in a forest](../decks/inertia_real/README.md) uses everything below without any shader of its own.
+
+```blood
+let air = stage.World {
+    probe: .Some(stage.Probe { index: 0, sun_u: 0.6 }), ambient: 1.0, sun, sun_soft: 0.016
+    focus: target, reach: 22.0, near_shadows: true, far_shadows: true, contact_shadows: true
+    canopy: 0.9, surroundings: true, fog: 0.0024, shafts: 1.6, crease: 0.9, crease_radius: 1.5, film: true, time: g.t
+}
+```
+
+- **Models** keep their normal, roughness, metal and occlusion maps, clear coat and masked leaves. Put `"extras": {"soft": 0.9, "sway": 1}` on a glTF material to let light through its leaves and to let the wind move it. Use one UV map for all textures of a material.
+- **Ground** wears the maps of a model. `stage.skinned(stage.skin("models/ground.glb", "gravel", 2.6))` repeats the material of the part named `gravel` every 2.6 m. A second, turned copy hides the repeat. `Mesh.ribbon` takes `fade` to break up the edges of a road and `cover` below 1 for worn paint.
+- **Grass** is `Space.meadow`: blades in four rings around the camera that sway, dry out in patches and leave gaps. To grow it on banks, mark the land mesh `hill: true` and give `Meadow.rise`, the highest it gets. Land takes on the color of its grass from afar.
+- **Reflections.** `surroundings` captures the scene from 1.3 m above `focus`, out to 126° from straight up, and blurs it for rough surfaces. A second product is the light that arrives from every side, which shades the subject. It leaves out whatever stands within 3.7 m, so a car does not reflect itself. Things up to 12 m away shift as a reflection moves across the subject, and beyond that the capture is used as it is.
+- **Mirrors.** `Mat.mirror` suits water, ice and polish that lie level. The composite follows each reflected ray through the depth picture, and takes the capture where the ray leaves the screen.
+- **Exposure** is yours to set. A camera that turns from the sun towards it needs about twice as much. See `world` in [the forest deck](../decks/inertia_real/world.blood).
+
+Each of `far_shadows` and `surroundings` draws the scene's geometry again, so give distant trees few triangles. The capture shrinks to 256² at Low.
 
 ## Procedural geometry
 
@@ -64,8 +90,8 @@ The [C interface](../engine/native/gpu.h) has no AppKit dependency. On the targe
 On [Linux](linux.md), `./stage shot` and `./stage present` build and load `renderer.so` on demand. The [scene adapter](../host/linux/scene.c) copies the final BGRA8 texture into Cairo, using a 256-byte-aligned staging buffer. The [compositor](../host/linux/render.c) draws text, shapes and overlays for both offscreen PNGs and [GTK windows](../host/linux/window.c). The command host can compile decks and run the agent clients without loading GTK or initializing a graphics device.
 
 1. Append the deck’s `gpu/*.wgsl` files to `stage.wgsl` in filename order. Call `stage_gpu_create` with the result. If `gpu/assets.stagepack` exists, pass its bytes to `stage_gpu_load` before drawing. The instance, adapter, device and queue accessors return borrowed handles. Use them to configure the host surface on the same device.
-2. Create a `StageScene` per deck with its SGM1 bytes or a zero-length pack. In the image decode callback, pass straight sRGB RGBA8 pixels, the provided key and sampler flags to `stage_scene_image`.
+2. Create a `StageScene` per deck with its SGM2 bytes or a zero-length pack. In the image decode callback, pass straight RGBA8 pixels, the provided key and flags to `stage_scene_image`. Flag 32 marks normal, roughness and metal maps, whose numbers must not go through a color profile.
 3. Register SDK meshes with `stage_scene_mesh`. For panels, pass null pixels and paint into the returned BGRA8 sRGB texture before the draw, or supply RGBA8 pixels. For solid type, resubmit each label mesh with a distinct key of −1,000,000 or lower and supply those keys in text-command order. The renderer retires unused labels.
-4. Pass the resolved quality tier (0, 1 or 2) and shading density (0.5–1) to `stage_scene_draw`, followed by the 63-float scene payload and nested commands up to the scene end, plus the frame’s string buffer. Give each simultaneous view its own output slot (0–127). Composite the borrowed BGRA8 texture before reusing the slot. Release scenes before freeing the GPU.
+4. Pass the resolved quality tier (0, 1 or 2) and shading density (0.5–1) to `stage_scene_draw`, followed by the 67-float scene payload and nested commands up to the scene end, plus the frame’s string buffer. Give each simultaneous view its own output slot (0–127). Composite the borrowed BGRA8 texture before reusing the slot. Release scenes before freeing the GPU.
 
 Run `./tools/check-renderer.sh` on macOS or Linux for panel, model, camera and slide checks. Linux requires ImageMagick. Run `python3 tools/check-linux.py` to check a native PNG, an EGL effect, GTK controls and the live presenter. `./tools/check-physics.sh` exercises the seven physics examples in WebAssembly. `./tools/portability/check.sh` compares native and WebAssembly outputs. For browser pixels use `./stage web decks/inertia` on localhost in a hardware WebGPU browser.

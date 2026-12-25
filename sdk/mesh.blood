@@ -50,8 +50,10 @@ pub fn Mesh.lathe(mut m: Mesh, points: [math.Vec2], normals: [math.Vec2], around
     }
     m.grid(first, points.len().to_u32(), around + 1)
 }
-/// A flat strip along `line`, `width` across, facing up. Roads, rivers, trails.
-pub fn Mesh.ribbon(mut m: Mesh, line: [math.Vec3], width: f32) {
+/// A flat strip along `line`, `width` across, facing up. Roads, rivers, trails. Under a photographed `Mat.skin`
+/// its last `fade` on each side breaks up along the texture instead of ending in a line, and `cover` below 1
+/// wears holes in the rest, for old paint.
+pub fn Mesh.ribbon(mut m: Mesh, line: [math.Vec3], width: f32, fade: f32 = 0.0, cover: f32 = 1.0) {
     let first = (m.verts.len() / 6).to_u32()
     let n = line.len()
     if n < 2 { return }
@@ -59,11 +61,22 @@ pub fn Mesh.ribbon(mut m: Mesh, line: [math.Vec3], width: f32) {
         let a = line[if i == 0 { 0 } else { i - 1 }]
         let b = line[if i + 1 == n { i } else { i + 1 }]
         let d = b.sub(a).normalize_or_zero()
-        let side = v3(0.0 - d.z, 0.0, d.x).scale(width * 0.5)
-        let _ = m.vert(line[i].sub(side), math.Vec3.Y)
-        let _ = m.vert(line[i].add(side), math.Vec3.Y)
+        let side = v3(0.0 - d.z, 0.0, d.x)
+        let whole = math.Vec3.Y.scale(cover)
+        if fade > 0.0 {
+            // A short normal thins the surface out.
+            let edge = math.Vec3.Y.scale(0.02)
+            let inner = std.f32.max(width * 0.5 - fade, 0.001)
+            let _ = m.vert(line[i].sub(side.scale(width * 0.5)), edge)
+            let _ = m.vert(line[i].sub(side.scale(inner)), whole)
+            let _ = m.vert(line[i].add(side.scale(inner)), whole)
+            let _ = m.vert(line[i].add(side.scale(width * 0.5)), edge)
+        } else {
+            let _ = m.vert(line[i].sub(side.scale(width * 0.5)), whole)
+            let _ = m.vert(line[i].add(side.scale(width * 0.5)), whole)
+        }
     }
-    m.grid(first, n.to_u32(), 2)
+    m.grid(first, n.to_u32(), if fade > 0.0 { 4 } else { 2 })
 }
 /// Pulls a flat outline (x, y) into a solid `depth` thick, centred on z. The outline must be convex.
 pub fn Mesh.extrude(mut m: Mesh, outline: [math.Vec2], depth: f32) {

@@ -1,13 +1,22 @@
 /// A portable display list. Platforms supply resource handles, never camera
-/// matrices or materials. A row is ten vec4s, directly usable as WGSL storage.
+/// matrices or materials. A row is eleven vec4s, directly usable as WGSL storage.
 namespace stage_engine
 
 priv const HEADER: u64 = 208
-priv const STRIDE: u64 = 40
-priv const PART: u64 = 44
+priv const STRIDE: u64 = 44
+priv const PART: u64 = 48
+// Row flags. The first six belong to the SDK. Masked surfaces need their
+// texture in a shadow pass, and each shadow map skips what lies outside it.
+priv const NO_CAST: u32 = 1
+priv const MASKED: u32 = 64
+priv const OUTSIDE_WIDE: u32 = 256
+priv const OUTSIDE_NEAR: u32 = 512
+priv const OUTSIDE_FAR: u32 = 1024
 
 priv struct Draw {
     row: [f32;28] = [0.0f32;28]
+    // Tile size in metres for a mapped surface, sway, normal strength, spare.
+    more: [f32;4] = [0.0f32,0.0,1.0,0.0]
     source: u64 = 0
     order: f64 = 0.0
 }
@@ -67,6 +76,9 @@ priv fn configure(a: [f32], mut out: [f32]) {
     out[53] = a[46]
     out[54] = a[50]
     out[55] = a[51]
+    out[72] = a[63]
+    out[73] = a[64]
+    out[74] = a[65]
 }
 
 // SDK colors are sRGB. glTF material factors and vertex colors are linear.
@@ -87,7 +99,7 @@ priv fn item(m: [f32], paint: [f32], geo: f32, image: f32) -> Draw {
 }
 
 priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
-    let obj = Draw { row: d.row, source: draws.len() }
+    let obj = Draw { row: d.row, more: d.more, source: draws.len() }
     let eye = read3(view,0)
     let p = read3(d.row,9)
     if bounds.len() == 4 {
@@ -104,10 +116,13 @@ priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
         let outside = depth+r < view[15].to_f64() || depth-r > view[19].to_f64() ||
             std.f64.abs(offset.dot(read3(view,8))) > h+r || std.f64.abs(across) > width+r*(1.0+std.f32.abs(view[3]*view[11]*view[7]).to_f64())
         let delta = p.sub(read3(view,36))
-        let span = view[39].to_f64()+r
-        if std.f64.abs(delta.dot(read3(view,40))) > span || std.f64.abs(delta.dot(read3(view,44))) > span {
-            obj.row[19] = (obj.row[19].to_u32() | 1).to_f32()
-        }
+        let reach = view[39].to_f64()
+        let side = std.num.max(std.f64.abs(delta.dot(read3(view,40))),std.f64.abs(delta.dot(read3(view,44))))-r
+        let flags = obj.row[19].to_u32()
+        if side > reach { flags = flags | OUTSIDE_WIDE }
+        if side > reach/3.0 { flags = flags | OUTSIDE_NEAR }
+        if side > reach*6.0 { flags = flags | OUTSIDE_FAR }
+        obj.row[19] = flags.to_f32()
         if outside {
             obj.row[26] = 1.0
         }
@@ -118,7 +133,7 @@ priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
         obj.row[27] = 1.0
         obj.order = 10000000000.0-std.num.min(1000000000.0,p.sub(eye).len2())
     } else {
-        obj.order = d.row[24].to_f64()*256.0+obj.row[19].to_f64()+obj.row[26].to_f64()*128.0
+        obj.order = d.row[24].to_f64()*4096.0+obj.row[19].to_f64()+obj.row[26].to_f64()*2048.0
     }
     draws.push(move obj)
 }
@@ -141,8 +156,23 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
         let a = words[i..i+n.to_u64()]
         i += n.to_u64()
         if op == 36.0 { break }
-        if op == 31.0 && n == 24.0 {
-            place(mut draws,out,item(a[1..13],a[13..24],a[0],0.0),[])
+        if op == 31.0 && (n == 24.0 || n == 28.0) {
+            let d = item(a[1..13],a[13..24],a[0],0.0)
+            // A skin borrows the maps and finish of a part in a model file.
+            if n == 28.0 {
+                let found = false
+                for part in 0..models.len()/PART {
+                    let m = models[part*PART..(part+1)*PART]
+                    if found || m[0] != a[24] || m[1] != a[25] { continue }
+                    found = true
+                    d.row[25] = m[3]
+                    d.row[16] *= m[32]
+                    d.row[17] += m[33]
+                    d.more = [a[26],0.0,m[44],a[27]]
+                }
+                if !found { out[62] += 1.0 }
+            }
+            place(mut draws,out,d,[])
         } else if op == 34.0 && n == 27.0 && labels < glyphs.len() {
             if glyphs[labels] != 0.0 { place(mut draws,out,item(a,a[12..20],glyphs[labels],0.0),[]) }
             labels += 1
@@ -152,8 +182,12 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
         } else if op == 32.0 && n == 8.0 && lamps < 16 {
             for j in 0..8u64 { out[80+lamps*8+j] = a[j] }
             lamps += 1
-        } else if op == 38.0 && n == 5.0 {
+        } else if op == 38.0 && (n == 5.0 || n == 14.0) {
             for j in 0..5u64 { out[56+j] = a[j] }
+            if n == 14.0 {
+                for j in 0..8u64 { out[64+j] = a[5+j] }
+                out[75] = a[13]
+            }
         } else if op == 37.0 && n == 24.0 {
             let path = resource(text,a[19],a[20])
             let name = resource(text,a[21],a[22])
@@ -168,8 +202,9 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
                 for j in 0..3u64 { d.row[12+j] *= linear_color(a[12+j]) }
                 d.row[15] *= a[15]
                 d.row[18] += a[18]
-                d.row[19] = a[16]
-                d.row[21] = a[17]
+                d.row[19] = (a[16].to_u32() | (if d.row[23] > 0.0 { MASKED } else { 0 })).to_f32()
+                d.row[21] = std.num.max(a[17],m[37])
+                d.more = [0.0,m[45],m[44],0.0]
                 place(mut draws,out,d,m[40..44])
             }
             if !found { out[62] += 1.0 }
@@ -197,6 +232,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
             out[dest+28+j] = if keep { previous[src+j] } else { row[j] }
             previous[src+j] = row[j]
         }
+        for j in 0..4u64 { out[dest+40+j] = draws[k].more[j] }
         previous[src+12] = row[24]
     }
     need.to_u32()

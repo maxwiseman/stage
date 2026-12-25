@@ -141,12 +141,24 @@ pub struct World {
     pub grain: f32 = 0.0
     /// Exposure time in seconds for camera and object motion blur.
     pub shutter: f32 = 0.0
-    /// Amount of light caught by mist, including screen-space shafts.
+    /// Amount of light caught by mist. With `far_shadows` it falls in real shafts between the trees, and
+    /// otherwise around whatever hides the sun in the picture.
     pub shafts: f32 = 0.0
     pub contact_shadows: bool = false
     pub near_shadows: bool = false
+    /// A third shadow map out to six times `reach`, for trees and buildings around the subject. Needs a probe.
+    pub far_shadows: bool = false
+    /// How hard the wind blows on a meadow and on models that sway. Needs a probe, and `time` to move.
+    pub wind: f32 = 1.0
+    /// How much of the sky is hidden wherever trees or buildings keep the sun out, from 0 to 1. Half suits a
+    /// forest road. Needs a probe.
+    pub canopy: f32 = 0.0
+    /// Captures the scene around `focus` in every frame. Paint, chrome, glass and water then reflect the trees and
+    /// ground beside them instead of open sky, and the shade there takes on their colour. Needs a probe.
+    pub surroundings: bool = false
     pub bloom: f32 = 0.0
-    /// Optional HDR sky, diffuse lighting and rough reflections.
+    /// Lights the scene with a captured HDR sky. Surfaces then use physically based shading, with the normal,
+    /// roughness, metal and occlusion maps of their models.
     pub probe: Option<Probe> = .None
     /// Time for procedural materials. Leave at zero on static scenes.
     pub time: f32 = 0.0
@@ -177,13 +189,26 @@ pub struct Mat {
     pub fogged: bool = true
     /// Keeps grass from growing through it: roads, floors, ponds.
     pub bare: bool = false
+    /// Land that meadow grass stands on instead of the flat ground: banks and hills. Give `Meadow.rise` too.
+    pub hill: bool = false
     /// Uneven colour, for ground, roads and walls. It stays put in the world, so not for things that move.
     pub mottle: f32 = 0.0
     /// How much light passes through, for leaves, wax and thin rubber.
     pub soft: f32 = 0.0
     /// A clear lacquer on top, for car paint and glazed toys.
     pub coat: f32 = 0.0
+    /// Level water, ice or polish that reflects what stands around it. `rough` blurs the picture. Needs `World.probe`.
+    pub mirror: bool = false
+    /// Photographed texture for ground, roads and walls. Start from `stage.skinned`.
+    pub skin: Option<Skin> = .None
 }
+/// The maps of a material in a `.glb`, laid over the world itself every `tile` metres. `part` names an
+/// outermost object that wears it. Like `mottle`, it stays put in the world. `World.probe` brings out its relief.
+@derive(Copy)
+pub struct Skin { path: u32, part: u32, pub tile: f32 }
+pub fn skin(path: str, part: str, tile: f32) -> Skin { Skin { path: stage.wire.id(path), part: stage.wire.id(part), tile } }
+/// A surface that looks as its maps say. Change `color` to tint it and `rough` to polish it.
+pub fn skinned(s: Skin) -> Mat { Mat { color: stage.WHITE, rough: 1.0, skin: .Some(s) } }
 pub fn matte(c: Color) -> Mat { Mat { color: c, rough: 0.85 } }
 pub fn glossy(c: Color) -> Mat { Mat { color: c, rough: 0.25 } }
 pub fn metal(c: Color) -> Mat { Mat { color: c, rough: 0.28, metal: 1.0 } }
@@ -237,6 +262,7 @@ pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, b
         if w.film { 1.0 } else { 0.0 }, w.shutter, w.shafts, if w.probe is .Some(_) { probe.index.to_f32() } else { -1.0 }, probe.sun_u, w.grain,
         if w.contact_shadows { 1.0 } else { 0.0 }, if w.near_shadows { 1.0 } else { 0.0 },
         probe.sky_gain, probe.reflection_gain,
+        if w.far_shadows { 1.0 } else { 0.0 }, w.wind, w.canopy, if w.surroundings { 1.0 } else { 0.0 },
     ])
     let s = Space { t: g.t, cam, words: std.mem.take(mut g.words), bytes: std.mem.replace(mut g.bytes, std.bytes.Bytes.new()), sent: std.mem.take(mut g.sent) }
     body(mut s)
@@ -283,10 +309,12 @@ priv fn put(mut s: Space, id: u32, at: math.Vec3, size: math.Vec3, p: Mat) {
     put_axes(mut s, id, x, y, z, s.m.point(at), p)
 }
 priv fn put_axes(mut s: Space, id: u32, x: math.Vec3, y: math.Vec3, z: math.Vec3, t: math.Vec3, p: Mat) {
-    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 })
+    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 }) + (if p.hill { 128.0f32 } else { 0.0f32 }) + (if p.mirror { 2048.0f32 } else { 0.0f32 })
     let c = p.color
-    let row = [stage.wire.MESH, 24.0, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
+    let size: f32 = if p.skin is .Some(_) { 28.0 } else { 24.0 }
+    let row = [stage.wire.MESH, size, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
     for v in row { s.words.push(v) }
+    if p.skin is .Some(k) { for v in [k.path.to_f32(), k.part.to_f32(), k.tile, 1.0] { s.words.push(v) } }
 }
 
 /// Makes sure the app has the shape called `name`, building it the first time only.
@@ -315,6 +343,8 @@ pub struct Look {
     pub glow: f32 = 0.0
     pub casts: bool = true
     pub fogged: bool = true
+    /// False shows its colours as they are, without light or reflections, for stars and glows.
+    pub shaded: bool = true
 }
 /// Places a 3D model from a `.glb` file in the deck's folder, with its own materials, painted colours and colour
 /// textures. `part` names one outermost object in the file, placed by its own origin; "" places the whole
@@ -325,7 +355,7 @@ pub fn Space.model(mut s: Space, path: str, part: str, p: Look = Look {}) {
     let name = s.bytes.len()
     s.bytes.push_str(part)
     let m = s.m
-    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 })
+    let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 })
     let row = [stage.wire.MODEL, 24.0, m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.t.x, m.t.y, m.t.z,
         p.tint.r, p.tint.g, p.tint.b, p.tint.a, flags, p.soft, p.glow, at.to_f32(), path.len().to_f32(), name.to_f32(), part.len().to_f32(), 0.0]
     for v in row { s.words.push(v) }
@@ -404,6 +434,37 @@ pub fn Space.lawn(mut s: Space, y: f32, color: Color, height: f32) {
     let row = [stage.wire.MESH, 24.0, id.to_f32(), 1600.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1600.0, s.cam.eye.x, y, s.cam.eye.z,
         color.r, color.g, color.b, 1.0, 0.95, 0.0, 0.0, 17.0, 0.0, 0.0, 0.0,
         stage.wire.GRASS, 5.0, y, height, color.r, color.g, color.b]
+    for v in row { s.words.push(v) }
+}
+
+/// What grows in a meadow. Colours are of a blade in plain light.
+@derive(Copy)
+pub struct Meadow {
+    pub color: Color = Color { r: 0.36, g: 0.45, b: 0.15 }
+    /// What patches of it fade to as they dry.
+    pub dry: Color = Color { r: 0.70, g: 0.62, b: 0.38 }
+    pub height: f32 = 0.34
+    /// 1 is about 1500 blades to the square metre at your feet, and fewer further away.
+    pub density: f32 = 1.0
+    pub sway: f32 = 1.0
+    pub flowers: f32 = 1.0
+    /// Tall dry stems standing out of the grass.
+    pub stems: f32 = 1.0
+    /// How much of the ground is left bare between patches of it, from 0 to 1.
+    pub gaps: f32 = 0.0
+    /// How far the highest `hill` stands above the meadow. Zero keeps the grass on the flat.
+    pub rise: f32 = 0.0
+}
+/// Tall uneven grass with wild flowers, for scenes lit by `World.probe`. `floor` is the earth under it. Things
+/// whose material is `bare` stay clear of it. One per scene.
+pub fn Space.meadow(mut s: Space, y: f32, floor: Mat, look: Meadow = Meadow {}) {
+    let id = ensure(mut s, "floor") { mut m => m.floor() }
+    let world = s.m
+    s.m = Affine {}
+    put(mut s, id, v3(s.cam.eye.x, y, s.cam.eye.z), v3(1600.0, 1.0, 1600.0), Mat { casts: false, ..floor })
+    s.m = world
+    let row = [stage.wire.GRASS, 14.0, y, look.height, look.color.r, look.color.g, look.color.b, look.dry.r, look.dry.g, look.dry.b,
+        look.density, look.sway, look.flowers, look.stems, look.gaps, look.rise]
     for v in row { s.words.push(v) }
 }
 

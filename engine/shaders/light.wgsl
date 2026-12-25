@@ -20,8 +20,13 @@ fn skyUV(d: vec3f) -> vec2f {
     let angle = atan2(d.x,-d.z);
     return vec2f(view.data[9].x+(angle-view.data[5].z)/TAU, acos(clamp(d.y,0.0,1.0))*2.0/PI);
 }
+// One hemisphere. The bake may be 2048 or 4096 texels around.
+fn skySize() -> vec2f {
+    let size = vec2f(textureDimensions(environment));
+    return vec2f(size.x,size.y/f32(probeCount()));
+}
 fn sampleSky(uv: vec2f, lod: f32) -> vec3f {
-    let edge = .5*exp2(ceil(lod))/512.0;
+    let edge = .5*exp2(ceil(lod))/skySize().y;
     let at = vec2f(uv.x,(clamp(uv.y,edge,1.0-edge)+probeIndex())/f32(probeCount()));
     return textureSampleLevel(environment,tile,at,lod).rgb;
 }
@@ -42,7 +47,7 @@ fn reflection(r: vec3f, rough: f32) -> vec3f {
 
 // Catmull-Rom in five taps. Linear filtering draws diamonds in magnified cloud.
 fn cubicSky(uv: vec2f) -> vec3f {
-    let size = vec2f(2048,512);
+    let size = skySize();
     let p = uv*size-.5;
     let f = fract(p);
     let base = floor(p)+.5;

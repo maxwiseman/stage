@@ -1,0 +1,108 @@
+/// The opening: Duck slides about in the back of a truck on a winding road.
+namespace inertia_real
+
+/// The slide itself.
+fn hook_slide() -> stage.Slide<State> {
+    stage.Slide { key: "hook", title: "Why do you slide?", draw: hook_words, scene: .Some(stage.Scene { tick: hook_tick, shot: hook_shot, set: hook_set, physics: .Some(hook_physics) }), notes: """
+        Ask: who has slid across the back seat when the car went around a corner? Which way did you go?
+
+        Let a few people answer. Do not explain yet. Watch Duck in the back of the truck at each corner.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Hook { pub z: f32 = 6.0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {}, pub gone: f32 = 0.0, pub ready: bool = false }
+
+/// The road winds once per lap, so the drive can go on forever.
+const WAVE: f32 = LOOP
+const SWAY: f32 = 5.0
+fn winding(z: f32) -> f32 { sin(z / WAVE * stage.TAU) * SWAY }
+fn heading(z: f32) -> f32 { std.f32.atan2(cos(z / WAVE * stage.TAU) * SWAY * stage.TAU / WAVE, 1.0) }
+
+/// The truck pose submitted alongside the physics result we will read next frame.
+@derive(Copy) @repr(C)
+pub struct HookStep {
+    pub truck: Pose = Pose {}
+    pub dt: f32 = 0.0
+    pub shift: f32 = 0.0
+}
+
+fn hook_tick(mut st: State, in: stage.Input, begin: bool) {
+    let h = st.hook
+    let step = st.hook_step
+    if !h.ready {
+        h.ready = true
+        h.truck = Pose { x: winding(h.z), z: h.z, yaw: heading(h.z), speed: 8.5 }
+        h.duck = place_on(h.truck, 0.0, BED_Y, -1.1)
+    } else if in.motion("hook") is .Some(m) {
+        // Draw the truck and Duck at the same instant, even after a long frame.
+        if step.truck.speed > 0.0 {
+            h.truck = step.truck
+            h.z = h.truck.z
+            h.gone += h.truck.speed * step.dt
+        }
+        read_rider(mut h.duck, m, BED_Y)
+    }
+    // Wrap once the flight ends. Shift the live world by the same amount
+    // before driving again so the tailgate never collides with a stale pose.
+    st.hook_step.shift = 0.0
+    if h.z > WAVE && st.nav.from == 0 {
+        h.z -= WAVE
+        h.truck.z -= WAVE
+        h.duck.z -= WAVE
+        st.drift += WAVE
+        st.hook_step.shift = 0.0 - WAVE
+    }
+    st.hook = h
+}
+
+fn hook_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let h = s.hook
+    let truck = h.truck
+    let rails = bed(0.18, true)
+    // Establish the starting pose before requesting movement on entry.
+    let seed = reset || g.in.motion("hook") is .None
+    if seed {
+        g.simulation("hook", 0.0, reset: true, record: "hook")
+        vehicle(mut g, "hook", truck, h.duck, rails)
+    }
+    let elapsed = std.f32.min(g.dt, 0.1)
+    let (n, dt) = slices(elapsed)
+    for _ in 0..n {
+        let z = truck.z + cos(truck.yaw) * truck.speed * dt
+        let yaw = heading(z)
+        truck = Pose { x: winding(z), z, yaw, speed: truck.speed, spin: (yaw - truck.yaw) / dt }
+    }
+    let shift = stage.v3(0.0, 0.0, if seed { 0.0 } else { s.hook_step.shift })
+    g.simulation("hook", elapsed, shift: shift)
+    vehicle(mut g, "hook", truck, h.duck, rails)
+    s.hook_step.truck = truck
+    s.hook_step.dt = elapsed
+}
+/// Follow along the road itself, a little to one side, so the trees stay out of the way.
+fn hook_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let h = st.hook
+    let back = h.z - 9.8
+    let on = h.z + 9.0
+    let eye = stage.v3(winding(back) * 0.86 + 0.25, 2.75, back)
+    let at = stage.v3(stage.mix(h.truck.x, winding(on), 0.45), 2.55, stage.mix(h.z, on, 0.45))
+    stage.Shot { cam: stage.Camera { eye, at, fov: 44.0, shift: 0.10 }, focus: stage.v3(h.truck.x, 0.0, h.z), reach: 20.0 }
+}
+fn winding_line() -> Vec<math.Vec3> {
+    let pts: Vec<math.Vec3> = []
+    for i in 0..289u32 {
+        let z = i.to_f32() - WAVE
+        pts.push(stage.v3(winding(z), 0.0, z))
+    }
+    pts
+}
+fn hook_set(st: State, mut s: stage.Space) {
+    let h = st.hook
+    let bump = sin(h.gone * 1.9) * 0.006
+    truck_at(mut s, h.truck, Rig { steer: h.truck.spin * 0.35, roll_dist: h.gone, lean: h.truck.spin * 0.035 + bump })
+    duck_at(mut s, h.duck, false)
+}
+fn hook_words(mut st: State, mut g: stage.Gfx) {
+    shade(mut g, 640.0)
+    g.text(96.0, 72.0, "Why do you slide\nwhen the car turns?", size: 132.0, weight: 900.0, font: .Rounded, color: stage.WHITE, leading: 0.98, tracking: -0.025)
+}

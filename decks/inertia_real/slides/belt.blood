@@ -1,0 +1,93 @@
+/// The idea in one sentence, and why it matters: a belt is the push that stops you.
+namespace inertia_real
+
+/// The slide itself.
+fn belt_slide() -> stage.Slide<State> {
+    stage.Slide { key: "belt", title: "Inertia", draw: belt_words, scene: .Some(stage.Scene { tick: belt_tick, shot: belt_shot, set: belt_set, physics: .Some(belt_physics) }), notes: """
+        Read the sentence together.
+
+        Ask: when the car stops fast, what stops you? The seat belt is the push that stops you gently, so the windshield does not have to.
+        """ }
+}
+
+@derive(Copy) @repr(C)
+pub struct Belt { pub clock: f32 = 0.0, pub z: f32 = 0.0, pub speed: f32 = 0.0, pub lean: f32 = 0.0, pub lean_v: f32 = 0.0, pub gone: f32 = 0.0 }
+
+const BELT_X: f32 = -80.0
+const BELT_Z: f32 = -170.0
+const LAP: f32 = 8.0
+
+fn belt_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.belt
+    if begin { p = Belt { clock: if in.preview() { 4.2 } else { 0.0 }, z: if in.preview() { 0.0 } else { -27.0 }, speed: if in.preview() { 0.0 } else { 10.0 } } }
+    if !begin {
+        if in.motion("belt") is .Some(m) {
+            p.lean = (m.at.z - p.z) * 2.0
+            p.lean_v = (m.velocity.z - p.speed) * 2.0
+        }
+    }
+    let (n, dt) = slices(in.dt)
+    for _ in 0..n {
+        p.clock += dt
+        if p.clock > LAP { p = Belt { z: -27.0, speed: 10.0 } }
+        // Drive in, brake hard, wait, drive off.
+        if p.clock < 5.6 && p.z > -5.6 { p.speed = std.f32.max(p.speed - 9.0 * dt, 0.0) }
+        if p.clock > 5.6 { p.speed = std.f32.min(p.speed + 7.0 * dt, 14.0) }
+        p.z += p.speed * dt
+        p.gone += p.speed * dt
+    }
+    st.belt = p
+}
+/// A spring and damper tether the rider's centre to the moving seat.
+/// Stage advances the rider under that force. Lean is the extension at a
+/// half-metre lever arm. Both extensions and relative velocities use the same sample time.
+fn belt_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.belt
+    let fresh = reset || p.clock <= g.dt
+    let extension = if fresh { 0.0 } else { p.lean * 0.5 }
+    let force = 0.0 - 55.0 * extension - 6.5 * p.lean_v
+    g.simulation("belt", g.dt, reset: fresh)
+    let _ = g.body("belt", stage.v3(0.0, 0.0, p.z - p.speed * g.dt), gravity: 0.0,
+        velocity: stage.v3(0.0, 0.0, p.speed), force: stage.v3(0.0, 0.0, force))
+}
+fn belt_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let cam = stage.Camera { eye: stage.v3(BELT_X - 13.5, 3.4, BELT_Z + 3.4), at: stage.v3(BELT_X, 2.9, BELT_Z - 0.4), fov: 34.0 }
+    stage.Shot { cam, focus: stage.v3(BELT_X, 0.0, BELT_Z), reach: 18.0 }
+}
+fn belt_set(st: State, mut s: stage.Space) {
+    let p = st.belt
+    s.group(x: BELT_X, z: BELT_Z + p.z) { mut s =>
+        truck(mut s, Rig { roll_dist: p.gone, sides: false, dip: p.lean * 0.12, brakes: p.clock > 2.0 && p.clock < 5.6 })
+        s.group(y: BED_Y, z: -1.52) { mut s =>
+            s.model("models/seat.glb", "seat")
+            s.group(y: SEAT_Y, z: 0.02, pitch: p.lean) { mut s =>
+                duck(mut s, false)
+                s.model("models/duck.glb", "belt")
+            }
+            // From the ends of the belt to the corners of the seat.
+            for k in 0..2 {
+                let side: f32 = if k == 0 { 1.0 } else { -1.0 }
+                let end = stage.v3(side * 0.44, SEAT_Y + 0.38, -0.05 + p.lean * 0.4)
+                let post = stage.v3(side * 0.60, 0.16, -0.50)
+                strap(mut s, end, post)
+            }
+        }
+    }
+}
+/// Where the duck sits on the padding.
+const SEAT_Y: f32 = 0.27
+
+/// Flat webbing pulled straight between two points.
+fn strap(mut s: stage.Space, a: math.Vec3, b: math.Vec3) {
+    let d = b.sub(a)
+    let long = a.distance(b)
+    let mid = a.lerp(b, 0.5)
+    s.group(x: mid.x, y: mid.y, z: mid.z, yaw: std.f32.atan2(d.x, d.z), pitch: 0.0 - std.f32.asin(d.y / long)) { mut s =>
+        s.block(math.Vec3.ZERO, stage.v3(0.010, 0.074, long), 0.003, stage.Mat { color: stage.rgb(0x25282d), rough: 0.62 })
+    }
+}
+fn belt_words(mut st: State, mut g: stage.Gfx) {
+    shade(mut g, 480.0)
+    g.fit_text(96.0, 70.0, g.w - 192.0, "Things keep doing what they're doing\nuntil something pushes them.", size: 88.0, weight: 900.0, font: .Rounded, color: stage.WHITE, leading: 1.02, tracking: -0.02)
+    g.text(96.0, 268.0, "That's inertia. A seat belt is the push that stops you.", size: 44.0, weight: 700.0, font: .Rounded, color: stage.WHITE.fade(0.88))
+}

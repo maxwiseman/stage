@@ -1,0 +1,496 @@
+/// The forest: the lay of the land, the roads through it, and everything that grows there.
+/// Nothing is placed by hand. Each road says how much room it needs and the wood fills the rest.
+namespace inertia_real
+
+/// A forest road, with banks and room to see on either side. `left` is towards `+x` on a road along `+z`.
+struct Way {
+    name: str
+    /// One point a metre. The winding road has none, for it never ends.
+    pts: Vec<math.Vec3>
+    half: f32 = 1.9
+    /// Height of the banks.
+    left: f32 = 1.6
+    right: f32 = 0.9
+    /// Metres beside the road without trees.
+    open_left: f32 = 0.0
+    open_right: f32 = 0.0
+    /// False for a place that only keeps the forest away.
+    paved: bool = true
+    /// Whether rain stands in its tracks.
+    wet: bool = true
+    /// A round clearing: its middle, with its radius for a height.
+    glade: math.Vec3 = math.Vec3.ZERO
+    area: stage.Rect = stage.Rect {}
+}
+/// Where a point stands: metres from the edge of the nearest road, from the nearest trees' domain, and the bank it is on.
+@derive(Copy)
+struct Near { edge: f32 = 99.0, gap: f32 = 99.0, bank: f32 = 1.4 }
+
+/// How far beyond a road its banks still matter.
+const VERGE: f32 = 34.0
+
+/// The rectangle a road can shape: its lowest corner, then its highest.
+fn around(pts: Vec<math.Vec3>) -> stage.Rect {
+    let r = [1000000.0f32, 1000000.0, -1000000.0, -1000000.0]
+    for p in pts {
+        r = [std.f32.min(r[0], p.x), std.f32.min(r[1], p.z), std.f32.max(r[2], p.x), std.f32.max(r[3], p.z)]
+    }
+    stage.rect(r[0] - VERGE, r[1] - VERGE, r[2] - r[0] + VERGE * 2.0, r[3] - r[1] + VERGE * 2.0)
+}
+/// Every road and clearing in the world that can be seen from `eye`.
+fn ways(eye: math.Vec3) -> Vec<Way> {
+    let all: Vec<Way> = []
+    if close(eye, 0.0, 96.0, 340.0) { all.push(Way { name: "winding", pts: [], left: 2.0, right: 0.9 }) }
+    if close(eye, STOP_X, 40.0, 400.0) {
+        let pts = far_line(STOP_X, -200.0, 292.0)
+        let area = around(pts)
+        all.push(Way { name: "stop", pts, area, left: 1.5, open_right: 29.0 })
+    }
+    if close(eye, 160.0, 20.0, 260.0) {
+        let pts = line(Pose { x: 150.0, z: -40.0 }, guess_road(40.0))
+        let area = around(pts)
+        all.push(Way { name: "bend", pts, area, wet: false, half: 2.3, left: 1.2, glade: stage.v3(152.0, 17.0, 31.0) })
+    }
+    if close(eye, CORNER.x, CORNER.z, 260.0) {
+        let pts = line(Pose { z: CORNER.z - 45.0, ..CORNER }, [straight(50.0), bend(9.0, 90.0), straight(60.0)])
+        let area = around(pts)
+        all.push(Way { name: "corner", pts, area, half: 2.3, left: 1.4, right: 0.8, glade: stage.v3(CORNER.x + 2.0, 14.5, CORNER.z + 8.0) })
+    }
+    if close(eye, ICE_X, ICE_Z, 260.0) {
+        let pts = far_line(ICE_X, ICE_Z - 6.0, ICE_Z + 28.0)
+        let area = around(pts)
+        all.push(Way { name: "rink", pts, area, half: 5.3, left: 1.3, open_right: 12.0, open_left: 1.0, paved: false })
+    }
+    if close(eye, 160.0, 230.0, 320.0) {
+        let start = Pose { z: GAME_START.z - 34.0, ..GAME_START }
+        let legs = game_road()
+        legs[0] = straight(legs[0].len + 34.0)
+        let end = along(GAME_START, game_road(), length(game_road()) + 7.0, 0.0)
+        let pts = line(start, legs)
+        let area = around(pts)
+        all.push(Way { name: "home", pts, area, half: 2.4, left: 0.9, right: 0.9, open_left: 1.5, open_right: 1.5, glade: stage.v3(end.x, 11.0, end.z) })
+    }
+    if close(eye, BELT_X, BELT_Z, 260.0) {
+        let pts = far_line(BELT_X, BELT_Z - 96.0, BELT_Z + 96.0)
+        let area = around(pts)
+        all.push(Way { name: "belt", pts, area, left: 1.6, open_right: 13.0 })
+    }
+    all
+}
+fn close(eye: math.Vec3, x: f32, z: f32, far: f32) -> bool { std.f32.hypot(eye.x - x, eye.z - z) < far }
+/// A straight road needs few points.
+fn far_line(x: f32, z0: f32, z1: f32) -> Vec<math.Vec3> {
+    let pts: Vec<math.Vec3> = []
+    let n = ((z1 - z0) / 6.0).to_u32()
+    for i in 0..(n + 1) { pts.push(stage.v3(x, 0.0, stage.mix(z0, z1, i.to_f32() / n.to_f32()))) }
+    pts
+}
+fn near(all: Vec<Way>, x: f32, z: f32) -> Near {
+    let best = Near {}
+    for i in 0..all.len() {
+        let n = near_one(all[i], x, z)
+        // The road that comes closest shapes the land. Trees keep clear of all of them.
+        let gap = std.f32.min(best.gap, n.gap)
+        if n.edge < best.edge { best = n }
+        best.gap = gap
+    }
+    best
+}
+priv fn near_one(w: Way, x: f32, z: f32) -> Near {
+    let far: f32 = 99.0
+    let side: f32 = 1.0
+    if w.pts.len() == 0 {
+        // Close enough for the gentle bends of the winding road.
+        let across = (x - winding(z)) * cos(heading(z))
+        side = across
+        far = std.f32.abs(across)
+    } else {
+        if x < w.area.x || z < w.area.y || x > w.area.x + w.area.w || z > w.area.y + w.area.h { return Near {} }
+        let i = 0u64
+        let best: f32 = 1000000.0
+        while i + 1 < w.pts.len() {
+            let j = std.num.min(i + 3, w.pts.len() - 1)
+            let a = w.pts[i]
+            let dx = w.pts[j].x - a.x
+            let dz = w.pts[j].z - a.z
+            let px = x - a.x
+            let pz = z - a.z
+            let k = std.f32.clamp((px * dx + pz * dz) / std.f32.max(dx * dx + dz * dz, 0.0001), 0.0, 1.0)
+            let ex = px - dx * k
+            let ez = pz - dz * k
+            let d = ex * ex + ez * ez
+            if d < best {
+                best = d
+                side = ex * dz - ez * dx
+            }
+            i = j
+        }
+        far = std.f32.sqrt(best)
+    }
+    let edge = far - w.half
+    let gap = edge - (if side > 0.0 { w.open_left } else { w.open_right })
+    let bank = if side > 0.0 { w.left } else { w.right }
+    if w.glade.y > 0.0 {
+        let out = std.f32.hypot(x - w.glade.x, z - w.glade.z) - w.glade.y
+        gap = std.f32.min(gap, out)
+        bank = bank * soft(out, -6.0, 4.0)
+    }
+    if w.open_left > 6.0 && side > 0.0 || w.open_right > 6.0 && side <= 0.0 { bank = bank * soft(gap, -6.0, 6.0) }
+    Near { edge, gap, bank }
+}
+fn soft(x: f32, a: f32, b: f32) -> f32 {
+    let u = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+/// Rolling ground that repeats every `LOOP` metres along z, as the endless drives do.
+priv fn roll(x: f32, z: f32) -> f32 {
+    let k = stage.TAU / LOOP
+    0.5 + 0.22 * sin(z * k + x * 0.11) + 0.16 * sin(z * k * 2.0 - x * 0.17 + 1.3) + 0.08 * sin(z * k * 4.0 + x * 0.41 + 0.6) + 0.05 * sin(z * k * 7.0 - x * 0.83 + 4.1)
+}
+/// The height of the ground.
+fn land(n: Near, x: f32, z: f32) -> f32 {
+    if n.edge < -0.3 { return -0.06 }
+    let r = roll(x, z)
+    let ditch = -0.16 * soft(n.edge, 0.0, 0.8) * (1.0 - soft(n.edge, 0.9, 2.2))
+    let rise = n.bank * (0.45 + 0.75 * r) * soft(n.edge, 0.7, 6.5)
+    let beyond = 1.5 * (r - 0.35) * soft(n.edge, 5.0, 24.0)
+    let rough = 0.05 * sin(x * 2.3 + z * stage.TAU / LOOP * 13.0) * soft(n.edge, 0.4, 2.0)
+    ditch + rise + beyond + rough - 0.06 * (1.0 - soft(n.edge, -0.3, 0.5))
+}
+/// The highest the land ever gets, for the grass.
+const HIGHEST: f32 = 4.2
+
+/// A repeatable random number for a square of the forest.
+fn plot(a: i32, b: i32, k: u32) -> f32 {
+    let n = ((a + 20000).to_u64() * 73856093 + (b + 20000).to_u64() * 19349663 + k.to_u64() * 83492791) % 4294967296
+    dice(n.to_u32())
+}
+/// How far away a point is, unless it is too far to matter or behind the camera and out of reach.
+priv fn seen(eye: math.Vec3, view: math.Vec3, x: f32, z: f32, limit: f32, close: f32) -> Option<f32> {
+    let far = std.f32.hypot(x - eye.x, z - eye.z)
+    if far > limit { return .None }
+    // Looking down, everything around the camera is in view.
+    if far > close && (x - eye.x) * view.x + (z - eye.z) * view.z < far * (view.x * view.x + view.z * view.z) * 0.62 { return .None }
+    .Some(far)
+}
+
+const TILE: f32 = 24.0
+const STEPS: u32 = 20
+/// The ground in squares, built the first time each comes into view. Mossy earth all over, and stones where a bank
+/// is steep or the road has crumbled.
+priv fn ground(mut s: stage.Space, all: Vec<Way>, eye: math.Vec3, view: math.Vec3) {
+    let earth = stage.Mat { casts: false, hill: true, ..earth() }
+    let stones = stage.Mat { casts: false, color: stage.rgb(0xe8e0d2), ..stage.skinned(stage.skin("models/ground.glb", "stones", 2.0)) }
+    let i0 = std.f32.floor(eye.x / TILE).to_i32()
+    let j0 = std.f32.floor(eye.z / TILE).to_i32()
+    for i in -5i32..6i32 { for j in -5i32..6i32 {
+        let a = i0 + i
+        let b = j0 + j
+        let x = a.to_f32() * TILE
+        let z = b.to_f32() * TILE
+        if seen(eye, view, x + TILE * 0.5, z + TILE * 0.5, 125.0, 45.0) is .None { continue }
+        s.mesh("land $a $b", stage.v3(x, 0.0, z), math.Vec3.ONE, earth) { mut m => plot_land(mut m, all, x, z, false) }
+        s.mesh("stones $a $b", stage.v3(x, 0.012, z), math.Vec3.ONE, stones) { mut m => plot_land(mut m, all, x, z, true) }
+    } }
+}
+priv fn plot_land(mut m: stage.Mesh, all: Vec<Way>, x0: f32, z0: f32, stony: bool) {
+    let step = TILE / STEPS.to_f32()
+    let wide = STEPS + 3
+    let high: Vec<f32> = []
+    let edge: Vec<f32> = []
+    for i in 0..wide { for j in 0..wide {
+        let x = x0 + (i.to_f32() - 1.0) * step
+        let z = z0 + (j.to_f32() - 1.0) * step
+        let n = near(all, x, z)
+        high.push(land(n, x, z))
+        edge.push(n.edge)
+    } }
+    let cover: Vec<f32> = []
+    for i in 0..(STEPS + 1) { for j in 0..(STEPS + 1) {
+        let k = ((i + 1) * wide + j + 1).to_u64()
+        let w = wide.to_u64()
+        let n = stage.v3(high[k - w] - high[k + w], 2.0 * step, high[k - 1] - high[k + 1]).normalize_or_zero()
+        let c: f32 = 1.0
+        if stony {
+            let x = x0 + i.to_f32() * step
+            let z = z0 + j.to_f32() * step
+            let steep = soft(1.0 - n.y, 0.035, 0.12)
+            let shoulder = 1.0 - soft(edge[k], 0.5, 2.4)
+            c = std.f32.clamp(std.f32.max(steep * soft(roll(x * 1.7, z * 3.0), 0.40, 0.72), shoulder * 0.8), 0.0, 1.0) * soft(edge[k], -1.4, -0.4)
+        }
+        cover.push(c)
+        let _ = m.vert(stage.v3(i.to_f32() * step, high[k], j.to_f32() * step), n.scale(std.f32.max(c, 0.01)))
+    } }
+    let row = STEPS + 1
+    for i in 0..STEPS { for j in 0..STEPS {
+        let a = i * row + j
+        if cover[a.to_u64()] + cover[(a + 1).to_u64()] + cover[(a + row).to_u64()] + cover[(a + row + 1).to_u64()] < 0.12 { continue }
+        m.tri(a, a + 1, a + row + 1)
+        m.tri(a, a + row + 1, a + row)
+    } }
+    // A square without stones still needs a shape.
+    if m.index.len() == 0 { m.tri(0, 0, 0) }
+}
+
+/// A gravel road with two worn tracks, and grass between them.
+priv fn lay(mut s: stage.Space, w: Way) {
+    let gravel = stage.Mat { casts: false, color: stage.rgb(0xf2ead8), ..stage.skinned(stage.skin("models/ground.glb", "gravel", 2.6)) }
+    let worn = stage.Mat { bare: true, color: stage.rgb(0xfffaf0), rough: 0.95, ..gravel }
+    let line = if w.pts.len() > 0 { w.pts } else { winding_line() }
+    s.mesh("${w.name} gravel", stage.v3(0.0, 0.012, 0.0), math.Vec3.ONE, gravel) { mut m => m.ribbon(line, w.half * 2.0 + 1.1, 0.9) }
+    for k in 0..2 {
+        let side: f32 = if k == 0 { 0.92 } else { -0.92 }
+        s.mesh("${w.name} track $k", stage.v3(0.0, 0.022, 0.0), math.Vec3.ONE, worn) { mut m => m.ribbon(beside(line, side), 1.25, 0.34) }
+    }
+    // Loose stones gather where no wheel runs.
+    let stone = stage.Mat { ..stage.skinned(stage.skin("models/ground.glb", "stones", 0.5)) }
+    let gap = LOOP / 24.0
+    // A straight road and the winding one repeat with the land, so their stones follow z.
+    let endless = w.pts.len() == 0 || std.f32.abs(w.pts[0].x - w.pts[w.pts.len() - 1].x) < 0.01
+    let first = if endless { std.f32.floor((s.cam.eye.z - 22.0) / gap).to_i32() } else { 0i32 }
+    let count: i32 = if endless { 23 } else { line.len().to_i32() }
+    for n in 0i32..count {
+        let k = first + n
+        let z = k.to_f32() * gap
+        let at = if !endless { line[n.to_u64()] } else if w.pts.len() == 0 { stage.v3(winding(z), 0.0, z) } else { stage.v3(w.pts[0].x, 0.0, z) }
+        if at.distance(s.cam.eye) > 22.0 { continue }
+        let id = if endless { (k + 4800) % 24 } else { n }
+        for side in 0..3u32 {
+            let out = (side.to_f32() - 1.0) * 1.85 + 0.5 * (plot(id, side.to_i32(), 61) - 0.5)
+            let set = (id.to_u32() + side) % 5
+            s.group(x: at.x + out, z: at.z, yaw: plot(id, side.to_i32(), 62) * stage.TAU) { mut s => s.mesh("pebbles $set", math.Vec3.ZERO, math.Vec3.ONE, stone) { mut m => pebbles(mut m, set) } }
+        }
+    }
+}
+/// A handful of small stones, half sunk in the ground.
+priv fn pebbles(mut m: stage.Mesh, set: u32) {
+    for k in 0..34u32 {
+        let one = set * 9710 + k * 53
+        let far = std.f32.sqrt(dice(one + 0)) * 1.15
+        let turn = dice(one + 1) * stage.TAU
+        let r = 0.012 + 0.036 * dice(one + 2) * dice(one + 2) * dice(one + 2)
+        let c = stage.v3(sin(turn) * far * 0.6, r * 0.15, cos(turn) * far)
+        let base = (m.verts.len() / 6).to_u32()
+        let sides: u32 = 7
+        for ring in 0..2u32 { for i in 0..sides {
+            let a = (i.to_f32() + 0.5 * ring.to_f32()) / sides.to_f32() * stage.TAU
+            let out = (if ring == 0 { 1.0 } else { 0.72 }) * (0.72 + 0.5 * dice(one + 10 + ring * 8 + i))
+            let y: f32 = if ring == 0 { 0.0 - 0.3 } else { 0.42 + 0.25 * dice(one + 30 + i) }
+            let p = stage.v3(sin(a) * out * (0.8 + 0.6 * dice(one + 3)), y, cos(a) * out)
+            let _ = m.vert(c.add(p.scale(r)), stage.v3(p.x, y + 0.35, p.z).normalize_or_zero())
+        } }
+        let top = m.vert(c.add(stage.v3(0.0, r * 0.78, 0.0)), math.Vec3.Y)
+        for i in 0..sides {
+            let j = (i + 1) % sides
+            m.tri(base + i, base + j, base + sides + i)
+            m.tri(base + j, base + sides + j, base + sides + i)
+            m.tri(base + sides + i, base + sides + j, top)
+        }
+    }
+}
+/// Rain still stands in the tracks here and there. They repeat with the land, so an endless drive meets them again.
+priv fn puddles(mut s: stage.Space, w: Way) {
+    let eye = s.cam.eye
+    let step = LOOP / 4.0
+    let straight = w.pts.len() == 0 || std.f32.abs(w.pts[0].x - w.pts[w.pts.len() - 1].x) < 0.01
+    let first = if straight { std.f32.floor((eye.z - 52.0) / step).to_i32() } else { 0i32 }
+    let count: i32 = if straight { 10 } else { (w.pts.len() / 11).to_i32() }
+    for n in 0i32..count {
+        let k = first + n
+        let id = if straight { (k + 4000) % 4 } else { k }
+        let slip = plot(id, 3, 60) * step * 0.7
+        let side: f32 = if plot(id, 5, 60) < 0.5 { 0.92 } else { -0.92 }
+        let yaw: f32 = 0.0
+        let at = math.Vec3.ZERO
+        if w.pts.len() == 0 {
+            let z = k.to_f32() * step + slip
+            yaw = heading(z)
+            at = stage.v3(winding(z), 0.0, z)
+        } else if straight {
+            at = stage.v3(w.pts[0].x, 0.0, k.to_f32() * step + slip)
+        } else {
+            let i = std.num.min((k * 11).to_u64() + (slip * 0.8).to_u64(), w.pts.len() - 2)
+            let d = w.pts[i + 1].sub(w.pts[i])
+            yaw = std.f32.atan2(d.x, d.z)
+            at = w.pts[i]
+        }
+        if at.distance(eye) > 60.0 { continue }
+        let long = 0.9 + 1.5 * plot(id, 7, 60)
+        let wide = 0.30 + 0.20 * plot(id, 9, 60)
+        s.group(x: at.x + cos(yaw) * side, z: at.z - sin(yaw) * side, yaw: yaw) { mut s => puddle(mut s, id.to_u32() % 3, wide, long) }
+    }
+}
+/// Water in a hollow, and the mud it has darkened.
+priv fn puddle(mut s: stage.Space, shape: u32, wide: f32, long: f32) {
+    let mud = stage.Mat { casts: false, color: stage.rgb(0x9a8c78), rough: 0.6, ..stage.skinned(stage.skin("models/ground.glb", "gravel", 2.6)) }
+    let water = stage.Mat { casts: false, bare: true, mirror: true, color: stage.rgb(0x3b2f22), rough: 0.03 }
+    s.mesh("mud $shape", stage.v3(0.0, 0.026, 0.0), stage.v3(wide * 1.7, 1.0, long * 1.25), mud) { mut m => pool(mut m, shape, true) }
+    s.mesh("water $shape", stage.v3(0.0, 0.032, 0.0), stage.v3(wide, 1.0, long), water) { mut m => pool(mut m, shape, false) }
+}
+/// An uneven round patch about one unit across. `fades` thins it out towards its edge.
+priv fn pool(mut m: stage.Mesh, shape: u32, fades: bool) {
+    let n: u32 = 40
+    let _ = m.vert(math.Vec3.ZERO, math.Vec3.Y)
+    let seed = shape.to_f32() * 2.1
+    for ring in 1..3u32 { for i in 0..n {
+        let a = i.to_f32() / n.to_f32() * stage.TAU
+        let r = (0.82 + 0.13 * sin(a * 2.0 + seed) + 0.10 * sin(a * 3.0 + seed * 2.7) + 0.05 * sin(a * 7.0 + seed * 1.9)) * (if ring == 1 { 0.62 } else { 1.0 })
+        let _ = m.vert(stage.v3(sin(a) * r, 0.0, cos(a) * r), if fades && ring == 2 { stage.v3(0.0, 0.02, 0.0) } else { math.Vec3.Y })
+    } }
+    for i in 0..n {
+        let j = (i + 1) % n
+        m.tri(0, 1 + i, 1 + j)
+        m.tri(1 + i, 1 + n + i, 1 + n + j)
+        m.tri(1 + i, 1 + n + j, 1 + j)
+    }
+}
+/// The line `out` metres to the left of another.
+fn beside(line: Vec<math.Vec3>, out: f32) -> Vec<math.Vec3> {
+    let pts: Vec<math.Vec3> = []
+    for i in 0..line.len() {
+        let a = line[if i == 0 { 0 } else { i - 1 }]
+        let b = line[if i + 1 == line.len() { i } else { i + 1 }]
+        let d = b.sub(a).normalize_or_zero()
+        pts.push(line[i].add(stage.v3(d.z * out, 0.0, 0.0 - d.x * out)))
+    }
+    pts
+}
+
+const TREE: f32 = 5.0
+const BUSH: f32 = 3.0
+const FERN: f32 = 1.4
+
+/// Land, roads, trees, bushes, ferns and stones, near enough to be seen.
+fn forest(mut s: stage.Space, drift: f32) {
+    let eye = s.cam.eye
+    let d = s.cam.at.sub(eye).normalize_or_zero()
+    let view = stage.v3(d.x, 0.0, d.z)
+    let all = ways(eye)
+    ground(mut s, all, eye, view)
+    for i in 0..all.len() { if all[i].paved {
+        lay(mut s, all[i])
+        if all[i].wet { puddles(mut s, all[i]) }
+    } }
+    scatter(mut s, all, drift, view, TREE, 128.0, 26.0, 0)
+    scatter(mut s, all, drift, view, BUSH, 74.0, 20.0, 1)
+    scatter(mut s, all, drift, view, FERN, 24.0, 5.0, 2)
+}
+/// One plant at most in every square of `cell` metres.
+priv fn scatter(mut s: stage.Space, all: Vec<Way>, drift: f32, view: math.Vec3, cell: f32, limit: f32, close: f32, kind: u32) {
+    let eye = s.cam.eye
+    let i0 = std.f32.floor(eye.x / cell).to_i32()
+    let j0 = std.f32.floor((eye.z + drift) / cell).to_i32()
+    let n = (limit / cell).to_i32() + 1
+    for i in (0 - n)..(n + 1) { for j in (0 - n)..(n + 1) {
+        let a = i0 + i
+        let b = j0 + j
+        let x = (a.to_f32() + 0.1 + 0.8 * plot(a, b, kind * 40 + 1)) * cell
+        let z = (b.to_f32() + 0.1 + 0.8 * plot(a, b, kind * 40 + 2)) * cell - drift
+        let .Some(far) = seen(eye, view, x, z, limit, close) else { continue }
+        let at = near(all, x, z)
+        if at.gap < 0.7 || kind == 0 && sunbeam(all, x, z, z + drift) { continue }
+        let y = land(at, x, z)
+        let far = std.f32.hypot(far, eye.y - y)
+        if kind == 0 { tall(mut s, a, b, x, y, z, far, at.gap) }
+        if kind == 1 && at.gap > 1.5 { bush(mut s, a, b, x, y, z, far, at.gap) }
+        if kind == 2 { floor_plant(mut s, all, a, b, x, y, z, at.gap) }
+    } }
+}
+/// Gaps in the wood that let the low sun through to the road, every so often. `along` counts from the forest's own start.
+priv fn sunbeam(all: Vec<Way>, x: f32, z: f32, along: f32) -> bool {
+    let line: f32 = 0.0
+    let far: f32 = 1000000.0
+    for w in all {
+        if !w.paved { continue }
+        let mid = if w.pts.len() == 0 { 0.0 } else { w.pts[w.pts.len() / 2].x }
+        if std.f32.abs(x - mid) < far {
+            far = std.f32.abs(x - mid)
+            line = mid
+        }
+    }
+    let out = (x - line) / sin(SUN_TURN)
+    if out < 0.0 || out > 62.0 { return false }
+    let from = along - out * cos(SUN_TURN)
+    let step: f32 = 24.0
+    let k = from / step - std.f32.floor(from / step)
+    std.f32.abs(k - 0.5) * step * std.f32.abs(sin(SUN_TURN)) < 2.5
+}
+/// A whole tree at the level of detail its distance asks for.
+priv fn plant(mut s: stage.Space, file: str, kind: str, far: f32, leaves: stage.Look) {
+    if far < 1.0 { s.model(file, "${kind}_near") } else if far < 2.0 { s.model(file, "${kind}_mid") }
+    else if file == "models/ash.glb" { s.model(file, "${kind}_far") }
+    s.model(file, if far < 1.0 { "${kind}_near_leaves" } else if far < 2.0 { "${kind}_mid_leaves" } else { "${kind}_far_leaves" }, leaves)
+}
+/// 0 to 1 close by, 1 to 2 in the middle distance, and more beyond.
+priv fn detail(far: f32, near: f32, mid: f32) -> f32 { if far < near { 0.5 } else if far < mid { 1.5 } else { 2.5 } }
+
+priv fn tall(mut s: stage.Space, a: i32, b: i32, x: f32, y: f32, z: f32, far: f32, gap: f32) {
+    if gap < 1.3 { return }
+    let pick = plot(a, b, 3)
+    let k = 0.85 + 0.4 * plot(a, b, 4)
+    let yaw = plot(a, b, 5) * stage.TAU
+    let lod = detail(far, 34.0, 62.0)
+    let shade = 0.86 + 0.26 * plot(a, b, 6)
+    let green = stage.Look { tint: stage.Color { r: shade * (0.94 + 0.16 * plot(a, b, 7)), g: shade, b: shade * 0.94 } }
+    let foot = y - 0.08
+    if pick < 0.36 {
+        // The needles were scanned in late summer.
+        let fresh = stage.Look { tint: stage.Color { r: green.tint.r * 0.80, g: green.tint.g * 1.16, b: green.tint.b * 0.95 } }
+        s.group(x: x, y: foot, z: z, yaw: yaw, scale: k) { mut s => plant(mut s, "models/pine.glb", if pick < 0.2 { "a" } else { "b" }, lod, fresh) }
+    }
+    else if pick < 0.58 { s.group(x: x, y: foot, z: z, yaw: yaw, scale: k) { mut s => plant(mut s, "models/fir.glb", if pick < 0.48 { "a" } else { "b" }, lod, green) } }
+    else if pick < 0.82 {
+        // Here and there a tree has turned early.
+        let turned = plot(a, b, 9)
+        let hue = if turned < 0.10 { stage.Color { r: 2.0, g: 1.0, b: 0.40 } } else if turned < 0.24 { stage.Color { r: 1.95, g: 1.38, b: 0.45 } } else { stage.Color { r: green.tint.r * 1.08, g: green.tint.g * 1.08, b: green.tint.b * 0.85 } }
+        let look = stage.Look { tint: hue }
+        s.group(x: x, y: foot, z: z, yaw: yaw, scale: k * 1.02) { mut s => plant(mut s, "models/ash.glb", "a", lod, look) }
+    }
+}
+/// Young firs whose branches reach the ground, and bushes.
+priv fn bush(mut s: stage.Space, a: i32, b: i32, x: f32, y: f32, z: f32, far: f32, gap: f32) {
+    let pick = plot(a, b, 43)
+    // The light at the edge of the road makes the thickest growth.
+    let thick = 0.62 - 0.30 * soft(gap, 4.0, 16.0)
+    if pick > thick { return }
+    let size = plot(a, b, 44)
+    let yaw = plot(a, b, 45) * stage.TAU
+    let lod = detail(far, 17.0, 90.0)
+    let shade = 0.74 + 0.24 * plot(a, b, 46)
+    let look = stage.Look { tint: stage.Color { r: shade * 1.04, g: shade * 1.06, b: shade * 0.86 } }
+    if pick < thick * 0.62 {
+        let k = (0.15 + 0.21 * size * size) * (0.75 + 0.25 * soft(gap, 0.7, 4.0))
+        s.group(x: x, y: y - 5.4 * k, z: z, yaw: yaw, scale: k) { mut s => plant(mut s, "models/fir.glb", "a", lod, look) }
+    } else {
+        let k = 0.10 + 0.13 * size
+        s.group(x: x, y: y - 2.2 * k, z: z, yaw: yaw, scale: k) { mut s => plant(mut s, "models/ash.glb", "a", lod, look) }
+    }
+}
+priv fn floor_plant(mut s: stage.Space, all: Vec<Way>, a: i32, b: i32, x: f32, y: f32, z: f32, gap: f32) {
+    let pick = plot(a, b, 83)
+    let k = 0.75 + 0.6 * plot(a, b, 84)
+    let yaw = plot(a, b, 85) * stage.TAU
+    // Ferns grow in stands.
+    let stand = plot((a + 20000) / 4, (b + 20000) / 4, 86)
+    if gap > 1.0 && pick < stand * 0.62 {
+        let part = if pick < stand * 0.2 { "fern1" } else if pick < stand * 0.4 { "fern2" } else if pick < stand * 0.55 { "fern0" } else { "fern3" }
+        s.group(x: x, y: y - 0.02, z: z, yaw: yaw, scale: k * 1.2) { mut s => s.model("models/plants.glb", part, stage.Look { tint: stage.Color { r: 1.05, g: 1.12, b: 0.8 } }) }
+    } else if pick > 0.972 {
+        let size = 0.25 + 0.75 * plot(a, b, 87) * plot(a, b, 88)
+        s.group(x: x, y: y - 0.22 * size, z: z, yaw: yaw, scale: size) { mut s => s.model("models/plants.glb", "rock${(plot(a, b, 89) * 5.99).to_u32()}") }
+    } else if pick > 0.955 {
+        let size = 0.5 + 0.4 * k
+        if plot(a, b, 90) < 0.55 {
+            s.group(x: x, y: y - 0.05, z: z, yaw: yaw, scale: size) { mut s => s.model("models/plants.glb", "stump0") }
+        } else {
+            // A log rests on the ground at both ends.
+            let reach = 1.6 * size
+            let (dx, dz) = (cos(yaw) * reach, 0.0 - sin(yaw) * reach)
+            let one = land(near(all, x + dx, z + dz), x + dx, z + dz)
+            let two = land(near(all, x - dx, z - dz), x - dx, z - dz)
+            s.group(x: x, y: std.f32.min(y, (one + two) * 0.5) - 0.24 * size, z: z, yaw: yaw, roll: std.f32.atan2(one - two, reach * 2.0), scale: size) { mut s => s.model("models/plants.glb", "log0") }
+        }
+    } else if pick > 0.88 && gap < 4.0 {
+        s.group(x: x, y: y, z: z, yaw: yaw, scale: k * 1.7) { mut s => s.model("models/plants.glb", "flower${(plot(a, b, 91) * 4.99).to_u32()}") }
+    }
+}

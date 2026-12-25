@@ -174,7 +174,7 @@ void scene_load(const Canvas *c, int64_t micros) {
 }
 
 cairo_surface_t *scene(Canvas *c, const float *a, size_t n) {
-    if (n < 63 || !begin(c)) return NULL;
+    if (n < SCENE_WORDS || !begin(c)) return NULL;
     unsigned slot = c->id + 8 * c->camera++;
     if (c->window) {
         unsigned size = lround(c->view->in.w * CANVAS_H * c->scale * c->scale);
@@ -193,7 +193,7 @@ cairo_surface_t *scene(Canvas *c, const float *a, size_t n) {
     h = MAX(1, lroundf(h * resize));
     g_autoptr(GArray) labels = g_array_new(FALSE, FALSE, sizeof(float));
     bool has_panel = false;
-    for (size_t i = 63; i + 1 < n;) {
+    for (size_t i = SCENE_WORDS; i + 1 < n;) {
         int op = a[i];
         size_t count = a[i + 1];
         const float *b = a + i + 2;

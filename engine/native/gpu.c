@@ -14,7 +14,7 @@
 #endif
 #include <zlib.h>
 
-enum { SLOTS = 96, PASSES = 56, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61 };
+enum { SLOTS = 100, PASSES = 80, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
 typedef struct {
     WGPUTexture texture;
     WGPUTextureView view;
@@ -51,6 +51,7 @@ struct StageGPU {
     WGPUBuffer storage[SLOTS];
     uint32_t index_count[SLOTS];
     Pipeline pipes[PASSES];
+    WGPURenderPipeline shrink[2]; // Mip levels of sRGB color and linear data
     // A small preview should never evict the audience's full-size targets.
     // Only two scratch sets, regardless of how many views have been seen.
     Image assets[SLOTS], full[SLOTS], small[SLOTS], *images, outputs[VIEWS];
@@ -112,6 +113,7 @@ void stage_gpu_free(StageGPU *g) {
         if (p->compute) wgpuComputePipelineRelease(p->compute);
         if (p->draw) wgpuRenderPipelineRelease(p->draw);
     }
+    for (int i = 0; i < 2; i++) if (g->shrink[i]) wgpuRenderPipelineRelease(g->shrink[i]);
     if (g->uniform) wgpuBufferRelease(g->uniform);
     if (g->sampler) wgpuSamplerRelease(g->sampler);
     if (g->repeat) wgpuSamplerRelease(g->repeat);
@@ -394,6 +396,62 @@ static void draw(WGPURenderPassEncoder pass, Pipeline *p, WGPUBindGroup bg, unsi
 
 static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, float quality,
                           float density, const float *args, unsigned count);
+
+// Average each level from the one before. sRGB views do this in linear light.
+static bool mipmaps(StageGPU *g, Image *img) {
+    bool data = img->format == WGPUTextureFormat_RGBA8Unorm;
+    WGPURenderPipeline *p = g->shrink+data;
+    if (!*p) {
+        WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        d.vertex.module = g->shader;
+        d.vertex.entryPoint = string("vs61");
+        WGPUColorTargetState t = WGPU_COLOR_TARGET_STATE_INIT;
+        t.format = img->format;
+        WGPUFragmentState f = WGPU_FRAGMENT_STATE_INIT;
+        f.module = g->shader;
+        f.entryPoint = string("fs61");
+        f.targetCount = 1;
+        f.targets = &t;
+        d.fragment = &f;
+        *p = wgpuDeviceCreateRenderPipeline(g->device,&d);
+        if (!*p || g->failed) return false;
+    }
+    WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(g->device,NULL);
+    WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(*p,0);
+    WGPUTextureViewDescriptor v = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    v.mipLevelCount = 1;
+    WGPUTextureView from = wgpuTextureCreateView(img->texture,&v);
+    unsigned levels = wgpuTextureGetMipLevelCount(img->texture);
+    for (unsigned i=1; i<levels; i++) {
+        v.baseMipLevel = i;
+        Image to = {.view = wgpuTextureCreateView(img->texture,&v)};
+        WGPUBindGroupEntry b[] = {WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
+        b[0].binding = 1;
+        b[0].sampler = g->sampler;
+        b[1].binding = 90;
+        b[1].textureView = from;
+        WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        d.layout = layout;
+        d.entryCount = 2;
+        d.entries = b;
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(g->device,&d);
+        WGPURenderPassEncoder pass = begin_draw(e,&to,NULL,NULL,0);
+        wgpuRenderPassEncoderSetPipeline(pass,*p);
+        wgpuRenderPassEncoderSetBindGroup(pass,0,group,0,NULL);
+        wgpuRenderPassEncoderDraw(pass,3,1,0,0);
+        end_draw(pass);
+        wgpuBindGroupRelease(group);
+        wgpuTextureViewRelease(from);
+        from = to.view;
+    }
+    wgpuTextureViewRelease(from);
+    wgpuBindGroupLayoutRelease(layout);
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(e,NULL);
+    wgpuCommandEncoderRelease(e);
+    wgpuQueueSubmit(g->queue,1,&commands);
+    wgpuCommandBufferRelease(commands);
+    return !g->failed;
+}
 #include "scene.inc"
 
 static bool upload(StageGPU *g, const uint32_t h[6], const unsigned char *bytes);

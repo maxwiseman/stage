@@ -1,0 +1,10 @@
+Package {
+    name: "inertia_real"
+    deps: [
+        Dep { name: "stage" }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["deck_*"] }
+}

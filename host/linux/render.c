@@ -351,7 +351,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
         }
         if (op == OP_SCENE) {
             while (*pos + 1 < end && p[*pos] != OP_SCENE_END) *pos += 2 + (size_t)p[*pos + 1];
-            if (*pos + 1 >= end || n != 63) return false;
+            if (*pos + 1 >= end || n != SCENE_WORDS) return false;
             size_t count = *pos - i - 2;
             *pos += 2;
             if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;

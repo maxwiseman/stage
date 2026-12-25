@@ -22,14 +22,18 @@ WGPUTexture stage_gpu_probe(StageGPU *, unsigned w, unsigned h, float value);
 
 // One resource cache per deck instance. No platform UI types in this API.
 typedef struct StageScene StageScene;
-typedef bool (*StageDecode)(StageScene *, int32_t key, const void *, size_t, unsigned sampler);
+typedef bool (*StageDecode)(StageScene *, int32_t key, const void *, size_t, unsigned flags);
 StageScene *stage_scene_create(StageGPU *, const void *pack, size_t bytes, StageDecode);
 void stage_scene_free(StageScene *);
 // Vertices are XYZ + normal (6 floats). Already uploaded keys are cheap.
 bool stage_scene_mesh(StageScene *, int32_t key, const float *, size_t vertices, const uint32_t *, size_t indices);
-// Straight RGBA8 sRGB, tightly packed. Passing NULL returns a renderable BGRA8
-// sRGB texture for a host to draw into on the device's queue.
-WGPUTexture stage_scene_image(StageScene *, int32_t key, unsigned w, unsigned h, const void *pixels, unsigned sampler);
+// Straight RGBA8, tightly packed: sRGB color, or plain numbers when `flags` has
+// bit 5 (32) set for normal, roughness and metal maps. Bits 0-4 are the filter
+// and wrap modes, and bit 6 (64) asks for a mip chain. Decoders pass the flags
+// on unchanged and must not apply a color profile to numbers. Passing NULL
+// returns a renderable BGRA8 sRGB texture for a host to draw into on the
+// device's queue.
+WGPUTexture stage_scene_image(StageScene *, int32_t key, unsigned w, unsigned h, const void *pixels, unsigned flags);
 // Upload each solid label on use, with a distinct key <= -1000000.
 // Provide one such key per TEXT3 command, or zero for an empty label.
 WGPUTexture stage_scene_draw(StageScene *, unsigned slot, unsigned w, unsigned h,

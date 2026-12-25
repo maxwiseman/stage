@@ -1,14 +1,26 @@
 // Device resources for engine/scene.blood. Mesh zero is a panel. Negative
 // keys identify compiled GLB pieces. Positive keys belong to the deck.
 const HEADER = 208,
-  ROW = 40,
-  PART = 44;
+  ROW = 44,
+  PART = 48,
+  FLAT = 1 << 24;
+// Row flags in engine/scene.blood, then image flags in tools/gpu/models.py.
+const NO_CAST = 1,
+  BARE = 8,
+  MASKED = 64,
+  HILL = 128,
+  OUT_WIDE = 256,
+  OUT_NEAR = 512,
+  OUT_FAR = 1024;
+const LINEAR = 32,
+  MIPS = 64;
 export class Scene {
   constructor(gpu) {
     this.gpu = gpu;
     this.device = gpu.device;
     this.meshes = new Map();
     this.maps = new Map();
+    this.skins = [];
     this.upload(
       0,
       new Float32Array([
@@ -19,6 +31,7 @@ export class Scene {
       new Uint32Array([0, 1, 2, 0, 2, 3]),
     );
     this.bitmap(0, 1, 1, new Uint8Array([255, 255, 255, 255]));
+    this.bitmap(FLAT, 1, 1, new Uint8Array([128, 128, 255, 255]), LINEAR);
     this.parts = 0;
     this.length = 0;
   }
@@ -66,7 +79,9 @@ export class Scene {
       if (t) this.forgetBitmap(id);
       const texture = this.device.createTexture({
         size: [w, h],
-        format: "rgba8unorm-srgb",
+        format: flags & LINEAR ? "rgba8unorm" : "rgba8unorm-srgb",
+        mipLevelCount:
+          flags & MIPS ? 1 + Math.floor(Math.log2(Math.max(w, h))) : 1,
         usage:
           GPUTextureUsage.TEXTURE_BINDING |
           GPUTextureUsage.COPY_DST |
@@ -77,6 +92,8 @@ export class Scene {
       const sampler = this.device.createSampler({
         minFilter: filter,
         magFilter: filter,
+        mipmapFilter: "linear",
+        maxAnisotropy: flags & MIPS && !(flags & 1) ? 8 : 1,
         addressModeU: wrap[(flags >> 1) & 3],
         addressModeV: wrap[(flags >> 3) & 3],
       });
@@ -96,30 +113,79 @@ export class Scene {
         { bytesPerRow: w * 4 },
         [w, h],
       );
+    if (flags & MIPS) this.shrink(t.texture);
+  }
+  // Average each level from the one before. sRGB views do this in linear light.
+  shrink(texture) {
+    const { device } = this,
+      { format, mipLevelCount } = texture;
+    const pipeline = ((this.shrinks ??= {})[format] ??=
+      device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: this.gpu.shader, entryPoint: "vs61" },
+        fragment: {
+          module: this.gpu.shader,
+          entryPoint: "fs61",
+          targets: [{ format }],
+        },
+      }));
+    const encoder = device.createCommandEncoder();
+    const level = (baseMipLevel) =>
+      texture.createView({ baseMipLevel, mipLevelCount: 1 });
+    for (let i = 1; i < mipLevelCount; i++) {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          { view: level(i), loadOp: "clear", storeOp: "store" },
+        ],
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 1, resource: this.gpu.resources[1] },
+            { binding: 90, resource: level(i - 1) },
+          ],
+        }),
+      );
+      pass.draw(3);
+      pass.end();
+    }
+    device.queue.submit([encoder.finish()]);
   }
   async load(data) {
     const meta = [];
-    if (new DataView(data).getUint32(0, true) !== 0x314d4753)
+    if (new DataView(data).getUint32(0, true) !== 0x324d4753)
       throw Error("Invalid model pack");
+    let images = 0;
     for (let i = 4; i < data.byteLength;) {
-      const [nv, ni, n, flags] = new Uint32Array(data, i, 4);
-      const row = new Float32Array(data, i + 16, PART);
-      meta.push(...row);
-      i += (4 + PART) * 4;
-      this.upload(
-        row[2],
-        new Float32Array(data, i, nv / 4),
-        new Uint32Array(data, i + nv, ni / 4),
-      );
-      i += nv + ni;
-      if (n) {
+      const [kind, x, y, z] = new Uint32Array(data, i, 4);
+      i += 16;
+      if (kind === 1) {
+        // Image bytes, sampler and format flags
         const img = await createImageBitmap(
-          new Blob([new Uint8Array(data, i, n)]),
+          new Blob([new Uint8Array(data, i, x)]),
+          { colorSpaceConversion: "none", premultiplyAlpha: "none" },
         );
-        this.bitmap(row[3], img.width, img.height, img, flags);
+        this.bitmap(-++images, img.width, img.height, img, y);
         img.close();
-        i += (n + 3) & ~3;
-      }
+        i += (x + 3) & ~3;
+      } else if (kind === 2) {
+        // Image numbers from one, or zero for a default
+        this.skins.push([x, y, z].map((n, k) => (n ? -n : k === 1 ? FLAT : 0)));
+      } else if (kind === 3) {
+        // Bytes of vertices and indices
+        const row = new Float32Array(data, i, PART);
+        meta.push(...row);
+        i += PART * 4;
+        this.upload(
+          row[2],
+          new Float32Array(data, i, x / 4),
+          new Uint32Array(data, i + x, y / 4),
+        );
+        i += x + y;
+      } else throw Error("Invalid model pack");
     }
     this.parts = this.reserve("catalog", meta.length * 4);
     this.length = meta.length;
@@ -165,6 +231,7 @@ export class Scene {
       if (size * 4 <= this.output.capacity) break;
       this.reserve("output", size * 4);
     }
+    this.physical = words[56] >= 0;
     const data = new Float32Array(e.memory.buffer, this.output.ptr, size);
     if (data[62])
       throw Error("Missing model or part (" + data[62] + " placements)");
@@ -181,6 +248,21 @@ export class Scene {
     this.device.queue.writeBuffer(resources[80].buffer, 0, data);
     this.size = size;
     this.gpu.view(stream, words, text, scale, direct && !panels);
+  }
+  // The same choice as scene.inc makes for each pass.
+  skips(id, rows, at, real) {
+    const flags = rows[at + 19],
+      masked = real && (flags & MASKED) !== 0;
+    if (id === 48) return flags & (NO_CAST | OUT_WIDE) || masked;
+    if (id === 54) return flags & (NO_CAST | OUT_NEAR) || masked;
+    if (id === 60) return flags & (NO_CAST | OUT_FAR) || masked;
+    if (id === 59) return flags & (NO_CAST | OUT_WIDE) || !masked;
+    if (id === 62) return flags & (NO_CAST | OUT_NEAR) || !masked;
+    if (id === 63) return flags & (NO_CAST | OUT_FAR) || !masked;
+    if (id === 49 || id === 64) return !(flags & BARE);
+    if (id === 69) return !(flags & HILL);
+    if (id === 70) return !!rows[at + 27];
+    return rows[at + 26] || (id === 53 || id === 58) !== !!rows[at + 27];
   }
   draw(pass, pipeline, id) {
     const rows = new Float32Array(
@@ -205,27 +287,28 @@ export class Scene {
         rows[i + 26] === hidden &&
         rows[i + 27] === blend
       );
-      if (
-        id === 48 || id === 54
-          ? flags & 1
-          : id === 49
-            ? !(flags & 8)
-            : hidden || (id === 53) !== !!blend
-      )
-        continue;
+      if (this.skips(id, rows, start, this.physical)) continue;
       const m = this.meshes.get(key);
       if (!m) throw Error("Missing mesh " + key);
       if (!m.sets.has(image)) m.sets.set(image, []);
       const sets = m.sets.get(image);
       if (!sets[id]) {
         const entries = [{ binding: 0, resource: { buffer: m.vertices } }];
-        if (id > 49 && id !== 54) {
-          const t = this.maps.get(image);
-          if (!t) throw Error("Missing panel or texture " + image);
+        // Panels own a single image. Model parts refer to a set of maps.
+        const count = [51, 53, 59, 62, 63, 70].includes(id) ? 3 : id === 57 || id === 58 ? 5 : 1;
+        if (count > 1) {
+          const names = image < 0 ? this.skins[-image - 1] : [image, FLAT, 0];
+          const maps = names?.map((n) => this.maps.get(n));
+          if (!maps?.every(Boolean))
+            throw Error("Missing panel or texture " + image);
+          const main = names[0] ? maps[0] : names[1] !== FLAT ? maps[1] : maps[2];
           entries.push(
-            { binding: 1, resource: t.view },
-            { binding: 2, resource: t.sampler },
+            { binding: 1, resource: maps[0].view },
+            { binding: 2, resource: main.sampler },
+            { binding: 3, resource: maps[1].view },
+            { binding: 4, resource: maps[2].view },
           );
+          entries.length = count;
         }
         sets[id] = this.device.createBindGroup({
           layout: pipeline.getBindGroupLayout(1),

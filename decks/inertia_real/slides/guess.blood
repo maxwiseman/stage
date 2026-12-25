@@ -1,0 +1,164 @@
+/// A vote, then the answer: a left turn with nothing at the sides of the truck.
+namespace inertia_real
+
+/// The slide itself.
+fn guess_slide() -> stage.Slide<State> {
+    stage.Slide { key: "guess", title: "Which way will Duck go?", draw: guess_words, ui: .Some(guess_ui), scene: .Some(stage.Scene { tick: guess_tick, shot: guess_shot, set: guess_set, physics: .Some(guess_physics) }), notes: """
+        Take a vote with hands before you click. Click the answer most of the class picked.
+
+        Most people get this wrong the first time, and that is fine. The next slide shows why.
+        """ }
+}
+
+/// `pick`: 0 not yet, then 1 left, 2 stays, 3 right.
+@derive(Copy) @repr(C)
+pub struct Guess { pub pick: u32 = 0, pub d: f32 = 0.0, pub speed: f32 = 0.0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {}, pub done: f32 = 0.0, pub ax: f32 = 0.0, pub az: f32 = 0.0, pub ex: f32 = 0.0, pub ez: f32 = 0.0 }
+
+const GUESS_START: Pose = Pose { x: 150.0, z: 0.0 }
+fn guess_road(lead: f32) -> Vec<Leg> { [straight(15.0 + lead), eased_bend(8.5, 90.0, 4.0), straight(70.0)] }
+
+/// Pair each returned motion with the driven pose submitted for that step.
+@derive(Copy) @repr(C)
+pub struct TurnStep {
+    pub truck: Pose = GUESS_START
+    pub d: f32 = 0.0
+    pub previous: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Ease into slow motion on the approach. Keep the rate through landing and sliding.
+fn turn_rate(distance: f32) -> f32 {
+    let u = stage.span(distance, 11.0, 5.0)
+    stage.mix(1.0, 0.38, u * u * (3.0 - 2.0 * u))
+}
+fn guess_tick(mut st: State, in: stage.Input, begin: bool) {
+    let p = st.guess
+    if begin || p.truck.x == 0.0 {
+        p = Guess { truck: GUESS_START, duck: place_on(GUESS_START, 0.0, BED_Y, -1.2) }
+        st.turn_step = TurnStep {}
+    }
+    if p.pick == 0 {
+        if in.hit(.Digit { n: 1 }) { p.pick = 1 }
+        if in.hit(.Digit { n: 2 }) { p.pick = 2 }
+        if in.hit(.Digit { n: 3 }) { p.pick = 3 }
+    }
+    if p.pick != 0 && !begin {
+        if in.motion("guess") is .Some(m) {
+            st.turn_step.previous = duck_centre(p.duck)
+            read_rider(mut p.duck, m, BED_Y)
+            p.truck = st.turn_step.truck
+            p.d = st.turn_step.d
+            p.speed = p.truck.speed
+        }
+        if p.duck.off && p.duck.y < 0.05 { p.done += in.dt }
+    }
+    st.turn_dt = in.dt * turn_rate(p.d)
+    st.guess = p
+}
+fn guess_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
+    let p = s.guess
+    if p.pick == 0 { return }
+    // Seed the bed at rest on the vote, then submit the next driven pose.
+    let elapsed = if reset || g.in.motion("guess") is .None { 0.0 } else { s.turn_dt }
+    let (n, dt) = slices(elapsed)
+    for _ in 0..n {
+        p.speed = if p.duck.off { std.f32.max(p.speed - 7.0 * dt, 0.0) } else { std.f32.min(p.speed + 3.4 * dt, 9.0) }
+        p.d += p.speed * dt
+    }
+    s.turn_step.d = p.d
+    s.turn_step.truck = along(GUESS_START, guess_road(0.0), p.d, p.speed)
+    g.simulation("guess", elapsed, reset: reset)
+    vehicle(mut g, "guess", s.turn_step.truck, p.duck, bed(0.4, false))
+}
+fn guess_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let p = st.guess
+    // Settle into a ground-fixed view before the arrow appears. Tracking
+    // the turning truck would subtract its sideways motion from the picture.
+    let u = stage.span(p.d, 0.0, 14.0)
+    let k = u * u * (3.0 - 2.0 * u)
+    // Rise first, then move forward. Advancing as fast as we rise puts
+    // the tailgate below the bottom of the frame on the approach.
+    let forward = u * u * u * (4.0 - 3.0 * u)
+    let cam = stage.Camera {
+        eye: stage.v3(stage.mix(149.0, 150.0, k), stage.mix(5.0, 36.0, k), stage.mix(-15.6, 12.0, forward))
+        at: stage.v3(150.0, stage.mix(2.1, 1.0, k), stage.mix(3.0, 21.65, forward))
+        fov: 38.0, shift: 0.21 * k
+    }
+    stage.Shot { cam, focus: cam.at, reach: 24.0 }
+}
+fn guess_set(st: State, mut s: stage.Space) {
+    let p = st.guess
+    truck_at(mut s, p.truck, Rig { steer: p.truck.spin * 0.35, roll_dist: p.d, sides: false, brakes: p.duck.off })
+    duck_at(mut s, p.duck, false)
+    s.group(x: 153.7, z: 5.5, yaw: -0.10) { mut s => bend_sign(mut s) }
+    if p.pick == 0 {
+        // The plan: a painted arrow around the corner.
+        let chalk = stage.Mat { color: stage.rgb(0xf4f1e8), rough: 1.0, glow: 0.12, casts: false, ..stage.skinned(stage.skin("models/rink.glb", "snow", 1.3)) }
+        s.mesh("smooth turn arrow", stage.v3(0.0, 0.07, 0.0), math.Vec3.ONE, chalk) { mut m =>
+            let pts: Vec<math.Vec3> = []
+            for i in 0..25 {
+                let a = along(GUESS_START, guess_road(0.0), 9.0 + i.to_f32(), 0.0)
+                pts.push(stage.v3(a.x, 0.0, a.z))
+            }
+            m.ribbon(pts, 1.0, 0.10)
+            let e = along(GUESS_START, guess_road(0.0), 33.0, 0.0)
+            m.face(stage.v3(e.x, 0.0, e.z - 1.5), stage.v3(e.x, 0.0, e.z + 1.5), stage.v3(e.x + 2.6, 0.0, e.z + 0.05), stage.v3(e.x + 2.6, 0.0, e.z - 0.05))
+        }
+    }
+}
+/// A warning sign for a left turn, facing `-z`.
+fn bend_sign(mut s: stage.Space) {
+    let steel = stage.Mat { color: stage.rgb(0x8d9294), rough: 0.45, metal: 0.8 }
+    s.rod(stage.v3(0.0, -0.3, 0.03), stage.v3(0.0, 2.75, 0.03), 0.032, steel)
+    s.group(y: 2.15) { mut s =>
+        s.group(roll: stage.TAU / 8.0) { mut s =>
+            s.block(stage.v3(0.0, 0.0, 0.0), stage.v3(1.0, 1.0, 0.012), 0.05, steel)
+            s.block(stage.v3(0.0, 0.0, -0.006), stage.v3(0.99, 0.99, 0.006), 0.05, stage.Mat { color: stage.rgb(0x15130f), rough: 0.5, coat: 0.4 })
+            s.block(stage.v3(0.0, 0.0, -0.009), stage.v3(0.92, 0.92, 0.006), 0.04, stage.Mat { color: stage.rgb(0xf0ae0c), rough: 0.45, coat: 0.4 })
+        }
+        s.mesh("bend sign arrow", stage.v3(0.0, 0.0, -0.0135), math.Vec3.ONE, stage.Mat { color: stage.rgb(0x15130f), rough: 0.5, coat: 0.4, casts: false }) { mut m =>
+            // Up, around to the left, and a head. `+x` is left for whoever reads it.
+            let mid: Vec<math.Vec2> = [math.Vec2.new(-0.14, -0.36), math.Vec2.new(-0.14, -0.06)]
+            for i in 1..13u32 {
+                let a = i.to_f32() / 12.0 * stage.TAU * 0.25
+                mid.push(math.Vec2.new(0.04 - 0.18 * cos(a), -0.06 + 0.18 * sin(a)))
+            }
+            mid.push(math.Vec2.new(0.12, 0.12))
+            let edge: Vec<math.Vec2> = []
+            for i in 0..mid.len() {
+                let d = mid[std.num.min(i + 1, mid.len() - 1)].sub(mid[if i == 0 { 0 } else { i - 1 }]).normalize_or_zero()
+                edge.push(math.Vec2.new(0.0 - d.y, d.x).scale(0.06))
+            }
+            for i in 0..(mid.len() - 1) {
+                let (u, w, e, f) = (mid[i], mid[i + 1], edge[i], edge[i + 1])
+                m.face(stage.v3(u.x - e.x, u.y - e.y, 0.0), stage.v3(u.x + e.x, u.y + e.y, 0.0), stage.v3(w.x + f.x, w.y + f.y, 0.0), stage.v3(w.x - f.x, w.y - f.y, 0.0))
+            }
+            m.face(stage.v3(0.12, -0.05, 0.0), stage.v3(0.12, 0.29, 0.0), stage.v3(0.36, 0.125, 0.0), stage.v3(0.36, 0.115, 0.0))
+        }
+    }
+}
+fn guess_words(mut st: State, mut g: stage.Gfx) {
+    let p = st.guess
+    if p.d > 14.0 && p.done == 0.0 && st.nav.from == 0 {
+        travel_arrow(mut g, guess_shot(st, g).cam, st.turn_step.previous, p.duck)
+    }
+    if p.pick == 0 { headline(mut g, "The truck will turn left.\nWhich way will Duck go?", 92.0) }
+    if p.done > 0.5 {
+        g.fade(stage.span(p.done, 0.5, 0.3)) { mut g => headline(mut g, if p.pick == 3 { "You got it!\nOff the right side." } else { "Surprise!\nOff the right side." }, 92.0) }
+    }
+}
+fn guess_ui(mut st: State, mut g: stage.Gfx) {
+    let p = st.guess
+    let y = g.h - 172.0
+    if p.pick == 0 {
+        let w: f32 = 330.0
+        let x = g.w * 0.5 - w * 1.5 - 28.0
+        if g.button("left", stage.rect(x, y, w, 92.0), "Left", symbol: "arrow.left") { st.guess.pick = 1 }
+        if g.button("stay", stage.rect(x + w + 28.0, y, w, 92.0), "Stays put", symbol: "equal") { st.guess.pick = 2 }
+        if g.button("right", stage.rect(x + (w + 28.0) * 2.0, y, w, 92.0), "Right", symbol: "arrow.right") { st.guess.pick = 3 }
+    }
+    if p.done > 0.5 && g.button("guess again", stage.rect(g.w * 0.5 - 150.0, y, 300.0, 92.0), "Again", symbol: "arrow.counterclockwise") {
+        let duck = place_on(GUESS_START, 0.0, BED_Y, -1.2)
+        st.guess = Guess { truck: GUESS_START, duck }
+        st.turn_step = TurnStep {}
+    }
+}

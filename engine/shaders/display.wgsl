@@ -32,14 +32,17 @@ fn contact(pixel:vec2i, z:f32) -> f32 {
     let size = scale();
     let p = viewPos(pixel,size);
     let n = normalize(cross(oblique(p,pixel,vec2i(1,0),size),oblique(p,pixel,vec2i(0,1),size))+vec3f(0,0,-1.e-11));
-    let meters = min(view.data[3].x,.30+.034*z);
-    let radius = clamp(.5*meters*view.viewport.y/(size.y*z),3.0,64.0);
+    // Asking for more than a metre also asks for the broad shade under and between large things.
+    let wide = view.data[3].x>1.;
+    let meters = select(min(view.data[3].x,.30+.034*z),view.data[3].x,wide);
+    let radius = clamp(.5*meters*view.viewport.y/(size.y*z),3.0,select(64.,.16*view.viewport.y,wide));
     let seed = fract(52.9829189*fract(dot(vec2f(pixel)+5.588238*(view.data[10].x%32.0),vec2f(.06711056,.00583715))));
     var blocked = 0.0;
-    let count = select(select(12u,8u,view.viewport.w<1.5),5u,view.viewport.w<.5);
+    let count = select(select(12u,8u,view.viewport.w<1.5),5u,view.viewport.w<.5)+select(0u,4u,wide);
     for (var i=0u; i<count; i++) {
         let angle = (f32(i)+seed)*2.39996;
-        let r = sqrt((f32(i)+fract(seed*7.31+.5))/f32(count));
+        let part = (f32(i)+fract(seed*7.31+.5))/f32(count);
+        let r = select(sqrt(part),part,wide);
         let d = viewPos(pixel+vec2i(round(vec2f(cos(angle),sin(angle))*r*radius)),size)-p;
         let d2 = dot(d,d);
         blocked += max(0.0,dot(n,d)*inverseSqrt(max(d2,1.e-7))-.09)*sat(1.0-d2/(meters*meters));
@@ -109,13 +112,60 @@ fn grounded(pixel:vec2i, z:f32) -> f32 {
     return vec4f(select(1.0,open/max(total,.001),total>.01));
 }
 
+// What a level mirror shows. Follow the reflected ray through the depth picture;
+// where it leaves the frame, fall back on the captured sky.
+fn mirrored(pixel:vec2i, z:f32, rough:f32) -> vec3f {
+    let d = normalize(basis()*viewRay(pixel,scale()));
+    let start = eye()+basis()*(viewRay(pixel,scale())*z);
+    let noise = fract(52.9829189*fract(dot(vec2f(pixel)+5.588238*(view.data[10].x%32.0),vec2f(.06711056,.00583715))));
+    // Still water has a slight swell. Rough ice scatters the ray at random.
+    let at = start.xz*2.6;
+    let swell = vec2f(cloudNoise(at),cloudNoise(at+37.))-.5;
+    let spread = vec2f(cos(noise*TAU),sin(noise*TAU))*sqrt(fract(noise*7.31))*rough*rough;
+    var r = reflect(d,normalize(vec3f(swell.x*.022+spread.x,1.,swell.y*.022+spread.y)));
+    r = normalize(vec3f(r.x,max(r.y,.004),r.z));
+    let far = view.data[8].x;
+    let size = view.viewport.xy;
+    var before = 0.;
+    var seen = vec2i(-1);
+    for (var i=0;i<30;i++) {
+        let s = z*.02*(pow(1.24,f32(i)+noise)-.95);
+        let q = project(start+r*s);
+        let uv = q.xy/q.w*vec2f(.5,-.5)+.5;
+        if q.w<.05 || any(abs(uv-.5)>vec2f(.5)) {break;}
+        let there = viewZ(textureLoad(depthBuffer,vec2i(uv*size),0));
+        seen = vec2i(uv*size);
+        if q.w>there+.002*z {
+            if q.w-there<.25+.30*s {
+                var a = before;
+                var b = s;
+                for (var k=0;k<5;k++) {
+                    let mid = .5*(a+b);
+                    let w = project(start+r*mid);
+                    let px = vec2i((w.xy/w.w*vec2f(.5,-.5)+.5)*size);
+                    if w.w>viewZ(textureLoad(depthBuffer,px,0)) {b = mid; seen = px;} else {a = mid;}
+                }
+                return textureLoad(opaque,seen,0).rgb;
+            }
+        }
+        before = s;
+    }
+    let open = mirroredLight(start,r,rough)*scene.ground.w;
+    if seen.x<0 {return open;}
+    // The last place it was seen stands in for what is just outside the frame.
+    let last = textureLoad(opaque,seen,0).rgb;
+    return select(mix(last,open,.25),last,textureLoad(depthBuffer,seen,0)>=1.);
+}
+
 // Opaque geometry and optional premultiplied effects share depth. Lit
 // shaders can encode 1 + their direct share in alpha on opaque backgrounds.
 @fragment fn fs17(@builtin(position) pos:vec4f) -> @location(0) vec4f {
     let pixel = vec2i(pos.xy);
     let depth = textureLoad(depthBuffer,pixel,0);
     let z = viewZ(depth);
-    let base = textureLoad(opaque,pixel,0);
+    var base = textureLoad(opaque,pixel,0);
+    let level = textureLoad(displacement,pixel,0).w-2.;
+    if level>=0. && depth<1. {base = vec4f(base.rgb+mirrored(pixel,z,floor(level)/8.)*fract(level),base.a);}
     var layer = vec4f(0);
     if view.data[6].x>.5 {layer = textureLoad(translucentLayer,pixel,0);}
     var shaded = 1.;
@@ -137,9 +187,16 @@ fn grounded(pixel:vec2i, z:f32) -> f32 {
         var radiance = vec3f(1.);
         if view.data[6].y>=0. {radiance = sunE();}
         let scattered = radiance*phase*(1.-exp(-view.data[3].w*haze*range))*view.data[2].z;
-        let lit = textureSampleLevel(shafts,linearClamp,pos.xy/view.viewport.xy,0).r;
-        let far = max(select(smoothstep(150.,900.,range),1.,depth>=1.),layer.a);
-        light = max(light*.7,light+mix(.55,1.3,far)*scattered*(lit-far));
+        let air = textureSampleLevel(shafts,linearClamp,pos.xy/view.viewport.xy,0);
+        let lit = air.r;
+        if air.a>1.5 {
+            // Measured shafts. Broad scattering keeps them visible from the side.
+            let share = 1.-exp(-view.data[3].w*haze*min(range,110.));
+            light += radiance*mix(phase,.0796,.3)*share*view.data[2].z*lit*(1.-layer.a);
+        } else {
+            let far = max(select(smoothstep(150.,900.,range),1.,depth>=1.),layer.a);
+            light = max(light*.7,light+mix(.55,1.3,far)*scattered*(lit-far));
+        }
     }
     return vec4f(min(light,vec3f(48)),select(1./z,base.a,view.data[5].y>.5));
 }

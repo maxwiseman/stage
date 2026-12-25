@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #define CANVAS_H 1080.0f
+#define SCENE_WORDS 67 // Camera and world settings, before the nested commands
 
 enum {
     OP_META = 1, OP_MEASURE = 2, OP_RENDER_COST = 3,

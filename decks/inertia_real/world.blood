@@ -1,0 +1,93 @@
+/// A real place: a gravel road through a forest, an old truck and a big rubber duck. One unit is one metre.
+namespace inertia_real
+
+pub const INK: stage.Color = stage.Color { r: 0.063, g: 0.137, b: 0.243 }
+pub const RED: stage.Color = stage.Color { r: 0.80, g: 0.13, b: 0.09 }
+pub const ORANGE: stage.Color = stage.Color { r: 1.0, g: 0.486, b: 0.078 }
+pub const CREAM: stage.Color = stage.Color { r: 1.0, g: 0.973, b: 0.918 }
+pub const BLUE: stage.Color = stage.Color { r: 0.129, g: 0.471, b: 0.918 }
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+/// A repeatable random number from 0 to 1.
+fn dice(n: u32) -> f32 {
+    let k = (n.to_u64() * 2654435761 + 1013904223) % 4294967296
+    let m = ((k ^ (k >> 15)) * 2246822519) % 4294967296
+    ((m ^ (m >> 13)) % 65536).to_f32() / 65536.0
+}
+/// The direction a truck with this heading faces.
+fn ahead(yaw: f32) -> math.Vec3 { stage.v3(sin(yaw), 0.0, cos(yaw)) }
+
+/// Drives that never end repeat every this many metres, and so does everything that can be seen from them.
+const LOOP: f32 = 48.0
+
+/// The sun stands lower than in the captured sky, for longer shadows and warmer edges.
+const SUN_TURN: f32 = -0.50
+const SUN_HIGH: f32 = 0.46
+
+fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: f32, set: (mut stage.Space) -> ()) {
+    // On the way up the camera goes through a cloud, and comes out above the air.
+    let up = shot.cam.eye.y
+    let cloud = soft(up, 38.0, 80.0)
+    let space = soft(up, 105.0, 175.0)
+    let out = cos(SUN_HIGH)
+    let sun = stage.v3(sin(SUN_TURN) * out, sin(SUN_HIGH), cos(SUN_TURN) * out).lerp(SPACE_SUN, soft(up, 80.0, 110.0)).normalize_or_zero()
+    // The eye opens up when it looks into the light through the trees, and closes with the sun behind it.
+    let look = shot.cam.at.sub(shot.cam.eye).normalize_or_zero()
+    let bright = stage.mix(0.95, 1.95, soft(look.x * sin(SUN_TURN) + look.z * cos(SUN_TURN), -0.7, 0.75))
+    // Haze gathers between the trunks. From above, the light in it would only veil the shade.
+    let haze = 0.0024 * stage.mix(1.0, 0.45, soft(0.0 - look.y, 0.25, 0.8))
+    let air = stage.World {
+        sun, sun_soft: 0.016, drift
+        probe: .Some(stage.Probe { index: 0, sun_u: 0.600220, sky_gain: 1.0 - space }), ambient: 1.0
+        fog: stage.mix(haze, 0.05, cloud) * (1.0 - space), exposure: stage.mix(bright * stage.mix(1.0, 2.4, cloud), 1.15, space)
+        focus: shot.focus, reach: shot.reach, near_shadows: true, far_shadows: true, surroundings: true, contact_shadows: true, canopy: 0.90 * (1.0 - space)
+        crease: 0.9, crease_radius: 1.5, film: true, bloom: 0.06, vignette: 0.12, grain: 0.5, time: g.t, shafts: 1.6 * (1.0 - space)
+    }
+    let cam = stage.Camera { blur: 2.5, sharp: shot.cam.eye.distance(shot.focus), far: 1500.0, ..shot.cam }
+    g.scene_card(r, radius, cam, air) { mut s =>
+        if space > 0.0 { heavens(mut s, space) }
+        if up > 160.0 {
+            set(mut s)
+            return
+        }
+        s.meadow(-0.3, earth(), stage.Meadow { color: stage.rgb(0x7b9a3c), dry: stage.rgb(0xa2a657), height: 0.27, density: 1.15, flowers: 2.6, stems: 0.5, gaps: 0.33, rise: HIGHEST + 0.3 })
+        forest(mut s, drift)
+        // Beyond the last tree the ground still has its colour.
+        s.mesh("far floor", stage.v3(s.cam.eye.x, 0.6, s.cam.eye.z), math.Vec3.ONE, stage.Mat { casts: false, color: stage.rgb(0x7f8d5c), ..stage.skinned(stage.skin("models/ground.glb", "earth", 9.0)) }) { mut m =>
+            m.lathe([math.Vec2.new(1500.0, 0.0), math.Vec2.new(150.0, 0.0), math.Vec2.new(105.0, 0.0)], [math.Vec2.Y, math.Vec2.Y, math.Vec2.new(0.0, 0.02)], 64)
+        }
+        if close(s.cam.eye, ICE_X, ICE_Z, 200.0) { push_place(mut s) }
+        if close(s.cam.eye, 160.0, 230.0, 260.0) { game_place(mut s) }
+        set(mut s)
+    }
+}
+fn earth() -> stage.Mat { stage.Mat { color: stage.rgb(0xdfe3cc), mottle: 0.4, ..stage.skinned(stage.skin("models/ground.glb", "earth", 2.4)) } }
+
+/// How the truck looks this instant.
+@derive(Copy)
+pub struct Rig { pub steer: f32 = 0.0, pub roll_dist: f32 = 0.0, pub sides: bool = true, pub dip: f32 = 0.0, pub lean: f32 = 0.0, pub brakes: bool = false }
+
+/// Height of the truck's back and of its roof.
+pub const BED_Y: f32 = 1.083
+pub const ROOF_Y: f32 = 2.14
+
+/// The radius of its wheels.
+const WHEEL: f32 = 0.442
+
+/// The truck, standing on the ground at the origin and facing `+z`.
+fn truck(mut s: stage.Space, r: Rig) {
+    s.group(pitch: r.dip, roll: r.lean) { mut s =>
+        s.model("models/truck.glb", "body")
+        if r.sides { s.model("models/truck.glb", "sides") }
+    }
+    for k in 0..4 {
+        let side: f32 = if k % 2 == 0 { 1.0 } else { -1.0 }
+        s.group(x: side * 0.855, y: WHEEL, z: if k < 2 { 1.994 } else { -1.544 }, yaw: (if k < 2 { r.steer } else { 0.0 }) + (if side < 0.0 { stage.TAU * 0.5 } else { 0.0 })) { mut s =>
+            s.group(pitch: side * r.roll_dist / WHEEL) { mut s => s.model("models/truck.glb", "wheel") }
+        }
+    }
+}
+
+/// A duck sitting at the origin and facing `+z`, of rubber or of gold.
+fn duck(mut s: stage.Space, gold: bool) { s.model("models/duck.glb", if gold { "gold" } else { "duck" }) }

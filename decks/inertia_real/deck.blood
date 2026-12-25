@@ -1,0 +1,43 @@
+/// Inertia, for third graders. One rubber duck, one toy truck, one world the camera flies through.
+///
+/// To add a slide, write one file in `slides/` with a `name_slide()` function, and add its line to `order.blood`.
+namespace inertia_real
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub hook: Hook = Hook {}
+    pub stop: Stop = Stop {}
+    pub guess: Guess = Guess {}
+    pub above: Above = Above {}
+    pub push: Push = Push {}
+    pub game: Game = Game {}
+    pub belt: Belt = Belt {}
+    /// How far the drives that never end have jumped back so far, for the pattern of the ground.
+    pub drift: f32 = 0.0
+    /// The canvas's width over its height.
+    pub wide: f32 = 1.7777778
+    pub flight: Flight = Flight {}
+    pub brake_speed: f32 = 9.0
+    pub roof_grip: f32 = 0.14
+    pub original_mass: f32 = 10.0
+    pub recording: Recording = Recording {}
+    pub drift_pos: math.Vec3 = math.Vec3.ZERO
+    pub turn_dt: f32 = 0.0
+    pub hook_step: HookStep = HookStep {}
+    pub turn_step: TurnStep = TurnStep {}
+    pub alternate: Recording = Recording {}
+    pub corner_sample: u32 = 0
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    s.wide = in.w / in.h
+    let all = order()
+    s.nav.step(all, mut g)
+    if !s.nav.covered() { direct(mut s, all, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

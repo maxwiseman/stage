@@ -1,8 +1,11 @@
 """Compile embedded GLB geometry once for both WebGPU hosts.
 
-SGM1 is a directory of fixed-size float records followed by vertex, index and
-image bytes. A model reference retains the root placement and local transforms
-separately so a named part can be animated about its own pivot.
+SGM2 is a stream of records, each with four header words. Images (1) keep
+their original PNG or JPEG bytes and are stored once however many materials
+share them. Sets (2) name the base color, normal and finish image of a
+material. Parts (3) hold a fixed-size float row, then vertices and indices. A
+part retains the root placement and local transforms separately so a named
+part can be animated about its own pivot.
 """
 import hashlib
 import json
@@ -11,6 +14,10 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+
+
+# Image flags shared with the scene adapters. The low bits hold the sampler.
+LINEAR, MIPS = 32, 64
 
 
 def key(text):
@@ -119,20 +126,29 @@ def compile_model(path, data):
             if mode == "OPAQUE":
                 color[3] = 1
             cutoff = mat.get("alphaCutoff", .5) if mode == "MASK" else -1 if mode == "BLEND" else 0
-            tex = pbr.get("baseColorTexture")
-            pixels, flags = b"", 0
-            uv = [(0,0)]*count
-            if tex:
-                uv = read(attrs["TEXCOORD_"+str(tex.get("texCoord",0))], ["VEC2"])
+            bump, occlusion = mat.get("normalTexture"), mat.get("occlusionTexture")
+            slots = [pbr.get("baseColorTexture"), bump, pbr.get("metallicRoughnessTexture") or occlusion]
+            maps, channel, uv = [], None, [(0,0)]*count
+            for k, tex in enumerate(slots):
+                if not tex:
+                    maps.append(None)
+                    continue
+                if channel not in (None, tex.get("texCoord",0)):
+                    raise ValueError(f"Use one UV map for every texture of {mat.get('name')} in {path}")
+                channel = tex.get("texCoord",0)
                 texture = doc["textures"][tex["index"]]
                 image = doc["images"][texture["source"]]
                 if image["mimeType"] not in ("image/png", "image/jpeg"):
-                    raise ValueError("Embed PNG or JPEG base color textures")
-                pixels = view(image["bufferView"])
+                    raise ValueError(f"Embed PNG or JPEG textures in {path}")
                 sampler = doc["samplers"][texture["sampler"]] if "sampler" in texture else {}
-                flags = int(sampler.get("magFilter")==9728)
+                flags = MIPS | (LINEAR if k else 0) | int(sampler.get("magFilter")==9728)
                 for bit, dim in [(1,"wrapS"), (3,"wrapT")]:
                     flags |= {10497:0,33071:1,33648:2}[sampler.get(dim,10497)] << bit
+                maps.append((bytes(view(image["bufferView"])), flags))
+            if channel is not None:
+                uv = read(attrs[f"TEXCOORD_{channel}"], ["VEC2"])
+            # Occlusion shares the red channel of the roughness and metal map.
+            shared = occlusion and doc["textures"][occlusion["index"]]["source"] == doc["textures"][slots[2]["index"]]["source"]
             if len(ns) != count or len(colors) != count or len(uv) != count:
                 raise ValueError("Incomplete vertex attributes")
             ext = mat.get("extensions", {})
@@ -145,10 +161,14 @@ def compile_model(path, data):
             low = list(map(min,zip(*pos)))
             high = list(map(max,zip(*pos)))
             bounds = [(lo+hi)*.5 for lo,hi in zip(low,high)]+[math.dist(low,high)*.5]
-            meta = [key(path), key(root.get("name","")), 0, int(bool(pixels)), *local, *transform(root),
+            # Custom properties of a material: light through leaves, and wind.
+            extra = mat.get("extras", {})
+            meta = [key(path), key(root.get("name","")), 0, 0, *local, *transform(root),
                     *color, pbr.get("roughnessFactor",1), pbr.get("metallicFactor",1), glow, 0,
-                    0, 0, coat, cutoff, *bounds]
-            yield (meta, vertices, struct.pack(f"<{len(ix)}I",*ix), pixels, flags)
+                    0, extra.get("soft",0), coat, cutoff, *bounds,
+                    bump.get("scale",1) if bump else 1, extra.get("sway",0),
+                    occlusion.get("strength",1) if shared else 0, 0]
+            yield (meta, vertices, struct.pack(f"<{len(ix)}I",*ix), maps)
 
     for i in doc["scenes"][doc.get("scene",0)]["nodes"]:
         yield from pieces(doc["nodes"][i], i, transform({}), 0)
@@ -161,7 +181,7 @@ def bake(deck, cache):
     if not paths:
         return None
     cache.mkdir(parents=True,exist_ok=True)
-    digest = hashlib.sha256(Path(__file__).read_bytes() if not getattr(sys,"frozen",False) else b"SGM1")
+    digest = hashlib.sha256(Path(__file__).read_bytes() if not getattr(sys,"frozen",False) else b"SGM2")
     files = [(p.relative_to(deck).as_posix(),p.read_bytes()) for p in paths]
     for name,data in files:
         digest.update(name.encode()+b"\0"+hashlib.sha256(data).digest())
@@ -170,22 +190,29 @@ def bake(deck, cache):
         with tempfile.TemporaryDirectory(dir=cache) as work:
             temp = Path(work) / "models.sgm"
             with temp.open("wb") as out:
-                out.write(b"SGM1")
+                out.write(b"SGM2")
                 serial = 0
+                images, sets = {}, {}
                 for name,data in files:
                     before = serial
-                    for meta,vs,ix,img,flags in compile_model(name,data):
+                    for meta,vs,ix,maps in compile_model(name,data):
                         serial += 1
                         if serial >= 1000000:
                             raise ValueError("Too many GLB parts in one deck")
                         meta[2] = -serial
-                        if img:
-                            meta[3] = -serial
-                        out.write(struct.pack("<4I44f",len(vs),len(ix),len(img),flags,*meta))
+                        for pixels, flags in filter(None,maps):
+                            if (pixels, flags) not in images:
+                                images[pixels, flags] = len(images)+1
+                                out.write(struct.pack("<4I",1,len(pixels),flags,0)+pixels+bytes(-len(pixels)%4))
+                        chosen = tuple(images[m] if m else 0 for m in maps)
+                        if any(chosen):
+                            if chosen not in sets:
+                                sets[chosen] = len(sets)+1
+                                out.write(struct.pack("<4I",2,*chosen))
+                            meta[3] = -sets[chosen]
+                        out.write(struct.pack("<4I48f",3,len(vs),len(ix),0,*meta))
                         out.write(vs)
                         out.write(ix)
-                        out.write(img)
-                        out.write(bytes(-len(img)%4))
                     if before == serial:
                         raise ValueError(f"No triangles in {name}")
             temp.replace(dst)

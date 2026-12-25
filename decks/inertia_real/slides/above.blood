@@ -1,0 +1,195 @@
+/// One moment from two cameras. The picture splits in two: one half keeps riding with the truck, the other
+/// climbs until it looks straight down.
+namespace inertia_real
+
+/// The slide itself.
+fn above_slide() -> stage.Slide<State> {
+    stage.Slide { key: "above", title: "Two ways to see it", draw: above_words, ui: .Some(above_ui), scene: .Some(stage.Scene { tick: above_tick, shot: above_shot, set: above_set, physics: .Some(above_physics) }), notes: """
+        Same truck, same moment, two cameras. Press play, then drag the slider slowly back and forth.
+
+        On the left it looks like something threw Duck to the side. On the right you can see nobody did: Duck went straight and the truck turned.
+
+        Now switch on the sides and play it again. The side of the truck pushes Duck around the corner. In a car, that is the door pushing you.
+        """ }
+}
+
+/// `open` is how far the picture has split, 0 to 1.
+@derive(Copy) @repr(C)
+pub struct Above { pub at: f32 = 0.0, pub playing: bool = true, pub sides: bool = false, pub open: f32 = 0.0 }
+
+const REPLAY: f32 = 1.95
+const PACE: f32 = 7.5
+const CORNER: Pose = Pose { x: 170.0, z: -110.0 }
+fn corner_road() -> Vec<Leg> { [straight(5.0), bend(9.0, 90.0), straight(40.0)] }
+
+/// Record the same moving surface in the simulation once per configuration. Both
+/// cameras and the trails sample the same tape, even when scrubbing backwards.
+@derive(Copy) @repr(C)
+pub struct Recording {
+    pub ready: bool = false
+    pub sides: bool = false
+    pub poses: [Rider; 21] = [Rider {}; 21]
+}
+
+fn above_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
+    // Record one tenth of a second per frame during the approach. Keep
+    // the same 60 Hz driven targets, including the initial pose at t=0.
+    if st.alternate.ready { return }
+    // A live rebuild can also supply just the first, already completed take.
+    if st.recording.ready { st.alternate.sides = !st.recording.sides }
+    let sides = st.alternate.sides
+    let legs = corner_road()
+    let duck = place_on(along(CORNER, legs, 0.0, PACE), 0.0, BED_Y, -1.15)
+    let last = st.corner_sample * 6
+    let first = if last == 0 { 0 } else { last - 5 }
+    for i in first..=last {
+        let t = i.to_f32() / 60.0
+        let sample = if i == last { "corner/${st.corner_sample}" } else { "" }
+        g.simulation("corner", if i == 0 { 0.0 } else { 1.0 / 60.0 }, reset: i == 0, record: "corner", sample: sample)
+        vehicle(mut g, "corner", along(CORNER, legs, t * PACE, PACE), duck, bed(0.1, sides))
+    }
+}
+
+priv fn collect(mut st: State, in: stage.Input) {
+    if !st.alternate.ready {
+        let i = st.corner_sample
+        let .Some(m) = in.motion("corner/$i") else {
+            // An interrupted recording may have lost its physics world.
+            st.corner_sample = 0
+            return
+        }
+        let r = Rider {}
+        read_rider(mut r, m, BED_Y)
+        let truck = along(CORNER, corner_road(), i.to_f32() * 0.1 * PACE, PACE)
+        r.held = st.alternate.sides && std.f32.abs(local_of(r, truck).x) > 0.56
+        st.alternate.poses[i.to_u64()] = r
+        if i < 20 {
+            st.corner_sample += 1
+            return
+        }
+        st.corner_sample = 0
+        st.alternate.ready = true
+    }
+    // Keep the other take so toggling the rails is just a swap, and
+    // never expose a half-recorded path to either camera or the slider.
+    if !st.recording.ready || st.alternate.sides == st.above.sides {
+        let previous = st.recording
+        st.recording = st.alternate
+        st.alternate = previous
+    }
+}
+
+priv fn sample_at(tape: Recording, t: f32) -> Rider {
+    let i = (t * 10.0).to_u32()
+    let k = t * 10.0 - i.to_f32()
+    let a = tape.poses[i]
+    let b = tape.poses[i + 1]
+    Rider { x: stage.mix(a.x, b.x, k), y: stage.mix(a.y, b.y, k), z: stage.mix(a.z, b.z, k), yaw: stage.mix(a.yaw, b.yaw, k), ..a }
+}
+
+priv fn replay(st: State) -> (Pose, Rider) {
+    let a = st.above
+    let truck = along(CORNER, corner_road(), a.at * PACE, PACE)
+    if st.recording.ready && st.recording.sides == a.sides {
+        return (truck, sample_at(st.recording, a.at))
+    }
+    // A still thumbnail before the recording is available.
+    (truck, place_on(truck, if a.at > 0.0 { -0.6 } else { 0.0 }, BED_Y, -1.15))
+}
+fn above_tick(mut st: State, in: stage.Input, begin: bool) {
+    if begin {
+        st.recording = Recording {}
+        st.alternate = Recording {}
+        st.corner_sample = 0
+    } else if !in.preview() { collect(mut st, in) }
+    let a = st.above
+    let here = st.nav.at == stage.wire.id("above")
+    if begin {
+        a = Above { at: if in.preview() { 1.6 } else { 0.0 }, playing: !in.preview() }
+        // Opened directly, with no flight to come from, it starts out split.
+        if st.nav.from == 0 { a.open = 1.0 }
+    }
+    if !here { a.open = std.f32.max(a.open - in.dt / 0.6, 0.0) } else if st.nav.clock > FLIGHT - 0.15 { a.open = std.f32.min(a.open + in.dt / 1.1, 1.0) }
+    if here && a.open >= 1.0 && st.recording.ready && st.recording.sides == a.sides {
+        stage.play(mut a.at, mut a.playing, in.dt * 0.4, REPLAY)
+    }
+    st.above = a
+}
+fn above_shot(st: State, g: stage.Gfx) -> stage.Shot {
+    let (t, _) = replay(st)
+    let at = stage.v3(t.x, 0.0, t.z)
+    let f = ahead(t.yaw)
+    let cam = stage.Camera { eye: at.sub(f.scale(9.5)).add(stage.v3(0.0, 5.2, 0.0)), at: at.add(f.scale(0.6)).add(stage.v3(0.0, 0.9, 0.0)), fov: 40.0 }
+    stage.Shot { cam, focus: at, reach: 18.0 }
+}
+/// The second camera, on its way from wherever the first one is to straight overhead.
+fn above_sky(first: stage.Shot, k: f32) -> stage.Shot {
+    // Fit both the tailgate at the start and Duck's straight path after the bend.
+    let mid = stage.v3(CORNER.x + 2.2, 0.0, CORNER.z + 7.6)
+    let top = stage.Camera { eye: mid.add(stage.v3(0.0, 34.0, -0.1)), at: mid, up: math.Vec3.Z, fov: 36.5 }
+    stage.Shot { cam: stage.Camera.mix(first.cam, top, k), focus: mid, reach: 24.0 }
+}
+/// Where the two pictures are when the split is `k` of the way there.
+fn above_cards(g: stage.Gfx, k: f32) -> (stage.Rect, stage.Rect) {
+    let gap: f32 = 32.0
+    let w = (g.w - gap * 3.0) * 0.5
+    let left = stage.rect(gap * k, 200.0 * k, stage.mix(g.w, w, k), stage.mix(g.h, 640.0, k))
+    (left, stage.rect(left.x + left.w + gap, 200.0 * k, w, left.h))
+}
+
+fn above_set(st: State, mut s: stage.Space) {
+    let (truck, duck) = replay(st)
+    truck_at(mut s, truck, Rig { steer: truck.spin * 0.3, roll_dist: st.above.at * PACE, sides: st.above.sides })
+    duck_at(mut s, duck, false)
+}
+/// Where the truck and Duck have been, for the camera overhead.
+fn above_trails(st: State, mut s: stage.Space) {
+    if !st.recording.ready || st.recording.sides != st.above.sides { return }
+    let legs = corner_road()
+    let truck = stage.trace(st.above.at, 0.05) { t =>
+        let p = along(CORNER, legs, t * PACE, PACE)
+        stage.v3(p.x - sin(p.yaw) * 1.15, 0.1, p.z - cos(p.yaw) * 1.15)
+    }
+    let duck = stage.trace(st.above.at, 0.05) { t =>
+        let p = sample_at(st.recording, t)
+        stage.v3(p.x, 0.16, p.z)
+    }
+    s.trail(truck, 0.13, stage.marker(RED, 0.35, 0.9), pattern: .Dashes)
+    s.trail(duck, 0.13, stage.marker(stage.WHITE, 0.35, 0.9), pattern: .Dashes)
+}
+
+fn above_words(mut st: State, mut g: stage.Gfx) {
+    let a = st.above
+    let (left, right) = above_cards(g, 1.0)
+    let (_, duck) = replay(st)
+    let say = if duck.held { "The side pushes Duck around the corner." } else { "Duck goes straight. The truck turns." }
+    g.fade(stage.span(a.open, 0.7, 0.3)) { mut g =>
+        for k in 0..2 {
+            let x = (if k == 0 { left.x } else { right.x }) + 12.0
+            g.text(x, 52.0, if k == 0 { "Riding along" } else { "Watching from above" }, size: 64.0, weight: 900.0, font: .Rounded, color: INK, tracking: -0.015)
+            g.text(x, 126.0, if k == 0 { "Duck slides to the side." } else { say }, size: 38.0, weight: 600.0, font: .Rounded, color: INK.fade(0.72))
+        }
+        g.text(g.w - 172.0, 954.0, "Sides on the truck", size: 36.0, weight: 700.0, font: .Rounded, color: INK, align: .Right, anchor: .Middle)
+    }
+}
+fn above_ui(mut st: State, mut g: stage.Gfx) {
+    let a = st.above
+    if a.open < 0.8 { return }
+    let x: f32 = 32.0
+    let y: f32 = 912.0
+    if g.play_button("play", stage.rect(x, y, 210.0, 84.0), a.playing, tint: BLUE) {
+        stage.toggle_play(mut a.at, mut a.playing, REPLAY)
+    }
+    let to = g.slider("time", stage.rect(x + 250.0, y + 12.0, g.w - 880.0, 60.0), a.at, 0.0, REPLAY, "Time", BLUE)
+    if to != a.at {
+        a.at = to
+        a.playing = false
+    }
+    let sides = g.toggle("sides", stage.rect(g.w - 150.0, y + 12.0, 118.0, 60.0), a.sides, "Sides on the truck")
+    if sides != a.sides {
+        a.sides = sides
+        a.at = 0.0
+        a.playing = true
+    }
+    st.above = a
+}

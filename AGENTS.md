@@ -27,6 +27,7 @@ The canvas is always 1080 units tall and `g.w` wide (1920 at 16:9). In 3D, `+y` 
 | Fitting, annotations and picking | `g.fit`, `cam.zoom`, `g.project`, `g.project_direction`, `g.local`, `cam.plane` |
 | Native controls and panels | `g.glass`, `g.button`, `g.main_button`, `g.play_button`, `g.slider`, `g.segments`, `g.toggle` |
 | 3D with light, shadow and solid type | `g.scene` with `model`, `block`, `ball`, `can`, `arrow`, `text`, `mesh`, `lawn`, `lamp` |
+| [Photoreal scenes](docs/rendering.md#photoreal-scenes) | `World.probe`, `surroundings`, `canopy`, `far_shadows`, `stage.skinned`, `s.meadow`, `Mat.mirror`. Example: `decks/inertia_real` |
 | A slide as a picture inside 3D | `g.layer`, then `panel` in a scene |
 | Custom effects | `g.shader` with Metal source |
 | Motion | `stage.play`, `stage.toggle_play`, `stage.span`, `ease_*`, `chase`, `Spring`, and the `motion`, `noise` and `math` packages |

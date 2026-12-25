@@ -78,6 +78,30 @@ If shallow sand turns slate blue, the water surface is in the shadow map and is 
 
 For Coast pacing, keep the audience window visible, wait 20 seconds **after** the scene first displays, then press R. Save stderr from `STAGE_FRAME_STATS=trace ./stage present decks/coast` and run `python3 tools/coast/flybys.py <trace-file>` after a full replay. When testing Low Power Mode check that the trace uses a 33.33 ms budget at 30 fps. A stale 16.67 ms budget can cause unnecessary output reductions. Compare several matching replays with the same view, lighting and output size. Check presentation gaps, simulation steps and GPU cost during the pass. Zero presentation timestamps are unshown frames. A covered window, another active renderer or a paused scene gives misleading results. A browser pane can cap even a blank page at 30 fps.
 
+### Photoreal scenes
+
+[Inertia in a forest](../../../decks/inertia_real/README.md) is the reference. The [rendering guide](../../../docs/rendering.md#photoreal-scenes) lists the settings. Render a still after every change of light or material and look at it at full size. `STAGE_SHOT_SAMPLES=4` is enough to judge light, and 24 to judge grain, edges and thin grass.
+
+What decides whether a scene looks real, in the order to check it:
+
+1. **Shade.** A subject that is evenly bright looks as if it were lit by magic. Under trees use `canopy` around 0.9 and let the shade go dark. Leave gaps in the wood so the sun draws patches on the ground.
+2. **Exposure.** If paint turns flat pink or salmon in the sun, it is clipping. Lower `exposure` before you change its color. Real paint, rubber and wood are darker than they look: a red car is about `[.24, .01, .01]` linear.
+3. **Reflections.** A blue or white rim around a car under trees means it reflects open sky. Turn on `surroundings`.
+4. **Haze.** Light in the air belongs between distant trunks. If it lies over the foreground, or over the shade in a view from above, reduce `fog`.
+5. **Text.** Words over a bright sky need shade behind them. `shade` in [course.blood](../../../decks/inertia_real/course.blood) lays a diagonal gradient from the top left.
+
+Known problems and their causes:
+
+- **Ground, ice or snow is almost black, or shines like a rough mirror.** It is shaded as metal, or its normal map leans. glTF's metal factor defaults to 1, so the metal map must reach the shader. To tell, write `m.metal` or `n*.5+.5` to the color at the end of `physical` in [physical.wgsl](../../../engine/shaders/physical.wgsl), take a one-sample shot and restore the file. Some scans store normals with a color curve. `level` in [ground.py](../../../tools/inertia_real/ground.py) straightens them, and a level surface should average (128, 128, 250).
+- **A ring or disc on the ground, seen from above.** Something local has an edge. Switch off `canopy`, `crease`, `shafts` and `surroundings` in turn and multiply the picture by 2.5 to see it. The reflections used to end at a 12 m ball. Any correction around `focus` must fade out before its limit.
+- **Bolts, handles or dust stay behind when a part is hidden.** They belong to another mesh of the source model. See `loose_above` in [truck.py](../../../tools/inertia_real/truck.py), and check each part on its own.
+- **A slide goes missing and an old PNG stays.** One wrong path or part name in `s.model` drops the whole scene. Delete the PNG before a shot, and read the log.
+- **Distant trees turn red with their leaves.** In the last level of detail the wood is part of the crown's picture. Give it a picture of its own, as `turns` in [trees.py](../../../tools/inertia_real/trees.py) does.
+- **Foliage looks grey from above.** A card stands for many leaves, so it must shine less than one leaf. Compare it with the shine turned off before you make the texture brighter.
+- **A shader function or variable is defined twice.** All files in `engine/shaders` and a deck's `gpu` folder form one module. Search for a name before adding it.
+
+After changing a scan or its script, rebuild the model and check its size. Keep downloaded sources out of Git, pin their checksums in `sources.json`, and record the author and license in the deck's README. Material under CC BY needs credit there.
+
 ## Typeset equations
 
 Write one `name = LaTeX` line per formula in the deck's `equations.tex`. Use `\term{key}{...}` for each independently animated piece. Repeating a key gives each occurrence its own stroke. Avoid nested terms. Run `npm ci --prefix tools/latex` once, then `node tools/latex/build.mjs decks/<name>` after TeX edits. Keep the generated `equations.blood` and `equations/` masks with the deck. Editing TeX alone leaves the previous rendering in use.
