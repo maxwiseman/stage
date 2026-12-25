@@ -75,7 +75,7 @@ fn acceleration_words(mut st: State, mut g: stage.Gfx) {
 }
 fn acceleration_ui(mut st: State, mut g: stage.Gfx) {
     let r = console(mut g, 1000.0) { mut g, r => tag(mut g, r.x + 48.0, r, "Make it") }
-    let pick = g.segments("gain", stage.rect(r.x + 190.0, r.y + 22.0, 500.0, 64.0), "Speed up\nSlow down", st.gain.pick)
+    let pick = g.segments("gain", stage.rect(r.x + 190.0, r.y + 22.0, 500.0, 64.0), "Speed up\nSlow down", st.gain.pick, tint: RED)
     if pick != st.gain.pick { st.gain = Gain { pick } }
     play_button(mut g, stage.rect(r.x + r.w - 250.0, r.y + 14.0, 230.0, 80.0), mut st.gain.clip, GAIN_END, "Go")
 }

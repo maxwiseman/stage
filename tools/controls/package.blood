@@ -1,0 +1,5 @@
+Package {
+    name: "controls_probe"
+    deps: [Dep { name: "stage" }]
+    ffi: Ffi { symbols: ["deck_*"] }
+}

@@ -157,6 +157,14 @@ static CFTimeInterval lastTick;
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 @end
 
+// Overriding mouseDown:, even like this, makes AppKit track the drag its older way. The newer way measures wrongly
+// in a magnified view: the knob runs ahead of the pointer or does not move at all.
+@interface StageSlider : NSSlider
+@end
+@implementation StageSlider
+- (void)mouseDown:(NSEvent *)e { [super mouseDown:e]; }
+@end
+
 @interface FlippedView : NSView
 @property(nonatomic) NSMutableSet<NSView *> *leaving; // children that are fading out and take no clicks
 @end
@@ -176,11 +184,16 @@ static CFTimeInterval lastTick;
     NSView *view;
     float shown;         // 0..1, in time
     GlassGhost *content; // what was last drawn on it, for glass
+    NSString *fitted;    // the words, symbol and width a control's text was last sized for
+    BOOL bare;           // a control straight on the picture, with no panel under it
 }
 @end
 @implementation Presence
 @end
 static const float kFadeIn = 0.28f, kFadeOut = 0.18f; // seconds
+static const CGFloat kTallest = 36; // points: AppKit draws no control taller than this, so bigger ones are magnified
+static const CGFloat kGive = 14;                 // points of a button's natural width that are only padding
+static const CGFloat kType = 14.5, kSmallest = 9; // points: a control's words, and as small as they shrink to fit
 
 @interface SurfaceView : NSView
 @property(nonatomic) BOOL passthrough;
@@ -208,6 +221,7 @@ static const float kFadeIn = 0.28f, kFadeOut = 0.18f; // seconds
 @property(nonatomic) NSMutableDictionary<NSNumber *, Presence *> *controls;
 @property(nonatomic) int view;
 @property(nonatomic) BOOL fading;
+@property(nonatomic, readonly) BOOL dark;
 - (void)render;
 - (void)sync:(Commands)c;
 @end
@@ -442,12 +456,16 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
 }
 
 @implementation Pane {
-    CFTimeInterval _synced;
+    CFTimeInterval _synced, _judgedAt;
+    // Controls straight on the picture are light or dark together, whichever can be read on what is behind them.
+    BOOL _dark, _judged, _judging;
+    unsigned _round; // which set of bare controls a measurement was for
 }
 - (instancetype)initWithView:(int)view title:(NSString *)title frame:(NSRect)frame {
     self = [super init];
     _view = view;
     _controls = [NSMutableDictionary new];
+    _dark = _judged = view == VIEW_UI; // the presenter window is always dark
     _window = [[(view == VIEW_LIVE ? StageWindow.class : NSWindow.class) alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
                   NSWindowStyleMaskFullSizeContentView
@@ -539,6 +557,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
     resources[self.view].live = stage;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
     renderer.detail = 1;
+    if (stage) [self judge:c buffer:cb];
     if (stage) {
         EnvironmentFrame frame = resources[self.view].environment;
         static unsigned frames;
@@ -574,6 +593,30 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
     views[self.view].rendered = true;
 }
 
+// Measures how bright the picture is behind the bare controls, twice a second. The answer comes a frame or two later.
+- (void)judge:(Commands)c buffer:(id<MTLCommandBuffer>)cb {
+    BOOL any = NO;
+    for (Presence *p in _controls.allValues) any |= p->bare && ![_natives.leaving containsObject:p->view];
+    if (!any && _judged) {
+        _judged = NO;
+        _round++;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!any || _judging || (_judged && now - _judgedAt < 0.5)) return;
+    unsigned round = _round;
+    _judging = YES;
+    _judgedAt = now;
+    [renderer brightness:c under:StageBare(&c, views[self.view].in.w) resources:resources[self.view] buffer:cb then:^(double bright) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_judging = NO;
+            if (round != self->_round) return; // those controls have gone
+            // Once chosen, it takes a clear change to switch, so a picture near the middle does not flicker.
+            self->_dark = bright < (!self->_judged ? kDim : self->_dark ? kDim + 0.08 : kDim - 0.08);
+            self->_judged = YES;
+        });
+    }];
+}
+
 - (void)changed:(NSControl *)sender {
     StageInput *in = &views[self.view].in;
     uint32_t id = (uint32_t)sender.tag;
@@ -582,6 +625,8 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
     else control(in, id, sender.floatValue);
 }
 - (void)clicked:(NSButton *)sender { control(&views[self.view].in, (uint32_t)sender.tag, 1); }
+
+static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
 
 // Makes the native views match what the frame declared, reusing the ones that are still there.
 - (void)sync:(Commands)c {
@@ -592,6 +637,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
     _synced = now;
     [NSAnimationContext beginGrouping];
     NSAnimationContext.currentContext.duration = 0;
+    // Panels first: a control goes inside the panel under it, wherever in the frame that panel was drawn.
     for (size_t i = 0; i + 1 < c.count; i += 2 + (size_t)c.words[i + 1]) {
         int op = (int)c.words[i];
         const float *a = c.words + i + 2;
@@ -599,10 +645,10 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             NSString *title = StageString(&c, a[3], a[4]);
             if (![self.window.contentView.accessibilityLabel isEqual:title]) self.window.contentView.accessibilityLabel = title;
         }
-        if (op != OP_GLASS && op != OP_CONTROL) continue;
+        if (op != OP_GLASS) continue;
         NSNumber *key = @((uint32_t)a[0]);
         [seen addObject:key];
-        if (op == OP_GLASS) {
+        {
             Presence *p = _controls[key];
             NSGlassEffectView *g = (NSGlassEffectView *)(p ? p->view : nil);
             if (![g isKindOfClass:NSGlassEffectView.class]) {
@@ -632,15 +678,21 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             if (![g.appearance.name isEqual:appearance]) g.appearance = [NSAppearance appearanceNamed:appearance];
             NSColor *tint = a[9] > 0 ? [NSColor colorWithSRGBRed:a[6] green:a[7] blue:a[8] alpha:a[9]] : nil;
             if (g.tintColor != tint && ![g.tintColor isEqual:tint]) g.tintColor = tint;
-            continue;
         }
+    }
+    for (size_t i = 0; i + 1 < c.count; i += 2 + (size_t)c.words[i + 1]) {
+        if ((int)c.words[i] != OP_CONTROL) continue;
+        const float *a = c.words + i + 2;
+        NSNumber *key = @((uint32_t)a[0]);
+        [seen addObject:key];
         [self control:a commands:&c key:key scale:k];
     }
     _fading = NO;
     for (NSNumber *key in _controls.allKeys) {
         Presence *p = _controls[key];
         BOOL here = [seen containsObject:key];
-        p->shown = here ? MIN(p->shown + dt / kFadeIn, 1) : p->shown - dt / kFadeOut;
+        // A bare control waits, unseen, until it is known whether it should be light or dark.
+        if (!here || !p->bare || _judged || p->shown > 0) p->shown = here ? MIN(p->shown + dt / kFadeIn, 1) : p->shown - dt / kFadeOut;
         if (p->shown <= 0 && !here) {
             [p->view removeFromSuperview];
             [_natives.leaving removeObject:p->view];
@@ -650,7 +702,12 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
         if (here) [_natives.leaving removeObject:p->view];
         else [_natives.leaving addObject:p->view];
         if (!here || p->shown < 1) _fading = YES;
-        CGFloat u = p->shown * p->shown * (3 - 2 * p->shown);
+        CGFloat u = ease(p->shown);
+        // Inside a panel that is itself fading, a control only makes up the difference.
+        for (NSView *v = p->view.superview; v && v != _natives; v = v.superview)
+            if ([v isKindOfClass:NSGlassEffectView.class])
+                for (Presence *q in _controls.allValues)
+                    if (q->view == v) u = q->shown > 0 ? MIN(u / ease(q->shown), 1) : 1;
         if (p->view.alphaValue != u) p->view.alphaValue = u;
     }
     [NSAnimationContext endGrouping];
@@ -666,10 +723,14 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
         [v removeFromSuperview];
         v = nil;
     }
-    float h = a[5] * k;
+    // Apple's rule for glass is that controls belong inside it, never beside it: that is what gives them its light
+    // or dark look and keeps them legible.
+    const float *under = StagePanel(c, a[2] + a[4] / 2, a[3] + a[5] / 2);
+    NSGlassEffectView *panel = under ? (NSGlassEffectView *)_controls[@((uint32_t)under[0])]->view : nil;
+    NSView *home = panel ? panel.contentView : _natives;
     if (!v) {
         if (kind == 2) {
-            NSSlider *s = [NSSlider sliderWithValue:a[6] minValue:a[7] maxValue:a[8] target:self action:@selector(changed:)];
+            NSSlider *s = [StageSlider sliderWithValue:a[6] minValue:a[7] maxValue:a[8] target:self action:@selector(changed:)];
             s.continuous = YES;
             v = s;
         } else if (kind == 3) {
@@ -685,7 +746,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             v = s;
         } else {
             StageButton *b = [StageButton buttonWithTitle:label target:self action:@selector(clicked:)];
-            b.bezelStyle = kind == 5 ? NSBezelStyleAccessoryBarAction : NSBezelStyleGlass;
+            if (kind == 5) b.bezelStyle = NSBezelStyleAccessoryBarAction;
             b.borderShape = NSControlBorderShapeCapsule;
             if (kind == 1) b.tintProminence = NSTintProminencePrimary;
             if (kind == 5) b.showsBorderOnlyWhileMouseInside = YES;
@@ -695,55 +756,92 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
         v.refusesFirstResponder = YES;
         v.tag = key.unsignedIntValue;
         v.alphaValue = 0;
-        [_natives addSubview:v];
+        v.controlSize = NSControlSizeExtraLarge;
         p = _controls[key] = [Presence new];
         p->view = v;
     }
-    NSControlSize size = h >= 44 ? NSControlSizeExtraLarge : h >= 34 ? NSControlSizeLarge : h >= 24 ? NSControlSizeRegular : NSControlSizeSmall;
-    if (v.controlSize != size) v.controlSize = size;
-    CGFloat type = MAX(10, h * (kind == 3 ? 0.36 : 0.40));
-    NSRect r = NSMakeRect(a[2] * k, a[3] * k, a[4] * k, h);
-    if (!NSEqualRects(v.frame, r)) v.frame = r;
-    if (v.enabled != (a[17] < 0.5)) v.enabled = a[17] < 0.5;
-    if (kind != 2) {
-        if (fabs(v.font.pointSize - type) > 0.25) v.font = [NSFont systemFontOfSize:type weight:NSFontWeightSemibold];
+    if (v.superview != home) [home addSubview:v];
+    p->bare = !panel;
+    NSAppearanceName look = panel ? nil : _dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+    if (look ? ![v.appearance.name isEqual:look] : v.appearance != nil) v.appearance = look ? [NSAppearance appearanceNamed:look] : nil;
+    NSRect r = NSMakeRect((a[2] - (under ? under[1] : 0)) * k, (a[3] - (under ? under[2] : 0)) * k, a[4] * k, a[5] * k);
+    if (!NSEqualRects(v.frame, r)) {
+        v.frame = r;
+        // Magnify by shrinking the bounds, which AppKit draws at full resolution.
+        CGFloat zoom = r.size.height / kTallest;
+        if (kind == 4) zoom = MIN(zoom, r.size.width / v.intrinsicContentSize.width);
+        if (zoom > 0) [v setBoundsSize:NSMakeSize(r.size.width / zoom, r.size.height / zoom)];
     }
+    // The deck's value wins, except while someone is using the control. AppKit returns from sendEvent between drag
+    // events and can keep a knob highlighted after release, so let it track until the button is up. The frame that
+    // takes an edit still declares the value from before it, and writing that back would cut the animation short.
+    BOOL held = v.isHighlighted && (NSEvent.pressedMouseButtons & 1);
+    BOOL busy = nested || held || controlEvent(&views[self.view].in, (uint32_t)v.tag);
+    // Words that do not fit are set smaller, never cut off.
+    NSString *fit = kind == 2 || kind == 4 ? nil : [NSString stringWithFormat:@"%@\t%@\t%.1f", label, symbol, v.bounds.size.width];
+    if (v.enabled != (a[17] < 0.5)) v.enabled = a[17] < 0.5;
     if (kind == 2) {
         NSSlider *s = (NSSlider *)v;
         if (s.minValue != a[7]) s.minValue = a[7];
         if (s.maxValue != a[8]) s.maxValue = a[8];
         if (![s.accessibilityLabel isEqual:label]) s.accessibilityLabel = label;
-        // AppKit returns from sendEvent between drag events and can keep the
-        // thumb highlighted after release. Let it track until the button is up.
-        // The frame consuming an edit still declares the pre-edit value.
-        BOOL dragging = s.isHighlighted && (NSEvent.pressedMouseButtons & 1);
-        if (!dragging && !controlEvent(&views[self.view].in, (uint32_t)s.tag) &&
-            fabsf(s.floatValue - a[6]) > 1e-5f) s.floatValue = a[6];
+        if (!busy && fabsf(s.floatValue - a[6]) > 1e-5f) s.floatValue = a[6];
         if (a[16] > 0) {
             NSColor *tint = [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]];
             if (![s.trackFillColor isEqual:tint]) s.trackFillColor = tint;
         }
     } else if (kind == 3) {
         NSSegmentedControl *s = (NSSegmentedControl *)v;
-        if (!nested && s.selectedSegment != (NSInteger)a[6]) s.selectedSegment = (NSInteger)a[6];
+        if (![p->fitted isEqual:fit]) {
+            p->fitted = fit;
+            NSArray<NSString *> *parts = [label componentsSeparatedByString:@"\n"];
+            s.segmentCount = parts.count;
+            [parts enumerateObjectsUsingBlock:^(NSString *part, NSUInteger n, BOOL *stop) { [s setLabel:part forSegment:n]; }];
+            CGFloat room = v.bounds.size.width / parts.count - 16;
+            for (CGFloat size = kType;; size -= 0.5) {
+                NSFont *font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+                CGFloat widest = 0;
+                for (NSString *part in parts) widest = MAX(widest, [part sizeWithAttributes:@{NSFontAttributeName: font}].width);
+                s.font = font;
+                if (widest <= room || size <= kSmallest) break;
+            }
+        }
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+        if (@available(macOS 27.0, *)) {
+            NSSegmentedControlRole role = a[7] > 0.5 ? NSSegmentedControlRoleTabs : NSSegmentedControlRoleValueSelection;
+            if (s.role != role) s.role = role;
+        }
+#endif
+        if (a[16] > 0) {
+            NSColor *tint = [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]];
+            if (![s.selectedSegmentBezelColor isEqual:tint]) s.selectedSegmentBezelColor = tint;
+        }
+        if (!busy && s.selectedSegment != (NSInteger)a[6]) s.selectedSegment = (NSInteger)a[6];
     } else if (kind == 4) {
         NSSwitch *s = (NSSwitch *)v;
         if (![s.accessibilityLabel isEqual:label]) s.accessibilityLabel = label;
         NSControlStateValue state = a[6] > 0.5 ? NSControlStateValueOn : NSControlStateValueOff;
-        if (!nested && s.state != state) s.state = state;
+        if (!busy && s.state != state) s.state = state;
     } else {
         NSButton *b = (NSButton *)v;
+        // Glass on glass is muddy, so on a panel a button is a soft fill, like the track of a segmented control.
+        NSBezelStyle bezel = panel ? NSBezelStylePush : NSBezelStyleGlass;
+        if (kind != 5 && b.bezelStyle != bezel) b.bezelStyle = bezel;
         if (![b.accessibilityLabel isEqual:label]) {
             b.accessibilityLabel = label;
             // AppKit sets a symbol tight against the words; a thin space lets them breathe at this size.
             b.title = symbol.length && label.length ? [@"\u2009" stringByAppendingString:label] : label;
         }
-        if (symbol.length && ![b.image.accessibilityDescription isEqual:symbol]) {
-            NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:symbol];
-            b.image = [img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:type weight:NSFontWeightSemibold]];
-            b.image.accessibilityDescription = symbol;
-            b.imagePosition = label.length ? NSImageLeading : NSImageOnly;
+        if (![p->fitted isEqual:fit]) {
+            p->fitted = fit;
+            NSImage *img = symbol.length ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:symbol] : nil;
+            b.imagePosition = !img ? NSNoImage : label.length ? NSImageLeading : NSImageOnly;
             b.imageHugsTitle = YES;
+            for (CGFloat size = kType;; size -= 0.5) {
+                b.font = [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
+                b.image = [img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightSemibold]];
+                if (b.intrinsicContentSize.width - kGive <= b.bounds.size.width || size <= kSmallest) break;
+            }
         }
         if (kind == 1) {
             NSColor *tint = a[16] > 0 ? [NSColor colorWithSRGBRed:a[13] green:a[14] blue:a[15] alpha:a[16]] : NSColor.controlAccentColor;
@@ -766,6 +864,27 @@ static void prepareInput(int which, float dt) {
 static void clearEdges(StageInput *in) {
     in->pressed = in->released = in->hits = in->letter_hits = in->go = in->n_ctl = 0;
     in->wheel = 0;
+}
+
+// STAGE_WINDOW_PNG=/path/live.png keeps a picture of the audience window with its real glass and controls, once a
+// second. An app may photograph its own windows without permission to record the screen. The call has left the SDK
+// headers but not the system, so without it there is simply no picture.
+static void photograph(void) {
+    static const char *path;
+    static CGImageRef (*grab)(CGRect, uint32_t, uint32_t, uint32_t);
+    static CFTimeInterval last;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        path = getenv("STAGE_WINDOW_PNG");
+        if (path) grab = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    });
+    if (!grab || CACurrentMediaTime() - last < 1) return;
+    last = CACurrentMediaTime();
+    CGImageRef img = grab(CGRectNull, 1 << 3, (uint32_t)stagePane.window.windowNumber, 1);
+    if (!img) return;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES];
+    CGImageRelease(img);
 }
 
 @interface Ticker : NSObject <NSApplicationDelegate> {
@@ -811,6 +930,7 @@ static void clearEdges(StageInput *in) {
             }
         }
     }
+    photograph();
     clearEdges(&views[VIEW_LIVE].in);
     ticked = true;
     if (!nested) {
@@ -1084,6 +1204,7 @@ void sg_view_render(uint32_t which, uint32_t height) {
         id<MTLTexture> t = [renderer target:old width:w height:height];
         renderer.views[@(which)] = t;
         id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];
+        renderer.dark = which == VIEW_UI || (mirror && stagePane.dark);
         if (mirror) [renderer mirror:c resources:res target:t buffer:cb];
         else [renderer draw:c resources:res base:t overlay:nil buffer:cb usedOverlay:NULL];
         [cb commit];
@@ -1098,6 +1219,22 @@ int32_t sg_view_png(uint32_t which, uint32_t height, const uint8_t *path, size_t
         for (int i = 0; i < frames; i++) sg_view_render(which, height);
         id<MTLTexture> t = renderer.views[@(which)];
         if (!t) return 0;
+        Commands c = commandsOf(which);
+        NSArray<NSValue *> *bare = StageBare(&c, views[which].in.w);
+        if (bare.count && which != VIEW_UI) {
+            // Judge the picture as the audience window does, then lay the stand-ins over it again.
+            __block double bright = 1;
+            id<MTLCommandBuffer> look = [renderer.queue commandBuffer];
+            [renderer brightness:c under:bare resources:resources[which] buffer:look then:^(double b) { bright = b; }];
+            [look commit];
+            [look waitUntilCompleted];
+            if (bright < kDim) {
+                renderer.dark = YES;
+                id<MTLCommandBuffer> again = [renderer.queue commandBuffer];
+                [renderer mirror:c resources:resources[which] target:t buffer:again];
+                [again commit];
+            }
+        }
         NSUInteger row = t.width * 4;
         id<MTLBuffer> buf = [renderer.device newBufferWithLength:row * t.height options:0];
         id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];

@@ -1,6 +1,9 @@
 /// Real AppKit views placed over the drawing. Draw them in a slide's `ui`, not in `draw`. The app fades each one
 /// in when it first appears and out when it is no longer drawn, so never fade or move them yourself. A control takes the current value and returns the new
 /// one, so the deck's state stays the only truth: `s.speed = g.slider("speed", r, s.speed, 0.0, 1.0)`.
+///
+/// The app also picks light or dark. A control whose middle is over a `g.glass` panel belongs to that panel and
+/// takes its look. One straight on the picture goes by how bright the picture behind it is.
 namespace stage
 
 /// What a control reports: whether it was used this frame, and its value if so.
@@ -28,11 +31,11 @@ priv fn control(mut g: Gfx, name: str, kind: f32, r: Rect, value: f32, lo: f32, 
 /// Extras for buttons. `symbol` is an SF Symbol name shown before the label.
 pub struct ButtonStyle { pub symbol: str = "", pub tint: Color = stage.CLEAR, pub disabled: bool = false }
 
-/// A glass push button. True on the frame it is clicked.
+/// A push button: glass on the picture, a soft fill on a panel. True on the frame it is clicked.
 pub fn Gfx.button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
     control(mut g, name, 0.0, r, 0.0, 0.0, 1.0, label, p).yes
 }
-/// The one main action on a slide: glass filled with `tint`.
+/// The one main action on a slide, filled with `tint`.
 pub fn Gfx.main_button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
     control(mut g, name, 1.0, r, 0.0, 0.0, 1.0, label, p).yes
 }
@@ -45,9 +48,13 @@ pub fn Gfx.slider(mut g: Gfx, name: str, r: Rect, value: f32, lo: f32, hi: f32, 
     let u = control(mut g, name, 2.0, r, value, lo, hi, label, ButtonStyle { tint })
     if u.yes { u.value } else { value }
 }
+/// Extras for segments. `tint` fills the chosen one. `tabs` is for switching between views rather than picking a
+/// value: it gives Apple's glass tabs, which have no tint.
+pub struct SegmentStyle { pub tint: Color = stage.CLEAR, pub tabs: bool = false }
+
 /// Side by side choices, one per line of `labels`. Returns the chosen index.
-pub fn Gfx.segments(mut g: Gfx, name: str, r: Rect, labels: str, chosen: u32) -> u32 {
-    let u = control(mut g, name, 3.0, r, chosen.to_f32(), 0.0, 1.0, labels, ButtonStyle {})
+pub fn Gfx.segments(mut g: Gfx, name: str, r: Rect, labels: str, chosen: u32, p: SegmentStyle = SegmentStyle {}) -> u32 {
+    let u = control(mut g, name, 3.0, r, chosen.to_f32(), if p.tabs { 1.0 } else { 0.0 }, 1.0, labels, ButtonStyle { tint: p.tint })
     if u.yes { u.value.to_u32() } else { chosen }
 }
 /// A switch, centred in `r`. `label` is only what VoiceOver says, so draw the words beside it.

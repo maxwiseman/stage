@@ -14,86 +14,50 @@ main {
   width: min(100vw, 177.77778dvh);
   aspect-ratio: 16/9;
   position: relative;
-  container-type: inline-size;
+  overflow: hidden;
 }
 canvas {
   width: 100%;
   display: block;
   touch-action: none;
 }
-button,
-input,
-nav {
-  position: absolute;
-  margin: 0;
-}
-button {
-  border: 1px solid #ffffff40;
-  border-radius: 999px;
-  color: white;
-  background: #334059;
-  font: 600 1.48cqw system-ui;
-  cursor: pointer;
-  white-space: nowrap;
-}
-button:active {
-  transform: scale(0.97);
-}
-button:hover {
-  filter: brightness(1.14);
-}
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-input {
-  cursor: pointer;
-}
-nav {
-  bottom: 2.5%;
-  right: 2.6%;
-  display: flex;
-  align-items: center;
-  gap: 0.3cqw;
-  padding: 0.2cqw;
-  background: #111d30de;
-  color: white;
-  border-radius: 4cqw;
-  font: 500 1cqw system-ui;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.2;
-  transition: opacity 0.15s;
-}
-nav:hover,
-nav:focus-within,
-nav.show {
-  opacity: 1;
-}
-nav button {
-  position: static;
-  border: none;
-  background: none;
-  width: 2.7cqw;
-  height: 2.7cqw;
-  font: 400 1.6cqw system-ui;
-}
-nav button:hover {
-  background: #ffffff20;
-}
 #world,
 #environment,
-#art {
+#art,
+#over {
   position: absolute;
   inset: 0;
   width: 100% !important;
   height: 100% !important;
 }
-#world {
+#world,
+#over {
   pointer-events: none;
   outline: none;
 }
+#over {
+  opacity: 0;
+}
 #world[hidden] {
   display: none;
+}
+/* Glass and controls are laid out in canvas units. The controls themselves come from web/controls. */
+#glass,
+#ui {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transform: scale(var(--unit, 1));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+#ui > * {
+  pointer-events: auto;
+}
+#ui > [data-leaving] {
+  pointer-events: none;
 }
 output {
   position: fixed;
@@ -108,30 +72,4 @@ output {
 }
 output:empty {
   display: none;
-}
-select {
-  position: absolute;
-  font: 600 1.4cqw system-ui;
-  border-radius: 1.2em;
-  padding: 0 0.7em;
-  border: 1px solid #ffffff66;
-}
-button[data-kind="5"] {
-  background: transparent;
-  color: inherit;
-  border: none;
-}
-button[data-kind="5"]:hover {
-  background: #ffffff22;
-}
-#ui > * {
-  animation: appear 0.16s ease-out;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }

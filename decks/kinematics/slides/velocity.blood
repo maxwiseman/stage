@@ -75,7 +75,7 @@ priv fn run_line(mut g: stage.Gfx, q: Plot, l: Line, t: f32, alpha: f32) {
 }
 fn velocity_ui(mut st: State, mut g: stage.Gfx) {
     let r = console(mut g, 1160.0) { mut g, r => tag(mut g, r.x + 48.0, r, "Velocity") }
-    let pick = g.segments("speed", stage.rect(r.x + 210.0, r.y + 22.0, 640.0, 64.0), "10 m/s\n5 m/s\n−10 m/s", st.speed.pick)
+    let pick = g.segments("speed", stage.rect(r.x + 210.0, r.y + 22.0, 640.0, 64.0), "10 m/s\n5 m/s\n−10 m/s", st.speed.pick, tint: RED)
     if pick != st.speed.pick {
         st.speed.pick = pick
         st.speed.clip = Clip {}

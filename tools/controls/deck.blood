@@ -1,0 +1,65 @@
+/// Every control on every kind of surface. Look at it in `./stage present tools/controls` and `./stage web tools/controls`.
+/// 1, 2 and 3 change what is behind them. H hides the panels, which should fade together with what is on them.
+namespace controls_probe
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub back: u32 = 0
+    pub hidden: bool = false
+    pub at: f32 = 0.35
+    pub on: bool = true
+    pub pick: u32 = 3
+    pub view: u32 = 1
+    pub presses: u32 = 0
+}
+
+const RED: stage.Color = stage.rgb(0xd9432f)
+
+fn picture(mut s: State, mut g: stage.Gfx) {
+    if g.in.hit(.Digit(1)) { s.back = 0 }
+    if g.in.hit(.Digit(2)) { s.back = 1 }
+    if g.in.hit(.Digit(3)) { s.back = 2 }
+    if g.in.hit(.Letter('h')) { s.hidden = !s.hidden }
+    if s.back == 0 { g.background(fill: stage.rgb(0x12312f), fill_to: .Some(stage.rgb(0x4d5a50))) }
+    if s.back == 1 { g.background(fill: stage.rgb(0xf4f1ea), fill_to: .Some(stage.rgb(0xcfe0ea))) }
+    if s.back == 2 { g.background(fill: stage.rgb(0x2f7d4a), fill_to: .Some(stage.rgb(0x8fc7e8))) }
+    for i in 0..24 { g.circle(i.to_f32() * 84.0, 540.0 + 420.0 * std.f32.sin(i.to_f32() * 1.7), 46.0, fill: stage.WHITE.fade(0.16)) }
+}
+
+fn row(mut s: State, mut g: stage.Gfx, id: str, x: f32, y: f32) {
+    if g.button("$id-button", stage.rect(x + 28.0, y + 24.0, 170.0, 64.0), "Replay") { s.presses += 1 }
+    if g.main_button("$id-main", stage.rect(x + 214.0, y + 24.0, 190.0, 64.0), "Launch", symbol: "paperplane.fill", tint: RED) { s.presses += 1 }
+    if g.quiet_button("$id-quiet", stage.rect(x + 420.0, y + 24.0, 150.0, 64.0), "Cancel") { s.presses += 1 }
+    if g.button("$id-off", stage.rect(x + 586.0, y + 24.0, 170.0, 64.0), "Off", disabled: true) { s.presses += 100 }
+    s.at = g.slider("$id-slider", stage.rect(x + 790.0, y + 26.0, 660.0, 60.0), s.at, 0.0, 1.0, "Amount")
+    s.on = g.toggle("$id-toggle", stage.rect(x + 1490.0, y + 26.0, 120.0, 60.0), s.on, "Sound")
+    s.pick = g.segments("$id-pick", stage.rect(x + 28.0, y + 112.0, 760.0, 64.0), "Auto\nLow\nMedium\nHigh", s.pick)
+    s.view = g.segments("$id-view", stage.rect(x + 830.0, y + 112.0, 780.0, 64.0), "Cell\nChloroplast\nNucleus", s.view, tabs: true)
+}
+
+fn controls(mut s: State, mut g: stage.Gfx) {
+    let x = (g.w - 1640.0) * 0.5
+    if !s.hidden {
+        g.glass("dark", stage.rect(x, 90.0, 1640.0, 270.0), radius: 48.0) { mut layer =>
+            layer.text(x + 36.0, 318.0, "Dark panel, pressed ${s.presses} times", size: 28.0, weight: 550.0, anchor: .Middle)
+        }
+        g.glass("light", stage.rect(x, 405.0, 1640.0, 270.0), radius: 48.0, dark: false) { mut layer =>
+            layer.text(x + 36.0, 633.0, "Light panel", size: 28.0, weight: 550.0, color: stage.rgb(0x1a1d22), anchor: .Middle)
+        }
+        row(mut s, mut g, "dark", x, 90.0)
+        row(mut s, mut g, "light", x, 405.0)
+    }
+    row(mut s, mut g, "bare", x, 760.0)
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides: Vec<stage.Slide<State>> = [stage.Slide { key: "controls", title: "Controls", draw: picture, ui: .Some(controls) }]
+    s.nav.step(slides, mut g)
+    picture(mut s, mut g)
+    stage.show_ui(mut s, slides[0], true, mut g)
+    g.finish(mut words, mut text, mut out)
+}

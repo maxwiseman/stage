@@ -127,7 +127,7 @@ Serve the directory over HTTP or HTTPS with the MIME type `application/wasm` for
 <summary>What the players share and how rendering differs</summary>
 
 - **macOS.** AppKit handles windows and native controls. Stage composites text, 2D graphics and custom shaders on the same Metal queue as Bevy. Bevy samples slide panels directly on the GPU. Stage can lower 3D resolution to keep up with the display while keeping text and controls sharp.
-- **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D and HTML controls over a Bevy canvas. Text in 3D is flat, symbols and glass are simplified, and depth of field and bloom are disabled. Font metrics can vary.
+- **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D over a Bevy canvas, with frosted panels and [shadcn controls](web/controls) that match the Mac ones. Text in 3D is flat, symbols are simplified, and depth of field and bloom are disabled. Font metrics can vary.
 - **3D scenes.** Both players share Bevy cameras, entities, lighting, materials, procedural scenery and the GLB loader. The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB.
 - **Physics.** All six decks use [Avian](bevy/src/physics.rs) through the [Stage physics API](sdk/physics.blood). Worlds step at 120 Hz, or 1920 Hz for the coaster rail. Inertia records contact and motion for its two-camera replay. Circular uses motors, collisions and orbital gravity. Kinematics and both Calculus decks use seekable trajectories. Lensing uses Avian to advance markers along the light paths calculated by the deck. Presenter thumbnails use still poses.
 - **Simulation state.** Give each experiment a clock and stable keys with [`g.simulation` and `g.body`](sdk/physics.blood). Read the previous pose via `g.in.motion`. Run each active scene’s optional `physics` callback after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
@@ -195,4 +195,6 @@ Open the PNG and check the log for `slide trapped`. A trapped slide can still sa
 | [`host/`](host) | macOS player, presenter view and [agent protocol](docs/agent-protocol.md) |
 | [`host/native/`](host/native) | AppKit windows, 2D compositing and the Bevy bridge |
 | [`bevy/src/`](bevy/src) | Shared Rust renderer, simulation and platform adapters |
+| [`web/controls/`](web/controls) | The browser's controls: shadcn preset `b1aIcEagM`. `npm install && npm run build` there updates `web/controls.js` and `web/controls.css` |
+| [`tools/controls/`](tools/controls) | A deck with every control, for checking them in both players |
 | [`web/`](web) and [`tools/web.py`](tools/web.py) | Browser player, static export and live rebuild server |

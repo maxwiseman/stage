@@ -38,5 +38,5 @@ fn equations_words(mut st: State, mut g: stage.Gfx) {
 }
 fn equations_ui(mut st: State, mut g: stage.Gfx) {
     let r = console(mut g, 1500.0) { mut g, r => tag(mut g, r.x + 48.0, r, "What is missing from the problem?") }
-    st.choose = g.segments("missing", stage.rect(r.x + 590.0, r.y + 22.0, 870.0, 64.0), "Show all\nΔx\nv\na\nt", st.choose)
+    st.choose = g.segments("missing", stage.rect(r.x + 590.0, r.y + 22.0, 870.0, 64.0), "Show all\nΔx\nv\na\nt", st.choose, tint: RED)
 }

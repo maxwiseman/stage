@@ -45,69 +45,77 @@ function rounded(c, x, y, w, h, r) {
   c.beginPath();
   c.roundRect(x, y, w, h, Math.max(0, r));
 }
-function widget(ui, controls, pending, a, label) {
-  const [id, kind, x, y, w, h, value, min, max] = a,
-    tint = color(a, 13);
-  let el = controls.get(id);
-  if (el && +el.dataset.kind !== kind) {
-    el.remove();
-    el = null;
+// A control as the deck declared it. Its colors and place on a panel are settled once the whole frame is known.
+function control(a, str) {
+  const [id, kind, x, y, w, h, value, min, max] = a;
+  const c = { id, kind, x, y, w, h, value, min, max };
+  c.disabled = a[17] > 0.5;
+  c.label = str(a, 9);
+  c.symbol = str(a, 11);
+  if (a[16] > 0) {
+    c.tint = color(a, 13);
+    // White words, unless the tint is too light to carry them.
+    c.ink = 0.3 * a[13] + 0.59 * a[14] + 0.11 * a[15] > 0.72 ? "#111" : "#fff";
   }
-  if (!el) {
-    el = document.createElement(
-      kind === 2 || kind === 4 ? "input" : kind === 3 ? "select" : "button",
-    );
-    el.dataset.kind = kind;
-    controls.set(id, el);
-    ui.append(el);
-    if (kind === 2) {
-      el.type = "range";
-      el.step = "any";
-      el.oninput = () => pending.set(id, el.valueAsNumber);
-    } else if (kind === 4) {
-      el.type = "checkbox";
-      el.onchange = () => pending.set(id, +el.checked);
-    } else if (kind === 3) {
-      el.onchange = () => pending.set(id, el.selectedIndex);
-    } else el.onclick = () => pending.set(id, 1);
-  }
-  Object.assign(el.style, {
-    left: x / 19.2 + "%",
-    top: y / 10.8 + "%",
-    width: w / 19.2 + "%",
-    height: h / 10.8 + "%",
-  });
-  if (kind === 1 && a[16]) el.style.background = tint;
-  if (a[16]) el.style.accentColor = tint;
-  if (el.disabled !== !!a[17]) el.disabled = !!a[17];
-  if ((kind === 2 || kind === 4) && el.dataset.label !== label) {
-    el.dataset.label = label;
-    el.setAttribute("aria-label", label);
-  }
-  if (kind === 2) {
-    if (el.min !== String(min)) el.min = min;
-    if (el.max !== String(max)) el.max = max;
-    if (el.valueAsNumber !== value && !el.matches(":active")) el.value = value;
-  } else if (kind === 4) {
-    if (el.checked !== (value > 0.5)) el.checked = value > 0.5;
-  } else if (kind === 3) {
-    if (el.dataset.label !== label) {
-      el.dataset.label = label;
-      el.replaceChildren(...label.split("\n").map((s) => new Option(s)));
-    }
-    if (el.selectedIndex !== value) el.selectedIndex = value;
-  } else if (el.textContent !== label) el.textContent = label;
+  return c;
 }
 
-export function renderer(engine, events) {
+export function renderer(engine, show) {
   const canvas = document.querySelector("#art"),
-    ui = document.querySelector("#ui"),
+    over = document.querySelector("#over"),
     world = document.querySelector("#world");
   const masks = new Map(),
-    controls = new Map(),
     layers = new Map(),
     labels = new Map();
   let effects, background;
+  // Glass and controls show what is behind them, so each is light or dark to suit. On a panel that is the panel's to
+  // say. A control straight on the picture goes by how bright the picture is there, looked at twice a second.
+  const eye = make(96, 54).getContext("2d", { willReadFrequently: true });
+  let dim = null, // not known yet
+    looked = -Infinity,
+    misses = 0,
+    bare = [],
+    covered = false;
+  // The browser clears the 3D canvas once it has shown it, so it can only be read in the same animation frame, after
+  // the engine has drawn. Asking from a timer puts this callback behind the engine's own.
+  function look() {
+    const now = performance.now();
+    if (now - looked < 500) return;
+    looked = now;
+    setTimeout(() => requestAnimationFrame(judge), 0);
+  }
+  function judge() {
+    if (!bare.length) return;
+    eye.clearRect(0, 0, 96, 54);
+    const scene = background ?? (world.hidden ? null : world);
+    if (scene) {
+      eye.drawImage(scene, 0, 0, 96, 54);
+      if (!eye.getImageData(48, 27, 1, 1).data[3] && ++misses < 30) {
+        looked = -Infinity;
+        return;
+      }
+    }
+    misses = 0;
+    eye.drawImage(canvas, 0, 0, 96, 54);
+    let light = 0,
+      area = 0;
+    for (const { x, y, w, h } of bare) {
+      const x0 = Math.min(95, Math.max(0, Math.floor(x / 20))),
+        y0 = Math.min(53, Math.max(0, Math.floor(y / 20)));
+      const px = eye.getImageData(
+        x0,
+        y0,
+        Math.max(1, Math.min(96 - x0, Math.ceil(w / 20))),
+        Math.max(1, Math.min(54 - y0, Math.ceil(h / 20))),
+      ).data;
+      for (let i = 0; i < px.length; i += 4) {
+        light += (0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2]) / 255;
+        area++;
+      }
+    }
+    // Once chosen it takes a clear change to switch, so a passing cloud does not make the controls blink.
+    dim = light / area < 0.44 + (dim === null ? 0 : dim ? 0.08 : -0.08);
+  }
   function bitmap(id, layer) {
     engine.bitmap(
       id,
@@ -175,15 +183,39 @@ export function renderer(engine, events) {
     let c = canvas.getContext("2d");
     c.clearRect(0, 0, 1920, 1080);
     const stack = [],
-      active = new Set(),
+      declared = [],
+      glass = [],
       panels = new Set();
     let hasScene = false,
       modified = null;
     for (const [op, a] of ops) {
-      if (op === 1 || op === 2 || op === 3 || op === 52 || (op >= 60 && op <= 62)) continue;
+      if (op === 1 || op === 2 || op === 3 || (op >= 60 && op <= 62)) continue;
       if (op === 50) {
-        active.add(a[0]);
-        widget(ui, controls, events, a, str(a, 9));
+        declared.push(control(a, str));
+        continue;
+      }
+      // Glass is a real element over the picture, and what the deck draws on it goes on a canvas above that. Inside
+      // a layer it is part of a picture, so it is drawn flat like everything else there.
+      if (op === 51 && c === canvas.getContext("2d")) {
+        const [id, x, y, w, h, radius] = a;
+        glass.push({
+          id,
+          x,
+          y,
+          w,
+          h,
+          radius: Math.min(radius, w / 2, h / 2),
+          clear: a[10] > 0.5,
+          dark: a[11] > 0.5,
+          ...(a[9] > 0 && { tint: color(a, 6) }),
+        });
+        stack.push(c);
+        c = over.getContext("2d");
+        if (glass.length === 1) c.clearRect(0, 0, 1920, 1080);
+        continue;
+      }
+      if (op === 52) {
+        if (c === over.getContext("2d")) c = stack.pop();
         continue;
       }
       if (op === 33) {
@@ -379,14 +411,31 @@ export function renderer(engine, events) {
       }
       c.restore();
     }
-    for (const [id, el] of controls)
-      if (!active.has(id)) {
-        el.remove();
-        controls.delete(id);
-      }
-
     if (world.hidden === hasScene) world.hidden = !hasScene;
     if (hasScene) engine.present(modified ?? words, text);
+    // The words on the glass come and go with it, at the pace web/controls fades it.
+    if (covered !== glass.length > 0) {
+      covered = !covered;
+      over.animate({ opacity: covered ? [0, 1] : [1, 0] }, covered ? 280 : 180);
+      over.style.opacity = +covered;
+    }
+    for (const it of declared) {
+      const cx = it.x + it.w / 2,
+        cy = it.y + it.h / 2;
+      const under = glass.findLast(
+        (p) => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h,
+      );
+      it.bare = !under;
+      it.dark = under?.dark;
+    }
+    if (!bare.length) looked = -Infinity;
+    bare = declared.filter((it) => it.bare);
+    if (bare.length) look();
+    for (const it of bare) it.dark = dim;
+    show(
+      declared.filter((it) => it.dark !== null),
+      glass,
+    );
   }
   // Compile effects and check referenced files before changing the visible canvases.
   function validate({ ops, str }, images, models, gpu) {

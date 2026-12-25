@@ -58,6 +58,8 @@ static inline float renderCost(Commands c) {
 @property(nonatomic) NSArray<GlassGhost *> *ghosts;
 // How finely 3D scenes are drawn, as a fraction of the pixels across. Text and controls are always sharp.
 @property(nonatomic) float detail;
+// Whether stand-ins for controls straight on the picture are the dark kind. Those on a panel follow the panel.
+@property(nonatomic) BOOL dark;
 - (instancetype)initWithEngine:(void *)engine;
 - (void)beginFrame;
 - (void)prepareEnvironment:(CGSize)pixels;
@@ -68,9 +70,19 @@ static inline float renderCost(Commands c) {
      buffer:(id<MTLCommandBuffer>)cb usedOverlay:(BOOL *)used;
 // Recompose the live frame with stand-ins for native views. No new Bevy passes.
 - (void)mirror:(Commands)cmds resources:(ViewResources *)res target:(id<MTLTexture>)target buffer:(id<MTLCommandBuffer>)cb;
+// How bright the frame last drawn is under `places`, 0 to 1, leaving out its words, panels and controls. No new Bevy
+// passes. `then` runs on a Metal thread once the buffer is done.
+- (void)brightness:(Commands)cmds under:(NSArray<NSValue *> *)places resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb
+              then:(void (^)(double))then;
 - (id<MTLTexture>)target:(id<MTLTexture>)old width:(NSUInteger)w height:(NSUInteger)h;
 // Measures the text of an OP_MEASURE command, in canvas units.
 - (CGSize)measure:(const float *)args text:(const uint8_t *)text length:(size_t)n;
 @end
 
 NSString *StageString(const Commands *c, float off, float len);
+// The arguments of the last panel drawn under a point, or NULL. Decides which panel a control belongs to.
+const float *StagePanel(const Commands *c, float x, float y);
+// Where the controls are that sit straight on the picture, as fractions of a canvas `width` units wide.
+NSArray<NSValue *> *StageBare(const Commands *c, float width);
+// Bare controls are the dark kind on a picture dimmer than this.
+static const double kDim = 0.44;

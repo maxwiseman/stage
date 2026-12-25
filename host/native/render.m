@@ -80,6 +80,7 @@ typedef enum { BATCH_QUADS, BATCH_TRIS, BATCH_SHADER } BatchKind;
     MTLScissorRect clip;
     NSMutableArray<NSValue *> *clips;
     float alpha; // applied to everything pushed
+    BOOL plain;  // leave out words, panels and controls
     uint32_t textCache; // keep the full-size raster and thumbnail rasters independent
 }
 @end
@@ -90,6 +91,25 @@ NSString *StageString(const Commands *c, float off, float len) {
     size_t o = (size_t)off, n = (size_t)len;
     if (o + n > c->textCount) return @"";
     return [[NSString alloc] initWithBytes:c->text + o length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+const float *StagePanel(const Commands *c, float x, float y) {
+    const float *found = NULL;
+    for (size_t i = 0; i + 1 < c->count; i += 2 + (size_t)c->words[i + 1]) {
+        const float *a = c->words + i + 2;
+        if ((int)c->words[i] == OP_GLASS && x >= a[1] && x < a[1] + a[3] && y >= a[2] && y < a[2] + a[4]) found = a;
+    }
+    return found;
+}
+
+NSArray<NSValue *> *StageBare(const Commands *c, float width) {
+    NSMutableArray *found = [NSMutableArray new];
+    for (size_t i = 0; i + 1 < c->count; i += 2 + (size_t)c->words[i + 1]) {
+        const float *a = c->words + i + 2;
+        if ((int)c->words[i] == OP_CONTROL && !StagePanel(c, a[2] + a[4] / 2, a[3] + a[5] / 2))
+            [found addObject:[NSValue valueWithRect:NSMakeRect(a[2] / width, a[3] / CANVAS_H, a[4] / width, a[5] / CANVAS_H)]];
+    }
+    return found;
 }
 
 static float linear1(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
@@ -104,7 +124,7 @@ typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
 
 @implementation Renderer {
     id<MTLRenderPipelineState> _quad, _tri, _layer;
-    id<MTLTexture> _white;
+    id<MTLTexture> _white, _backdrop;
     NSMutableDictionary<NSString *, TextEntry *> *_texts;
     NSMutableDictionary<NSString *, id> *_images;
     NSMutableDictionary<NSString *, Mesh *> *_text3;
@@ -619,6 +639,36 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     [self flush:s to:target clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
 }
 
+- (void)brightness:(Commands)cmds under:(NSArray<NSValue *> *)places resources:(ViewResources *)res buffer:(id<MTLCommandBuffer>)cb
+              then:(void (^)(double))then {
+    const NSUInteger w = 128, h = 72;
+    _backdrop = [self target:_backdrop width:w height:h];
+    Sheet *s = [self sheet:CANVAS_H * w / h h:CANVAS_H pw:w ph:h];
+    s->plain = YES;
+    [self walk:&cmds from:0 to:cmds.count sheet:s overlay:nil resources:res replay:YES];
+    [self flush:s to:_backdrop clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
+    id<MTLBuffer> pixels = [_device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+    id<MTLBlitCommandEncoder> copy = [cb blitCommandEncoder];
+    [copy copyFromTexture:_backdrop sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                 toBuffer:pixels destinationOffset:0 destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
+    [copy endEncoding];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        const uint8_t *px = pixels.contents;
+        double sum = 0, n = 0;
+        for (NSValue *v in places) {
+            NSRect r = v.rectValue;
+            int x0 = MAX(floor(NSMinX(r) * w), 0), x1 = MIN(ceil(NSMaxX(r) * w), w);
+            int y0 = MAX(floor(NSMinY(r) * h), 0), y1 = MIN(ceil(NSMaxY(r) * h), h);
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++, n++) {
+                    const uint8_t *q = px + (y * w + x) * 4; // blue, green, red
+                    sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / 255;
+                }
+        }
+        then(n && !b.error ? sum / n : 1);
+    }];
+}
+
 - (void)walk:(const Commands *)c from:(size_t)i to:(size_t)end sheet:(Sheet *)base overlay:(Sheet *)top
     resources:(ViewResources *)res replay:(BOOL)replay {
     base->textCache = replay ? UINT32_MAX : res.viewID;
@@ -630,6 +680,10 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
         const float *a = c->words + i + 2;
         if (i + 2 + n > end) break;
         size_t next = i + 2 + n;
+        if (s->plain && (op == OP_TEXT || op == OP_SYMBOL || op == OP_CONTROL || op == OP_GLASS)) {
+            i = op == OP_GLASS ? MIN(skipTo(c, i, OP_GLASS, OP_GLASS_END) + 2, end) : next;
+            continue;
+        }
         switch (op) {
             case OP_RECT: {
                 Quad2 q = quad(a, 0, 0, a[6], a[7]);
@@ -805,7 +859,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 // frame. Each camera still has its own texture, even in a split.
                 id<MTLTexture> t = replay ? res.scenes[@(i)] :
                     [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res];
-                if (top && t) res.scenes[@(i)] = t;
+                if (!replay && t) res.scenes[@(i)] = t;
                 float m[6] = {1, 0, 0, 1, a[0] + w / 2, a[1] + h / 2};
                 Quad2 q = quad(m, 0, 0, w, h);
                 q.c0 = simd_make_float4(1, 1, 1, a[5]);
@@ -869,45 +923,63 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 - (void)standIn:(const float *)a commands:(const Commands *)c sheet:(Sheet *)s {
     int kind = (int)a[1];
     float x = a[2], y = a[3], w = a[4], h = a[5];
-    float white[4] = {1, 1, 1, 1}, ink[4] = {0.1, 0.12, 0.16, 1};
-    float m[6] = {1, 0, 0, 1, x + w / 2, y + h / 2};
+    const float *panel = StagePanel(c, x + w / 2, y + h / 2);
+    BOOL dark = panel ? panel[11] > 0.5 : _dark;
+    float tint[4] = {a[13], a[14], a[15], a[16]};
+    simd_float4 white = simd_make_float4(1, 1, 1, 1);
+    simd_float4 accent = a[16] > 0 ? premul(tint) : simd_make_float4(0.0, 0.48, 1.0, 1);
+    simd_float4 track = dark ? simd_make_float4(0.17, 0.17, 0.17, 0.17) : simd_make_float4(0, 0, 0, 0.1);
+    simd_float4 ink = dark ? white : simd_make_float4(0.1, 0.12, 0.16, 1);
+    void (^pill)(float, float, float, float, simd_float4) = ^(float cx, float cy, float pw, float ph, simd_float4 color) {
+        float m[6] = {1, 0, 0, 1, cx, cy};
+        Quad2 q = quad(m, 0, 0, pw, ph);
+        q.c0 = q.c1 = color;
+        q.p.y = MIN(pw, ph) / 2;
+        push(s, q, nil);
+    };
+    // Words that do not fit are set smaller, as the native ones are.
+    void (^say)(NSString *, float, float, float, float, simd_float4) = ^(NSString *words, float cx, float room, float size, float weight, simd_float4 color) {
+        float wide = [words sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:size weight:weight > 550 ? NSFontWeightSemibold : NSFontWeightMedium]}].width;
+        if (wide > room) size *= MAX(room / wide, 0.62f);
+        NSData *bytes = [words dataUsingEncoding:NSUTF8StringEncoding];
+        Commands t = {.text = bytes.bytes, .textCount = bytes.length};
+        float ta[21] = {1, 0, 0, 1, cx, y + h / 2 + size * 0.1f, size, weight, 1, 0, 1.2, 0, color.x, color.y, color.z, color.w, 0, bytes.length, 0, 0, 1};
+        [self text:ta commands:&t sheet:s];
+    };
+    float cy = y + h / 2, zoom = h / 36; // the same proportions as the native ones, which are 36 points tall
     if (kind == 2) {
-        float u = a[8] > a[7] ? (a[6] - a[7]) / (a[8] - a[7]) : 0;
-        Quad2 q = quad(m, 0, 0, w, h * 0.16);
-        q.c0 = q.c1 = simd_make_float4(0.2, 0.2, 0.2, 0.35);
-        q.p.y = h;
-        push(s, q, nil);
-        float k[6] = {1, 0, 0, 1, x + w * u, y + h / 2};
-        q = quad(k, 0, 0, h * 0.9, h * 0.6);
-        q.c0 = q.c1 = simd_make_float4(1, 1, 1, 1);
-        q.p.y = h;
-        push(s, q, nil);
+        float u = a[8] > a[7] ? (a[6] - a[7]) / (a[8] - a[7]) : 0, knob = 24 * zoom, at = x + knob / 2 + (w - knob) * u;
+        pill(x + w / 2, cy, w, 6 * zoom, track);
+        pill((x + at) / 2, cy, at - x, 6 * zoom, accent);
+        pill(at, cy, knob, 20 * zoom, white);
         return;
     }
     if (kind == 4) {
-        float ph = h * 0.6f, pw = ph * 1.9f;
-        Quad2 q = quad(m, 0, 0, pw, ph);
-        q.c0 = q.c1 = a[6] > 0.5 ? simd_make_float4(0.2, 0.78, 0.35, 1) : simd_make_float4(0, 0, 0, 0.2);
-        q.p.y = ph / 2;
-        push(s, q, nil);
-        float k[6] = {1, 0, 0, 1, x + w / 2 + (a[6] > 0.5 ? 1 : -1) * (pw - ph) / 2, y + h / 2};
-        q = quad(k, 0, 0, ph * 0.84f, ph * 0.84f);
-        q.c0 = q.c1 = simd_make_float4(1, 1, 1, 1);
-        q.p.y = ph / 2;
-        push(s, q, nil);
+        zoom = MIN(zoom, w / 54);
+        BOOL on = a[6] > 0.5;
+        pill(x + w / 2, cy, 54 * zoom, 24 * zoom, on ? accent : track);
+        pill(x + w / 2 + (on ? 1 : -1) * 10 * zoom, cy, 32 * zoom, 20 * zoom, white);
         return;
     }
-    Quad2 q = quad(m, 0, 0, w, h);
-    float tint[4] = {a[13], a[14], a[15], a[16]};
-    q.c0 = q.c1 = kind == 1 ? (a[16] > 0 ? premul(tint) : simd_make_float4(0.0, 0.48, 1.0, 1)) : simd_make_float4(0.8, 0.8, 0.8, 0.8);
-    q.p.y = h / 2;
-    if (kind != 5) push(s, q, nil);
-    NSString *label = [StageString(c, a[9], a[10]) stringByReplacingOccurrencesOfString:@"\n" withString:@"   "];
-    NSData *bytes = [label dataUsingEncoding:NSUTF8StringEncoding];
-    Commands t = {.text = bytes.bytes, .textCount = bytes.length};
-    const float *col = kind == 1 ? white : ink;
-    float ta[21] = {1, 0, 0, 1, x + w / 2, y + h / 2, h * 0.42f, 600, 1, 0, 1.2, 0, col[0], col[1], col[2], col[3], 0, bytes.length, 0, 0, 1};
-    [self text:ta commands:&t sheet:s];
+    NSString *label = StageString(c, a[9], a[10]);
+    if (kind == 3) {
+        NSArray<NSString *> *parts = [label componentsSeparatedByString:@"\n"];
+        float each = w / parts.count;
+        BOOL tabs = a[7] > 0.5;
+        pill(x + w / 2, cy, w, h, track);
+        for (NSUInteger i = 0; i < parts.count; i++) {
+            BOOL on = i == (NSUInteger)a[6];
+            float cx = x + each * (i + 0.5f);
+            if (on) pill(cx, cy, tabs ? each - 6 * zoom : each, tabs ? h - 6 * zoom : h, tabs ? track : accent);
+            say(parts[i], cx, each - 16 * zoom, h * 0.40f, 500, on && !tabs ? white : ink);
+        }
+        return;
+    }
+    simd_float4 fill = kind == 1 ? accent : panel ? track : dark ? simd_make_float4(0.13, 0.13, 0.13, 0.8) : simd_make_float4(0.8, 0.8, 0.8, 0.8);
+    if (kind != 5) pill(x + w / 2, cy, w, h, fill);
+    simd_float4 words = kind == 1 ? white : ink;
+    if (a[17] > 0.5) words.w = 0.35f;
+    say(label, x + w / 2, w - 24 * zoom, h * 0.40f, 600, words);
 }
 
 #pragma mark Bevy bridge

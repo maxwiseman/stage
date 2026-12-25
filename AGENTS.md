@@ -54,9 +54,11 @@ The placeholder for a slide still being made comes from the toolkit and looks th
 
 The app fades each control in when it first appears and out when it is no longer drawn, whatever the picture behind is doing. So do not draw controls inside a transition, move them, or fade them yourself.
 
+Put a control on a panel with `g.glass`, not on a drawn card. It is then light or dark with the panel, and a control straight on the picture suits the picture. Give `g.main_button`, `g.slider` and `g.segments` the same `tint` on a slide. Pass `tabs: true` to `g.segments` when it switches views. Words that don't fit are set smaller.
+
 ## Keys
 
-The arrow keys, Space, Return and Page Up and Down always change slides. Steer games with WASD: `g.in.steer()` reads A and D.
+The arrow keys, Space, Return and Page Up and Down always change slides. Steer games with WASD: `g.in.steer()` reads A and D. In the browser, a control someone has tabbed to takes the keys until focus moves on.
 
 ## Make 3D look good
 
@@ -75,7 +77,7 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 blood check && blood test
 ```
 
-`shot` plays the deck off screen and saves a picture. Look at it. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
+`shot` plays the deck off screen and saves a picture. Look at it. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the real window, and `tools/controls` is a deck with every control. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
 
 `blood check` accepts a few things the build does not, so always run `./stage check` or `shot` too. Blood 0.0.19 also reuses old code when only the order of similar calls changed. `stage` always builds decks from nothing, which avoids that.
 

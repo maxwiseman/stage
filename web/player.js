@@ -1,6 +1,7 @@
 import init, * as engine from "./engine.js";
 import { Deck } from "./deck.js";
 import { renderer, measure } from "./art.js";
+import { mount, show as showControls, where } from "./controls.js";
 const input = {
   keys: 0,
   hits: 0,
@@ -11,15 +12,20 @@ const input = {
   events: new Map(),
 };
 const canvas = document.querySelector("#art"),
-  nav = document.querySelector("nav"),
-  [back, next] = nav.querySelectorAll("button"),
-  count = nav.querySelector("span"),
+  main = document.querySelector("main"),
+  ui = document.querySelector("#ui"),
   notice = document.querySelector("output");
-const art = renderer(engine, input.events);
+const art = renderer(engine, showControls);
+mount(ui, document.querySelector("#glass"), input.events, (by) => {
+  input.hits |= by < 0 ? 1 : 2;
+});
+new ResizeObserver(() =>
+  main.style.setProperty("--unit", main.clientWidth / 1920),
+).observe(main);
 let current,
   last = performance.now(),
   nextScene = 0,
-  lastIndex = -1,
+  lastPlace = "",
   timer,
   running = false,
   worldStarted = false;
@@ -41,11 +47,11 @@ const bits = (e) => [
   keys[e.key] ?? (/^[0-9]$/.test(e.key) ? 2048 << Number(e.key) : 0),
   /^[a-z]$/i.test(e.key) ? 1 << (e.key.toLowerCase().charCodeAt(0) - 97) : 0,
 ];
-back.onclick = () => (input.hits |= 1);
-next.onclick = () => (input.hits |= 2);
 window.onkeydown = (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const [k, l] = bits(e);
+  // Someone who has tabbed to a control works it from the keyboard. A click never leaves one holding the keys.
+  if (ui.contains(e.target) && !(k & (keys.PageUp | keys.PageDown))) return;
   if (k && k !== 512 && k !== 64) e.preventDefault();
   input.keys |= k;
   input.held |= l;
@@ -114,14 +120,12 @@ function show(active, result, dt, resetPhysics = false) {
   if ((ready && result.physics.length) || deck.count) {
     deck.count = engine.simulate(dt, result.physics, deck.bodies);
   }
-  if (lastIndex !== index || count.textContent !== index + 1 + " / " + total) {
-    lastIndex = index;
-    count.textContent = index + 1 + " / " + total;
-    back.disabled = !index;
-    next.disabled = index === total - 1;
-    nav.classList.add("show");
+  const spot = index + " / " + total;
+  if (lastPlace !== spot) {
+    lastPlace = spot;
+    where(index, total, true);
     clearTimeout(timer);
-    timer = setTimeout(() => nav.classList.remove("show"), 1800);
+    timer = setTimeout(() => where(index, total, false), 1800);
   }
   const pageTitle = (title || deck.manifest.name) + " · Stage";
   if (document.title !== pageTitle) document.title = pageTitle;
