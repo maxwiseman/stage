@@ -127,6 +127,7 @@ class Player:
         self.data = (C.c_float * (6 << 20))()
         self.buffer = C.create_string_buffer(1 << 20)
         self.held = (0, 0)
+        self.shaders = None
         self.tick = 0
         self.deck.deck_init(C.byref(self.state))
         check(self.deck)
@@ -147,6 +148,19 @@ class Player:
                     check(self.engine)
                     if not 64 < n <= len(plan):
                         raise ValueError(f"Invalid render plan at quality {tier}")
+                    if self.shaders is not None:
+                        i = 64
+                        while i < n:
+                            op, shader = int(plan[i]), int(plan[i+1])
+                            if op in (1, 4):
+                                i += 5
+                                continue
+                            head = 6 if op == 2 else 8
+                            for stage in (("cs",) if op == 2 else ("vs", "fs")):
+                                name = f"{stage}{shader}"
+                                if name not in self.shaders:
+                                    raise ValueError(f"Missing WGSL function {name!r} at quality {tier}")
+                            i += head + int(plan[i+head-1])
                 start = None
             offset += len(a) + 2
 

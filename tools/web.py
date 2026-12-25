@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
-from gpu import build as renderer, models
+from gpu import bindings, build as renderer, models
 
 ROOT = renderer.ROOT
 RUNTIME = ROOT / "runtime"
@@ -190,7 +190,9 @@ def publish(deck, out, live):
         layers = sorted((deck / "gpu").glob("*.wgsl"))
         if layers:
             shader = root / "stage.wgsl"
-            shader.write_text("\n".join(p.read_text() for p in [base, *layers]))
+            code = "\n".join(p.read_text() for p in [base, *layers])
+            bindings.definitions(code)
+            shader.write_text(code)
             base = shader
         manifest["shader"] = store(base)
         assets = deck / "gpu/assets.stagepack"

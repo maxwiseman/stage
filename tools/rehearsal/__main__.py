@@ -15,7 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
-from gpu import build
+from gpu import bindings, build
 from gpu.models import key
 from frame import Inspector
 from runtime import Player, bits, field, plain
@@ -214,6 +214,16 @@ def save(path, trace):
 
 
 def run(args, library, header, gpu):
+    # Follow both hosts' shader concatenation order. Check the entry points
+    # without requiring a hardware adapter on the rehearsal machine.
+    shaders = None
+    if args.mode == "validate":
+        base = build.shader() if gpu == build.OUT and not args.built else gpu / "stage.wgsl"
+        layers = sorted((args.deck / "gpu").glob("*.wgsl"))
+        try:
+            _, shaders = bindings.definitions("\n".join(p.read_text() for p in [base, *layers]))
+        except ValueError as exc:
+            raise Failed(str(exc)) from exc
     replay = args.mode == "replay"
     trace = None
     if replay:
@@ -234,7 +244,9 @@ def run(args, library, header, gpu):
             not 1 <= args.hz <= 240 or not 1 <= args.width <= 8192 or not 0 <= args.limit <= 65536):
         raise ValueError("Invalid frame rate, canvas width or inspection limit")
     def factory(width, preview=False):
-        return Session(args.deck, library, header, gpu, width, args.hz, args.limit, trace, replay, preview)
+        session = Session(args.deck, library, header, gpu, width, args.hz, args.limit, trace, replay, preview)
+        session.player.shaders = shaders
+        return session
     if args.mode == "validate":
         checks = json.loads(args.checks.read_text()) if args.checks else []
         if not isinstance(checks, list) or not all(isinstance(x, str) for x in checks):

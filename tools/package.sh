@@ -31,7 +31,7 @@ case "$1" in
         cp .stage/gpu/{engine."$ext",renderer."$ext",stage.wgsl} .stage/gpu/native/lib/libwgpu_native."$ext" "$bundle/libexec/"
         cp stage "$bundle/"
         cp tools/{build-deck.sh,web.py} "$bundle/tools/"
-        cp tools/gpu/{build,models}.py "$bundle/tools/gpu/"
+        cp tools/gpu/{bindings,build,models}.py "$bundle/tools/gpu/"
         COPYFILE_DISABLE=1 tar -czf ".stage/dist/$name.tar.gz" -C "$work" "$name"
         ;;
     windows-x86_64)

@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DECK = ROOT / "decks/inertia"
 
 
-def invoke(mode, *args, status=0, stdin=None):
-    p = subprocess.run([ROOT/"stage", mode, DECK, *args], input=stdin, capture_output=True, text=True,
+def invoke(mode, *args, status=0, stdin=None, deck=DECK):
+    p = subprocess.run([ROOT/"stage", mode, deck, *args], input=stdin, capture_output=True, text=True,
                        timeout=90, cwd=ROOT)
     assert p.returncode == status, (p.args, p.stderr, p.stdout[-1000:])
     results = [json.loads(line) for line in p.stdout.splitlines()]
@@ -50,6 +50,21 @@ def rehearsal(temp):
     assert invoke("validate", "stop", "--checks", checks)[0]["data"]["checks"] == 3
     print(f"Rehearsal matched all {result['tick']-1} frames before a delayed brake. "
           f"Unchanged replay matched {replies[-1]['tick']} frames.")
+
+
+def shaders(temp):
+    from renderer.check import swatch
+    deck = temp/"shader-test"
+    shutil.copytree(ROOT/"tools/renderer", deck)
+    (deck/"map.glb").write_bytes(swatch())
+    layer = deck/"gpu/marker.wgsl"
+    code = layer.read_text()
+    assert invoke("validate", "probe", deck=deck)[0]["ok"]
+    layer.write_text(code + "\nfn sceneHaze() {}\n")
+    assert "Duplicate WGSL function 'sceneHaze'" in invoke("validate", "probe", deck=deck, status=1)[0]["error"]
+    layer.write_text(code.replace("fn fs4(", "fn fs404("))
+    assert "Missing WGSL function 'fs4'" in invoke("validate", "probe", deck=deck, status=1)[0]["error"]
+    print("Proposal validation rejected a shader collision and a missing fragment entry point.")
 
 
 def live(temp):
@@ -104,5 +119,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as d:
         rehearsal(Path(d))
+        shaders(Path(d))
         if args.live:
             live(Path(d))

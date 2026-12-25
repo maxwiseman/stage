@@ -85,6 +85,7 @@ Use regular models, meshes, lights and panels first. For geometry generated on t
 - Keep one pipeline layout per shader ID. IDs 4–47 are available except 8, 17, 20, 34–36 and 40. The [planner](../engine/plan.blood) validates target slots. Load the shared color and depth (5 and 6) for opaque draws. Output a `Surface` with linear color and previous minus current world displacement. Use `stationarySurface` for fixed geometry.
 - Call `p.translucent()` to draw a premultiplied layer into 9 after opaque geometry. Load depth from 6. The player owns reconstruction and display. Draw flags are 1 for load, 2 for a transparent clear, 4 to retain depth on a clear and 16 for blending. The mesh helper adds 8 for indexed draws.
 - Run `python3 tools/gpu/bindings.py --write` after changing shader dependencies. Restart native playback after editing WGSL or the pack. Web preview follows both. Test on both devices, since WGSL validation happens when the device creates pipelines.
+- Engine and deck shader functions share one namespace. The bindings check and web export reject duplicate functions. `./stage validate decks/coast dunes` also checks that each planned compute, vertex and fragment entry point exists for all three tiers.
 
 ## Quality and pacing
 

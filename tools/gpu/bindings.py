@@ -13,25 +13,34 @@ PLANS = [ROOT / "engine/plan.blood"]
 SHADERS = ROOT / "engine/shaders"
 
 
-def reachable(extra):
-    source = "\n".join(p.read_text() for p in sorted(SHADERS.glob("*.wgsl")) if p.name != "probe.wgsl")
-    source += "\n" + (ROOT / "engine/scene.wgsl").read_text()
-    source += "\n" + extra
-    # Group 1 is bound per mesh, independently of the pass plan.
-    source = re.sub(r"//[^\n]*", "", source)
-    resources = {name: int(slot) for slot, name in
-                 re.findall(r"@group\(0\)\s*@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)", source)}
+def definitions(source):
+    """One WGSL module contains both engine and deck functions. WGSL has no user overloads."""
+    source = re.sub(r"//[^\n]*|/\*.*?\*/", " ", source, flags=re.S)
     bodies = {}
     for match in re.finditer(r"\bfn\s+(\w+)\s*\(", source):
+        if match[1] in bodies:
+            raise ValueError(f"Duplicate WGSL function {match[1]!r} in the combined shader")
         # A return type can hold attributes but never a brace.
         start = source.index("{", match.end())
         depth, end = 0, start
         while True:
+            if end == len(source):
+                raise ValueError(f"Unclosed WGSL function {match[1]!r}")
             depth += {"{": 1, "}": -1}.get(source[end], 0)
             end += 1
             if depth == 0:
                 break
         bodies[match[1]] = source[match.end():end]
+    return source, bodies
+
+
+def reachable(extra):
+    source = "\n".join(p.read_text() for p in sorted(SHADERS.glob("*.wgsl")) if p.name != "probe.wgsl")
+    source += "\n" + (ROOT / "engine/scene.wgsl").read_text()
+    source, bodies = definitions(source + "\n" + extra)
+    # Group 1 is bound per mesh, independently of the pass plan.
+    resources = {name: int(slot) for slot, name in
+                 re.findall(r"@group\(0\)\s*@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)", source)}
     uses = {}
     for name, body in bodies.items():
         # Skip member names, and locals that shadow a resource.
@@ -79,7 +88,10 @@ def main():
         before = plan.read_text()
         if "p.draw(" not in before and "p.mesh(" not in before and "p.compute(" not in before:
             continue
-        after = update(before, extra)
+        try:
+            after = update(before, extra)
+        except ValueError as exc:
+            raise SystemExit(f"{plan.relative_to(ROOT)}: {exc}") from exc
         if before == after:
             continue
         if args.write:

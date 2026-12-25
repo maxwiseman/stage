@@ -262,7 +262,7 @@ fn canopyCenter() -> vec2f {
     }
     return open/24.;
 }
-fn canopy(p:vec3f, normal:vec3f) -> f32 {
+fn sceneCanopy(p:vec3f, normal:vec3f) -> f32 {
     let amount = scene.padding[2].z;
     if amount<=0. {return 1.;}
     let uv = (p.xz-canopyCenter())/(128.*CELL);
@@ -312,7 +312,7 @@ fn grass4(f:Blade4) -> Surface {
     // Neighbours hide the roots from both the sun and the sky, where there are any.
     let depth = (1.-t*f.shape.y)*f.shape.z;
     let sunlit = quickShadow(f.p+vec3f(0,.02,0))*mix(1.,.22,smoothstep(.15,.98,depth));
-    let open = mix(1.,.30,smoothstep(.10,1.,depth))*canopy(f.p,n);
+    let open = mix(1.,.30,smoothstep(.10,1.,depth))*sceneCanopy(f.p,n);
     let nl = dot(n,l);
     let beam = sunE()*sunlit;
     let bright = f.albedo;
@@ -377,9 +377,9 @@ struct Round {
     if dot(n,ray)>0. {n = -n;}
     let nl = dot(n,sun());
     let beam = sunE()*quickShadow(f.p+n*.04)*(max(nl,0.)+o.extra.y*.8*max(-nl,0.))/PI;
-    let rgb = base*(beam+irradiance(n)*canopy(f.p,n)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
+    let rgb = base*(beam+irradiance(n)*sceneCanopy(f.p,n)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
     let d = far*scene.horizon.w;
-    return vec4f(mix(haze(ray),rgb,exp(-d*sqrt(d))),1.);
+    return vec4f(mix(sceneHaze(ray),rgb,exp(-d*sqrt(d))),1.);
 }
 @vertex fn vs71(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
 @fragment fn fs71(@builtin(position) pos:vec4f) -> @location(0) vec4f {return softened(aroundSharp,pos.xy);}

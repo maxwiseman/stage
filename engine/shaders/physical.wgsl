@@ -274,7 +274,7 @@ fn splitSum(rough:f32, nv:f32) -> vec2f {
     let k = min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y;
     return vec2f(-1.04,1.04)*k+r.zw;
 }
-fn haze(ray:vec3f) -> vec3f {
+fn sceneHaze(ray:vec3f) -> vec3f {
     let flat = max(length(ray.xz),1.e-4);
     // It scatters the sun forwards, so it glows towards the light and stays clear elsewhere.
     let toSun = max(0.,dot(normalize(vec3f(ray.x,.30*flat+max(ray.y,0.),ray.z)),sun()));
@@ -284,13 +284,13 @@ fn aerial(rgb:vec3f, p:vec3f) -> vec3f {
     let ray = p-scene.eye.xyz;
     let d = length(ray)*scene.horizon.w;
     if d<=0. {return rgb;}
-    return mix(haze(ray),rgb,exp(-d*sqrt(d)));
+    return mix(sceneHaze(ray),rgb,exp(-d*sqrt(d)));
 }
 // The same haze in front of the sky: thick along the ground, thin overhead.
 fn veiled(d:vec3f) -> vec3f {
     let through = scene.horizon.w*min(1500.,25./max(d.y,.015));
     if through<=0. {return atmosphere(d);}
-    return mix(haze(d),atmosphere(d),exp(-through*sqrt(through)));
+    return mix(sceneHaze(d),atmosphere(d),exp(-through*sqrt(through)));
 }
 
 // `mirror` is the share of light a level surface reflects, left for the composite to add.
@@ -383,7 +383,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     let cavity = sat(pow(nv+m.ao,exp2(-16.*rough-1.))-1.+m.ao);
     let mirrored = mirroredLight(f.p,normalize(mix(r,n,rough*rough*.5)),rough)*horizon*cavity;
     var spec = mirrored*(f0*ab.x+ab.y)*(1.+f0*(1./max(.2,ab.x+ab.y)-1.));
-    let roof = canopy(f.p,n);
+    let roof = sceneCanopy(f.p,n);
     // The captured surroundings already hide the sky behind trees.
     let veil = mix(1.,roof,select(.7,.25,surrounded()));
     spec *= veil;
