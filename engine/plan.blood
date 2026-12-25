@@ -88,7 +88,7 @@ priv fn layer(mut p: Plan, words: [f32], w: u32, h: u32, translucent: bool) -> b
             if a.len() < head || !(a[head-1] >= 0.0 && a[head-1] <= 96.0) { return false }
             n = head+a[head-1].to_u64()
             if n > a.len() { return false }
-            if op == 3 && (a[3] >= 96.0 || a[4] >= 32.0 || !(a[5] >= 0.0 && a[5] <= 16777216.0 && a[6] >= 0.0 && a[6] <= 16777216.0)) { return false }
+            if op == 3 && (a[3] >= 80.0 || a[4] >= 32.0 || !(a[5] >= 0.0 && a[5] <= 16777216.0 && a[6] >= 0.0 && a[6] <= 16777216.0)) { return false }
             for j in head..n { if !(a[j] >= 0.0 && a[j] < 96.0) { return false } }
         } else if op != 4 { return false }
         for j in 0..n { p.words.push(a[j]) }
@@ -102,6 +102,14 @@ priv fn layer(mut p: Plan, words: [f32], w: u32, h: u32, translucent: bool) -> b
 /// and continuous views run this same plan, including temporal resolve.
 @export("stage_plan")
 pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32], mut out: [f32]) -> u32 {
+    let empty = [0.0f32;1]
+    stage_cached_plan(width,height,quality,density,a,[],mut empty,mut out)
+}
+
+/// Pass the prepared scene and storage retained alongside the targets. Only
+/// keep the record after a successful submission. Empty storage disables reuse.
+@export("stage_cached_plan")
+pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32], scene: [f32], mut saved: [f32], mut out: [f32]) -> u32 {
     if width == 0 || height == 0 || width > 8192 || height > 8192 || out.len() < UNIFORMS { return 0 }
     if !(density >= 0.5 && density <= 1.0) { return 0 }
     let w = std.num.max(1u32,(width.to_f32()*density+0.5).to_u32())
@@ -194,14 +202,23 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         p.target(9,HDR,if overlay { w } else { 1 },if overlay { h } else { 1 })
         let mist = a[55] > 0.0
         p.target(66,HDR,if mist { (w+3)/4 } else { 1 },if mist { (h+3)/4 } else { 1 })
+        let maps = if geometry || grass { WIDE_MAP } else { 0u32 }
+        if maps != 0 {
+            if a[60] > 0.0 { maps |= NEAR_MAP }
+            if real && a[63] > 0.0 { maps |= FAR_MAP }
+            if real && a[65] > 0.0 { maps |= SHADE_GRID }
+        }
+        let reuse = reuse_maps(scene,maps,side,real,mut saved)
         if geometry || grass {
             p.target(81,4,side,side)
             p.target(82,DEPTH,side,side)
-            p.draw(48,81,82,32,0,0,[0, 80])
-            if real { p.draw(59,81,82,33,0,0,[0, 80]) }
+            if (reuse & WIDE_MAP) == 0 {
+                p.draw(48,81,82,32,0,0,[0, 80])
+                if real { p.draw(59,81,82,33,0,0,[0, 80]) }
+            }
             let near = if a[60] > 0.0 { side } else { 1u32 }
             p.target(88,DEPTH,near,near)
-            if near > 1 {
+            if near > 1 && (reuse & NEAR_MAP) == 0 {
                 p.target(87,4,near,near)
                 p.draw(54,87,88,32,0,0,[0, 80])
                 if real { p.draw(62,87,88,33,0,0,[0, 80]) }
@@ -209,7 +226,7 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
             if real {
                 let far = if a[63] > 0.0 { side } else { 1u32 }
                 p.target(89,DEPTH,far,far)
-                if far > 1 {
+                if far > 1 && (reuse & FAR_MAP) == 0 {
                     p.draw(60,81,89,32,0,0,[0, 80])
                     p.draw(63,81,89,33,0,0,[0, 80])
                 }
@@ -219,7 +236,7 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         if real {
             let canopy = if a[65] > 0.0 && (geometry || grass) { 128u32 } else { 1u32 }
             p.target(97,HDR,canopy,canopy)
-            if canopy > 1 { p.draw(74,97,0,0,3,1,[0, 31, 80, 82, 88, 89]) }
+            if canopy > 1 && (reuse & SHADE_GRID) == 0 { p.draw(74,97,0,0,3,1,[0, 31, 80, 82, 88, 89]) }
         }
         // A panorama of what stands around the subject, and two blurred copies for rougher surfaces.
         let around = if real && geometry && a[66] > 0.0 { if quality < 0.5 { 256u32 } else { 512u32 } } else { 1u32 }

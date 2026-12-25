@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -52,7 +53,7 @@ def swatch():
             + header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
 
 
-def check_frame(path, top, shift=0, markers=None):
+def pixels(path):
     # Read the same uncompressed 24-bit BMP on both hosts. Rows may be top-down.
     with tempfile.TemporaryDirectory() as temp:
         bmp = Path(temp) / "frame.bmp"
@@ -70,10 +71,23 @@ def check_frame(path, top, shift=0, markers=None):
     if (width, abs(height), bits, compression) != (1920, 1080, 24, 0):
         raise SystemExit(f"{path}: unexpected BMP layout")
 
+    stride = width * 3
+    data = data[offset:offset + stride * abs(height)]
+    if height > 0:
+        data = b"".join(data[i:i+stride] for i in range(len(data)-stride, -1, -stride))
+    return data
+
+
+def pixel(data, x, y):
+    start = (y * 1920 + x) * 3
+    return tuple(data[start:start + 3][::-1])
+
+
+def check_frame(path, top, shift=0, markers=None):
+    data = pixels(path)
+
     def expect(x, y, expected, tolerance=45):
-        row = y if height < 0 else height - y - 1
-        start = offset + (row * width + x) * 3
-        rgb = tuple(data[start:start + 3][::-1])
+        rgb = pixel(data, x, y)
         if any(abs(actual - target) > tolerance for actual, target in zip(rgb, expected)):
             raise SystemExit(f"{path}: pixel ({x}, {y}) expected near {expected}, got {rgb}")
 
@@ -90,7 +104,29 @@ def check_frame(path, top, shift=0, markers=None):
     if markers is not None:
         for x, level in zip((850, 1070), markers):
             expect(x, 190, (level,) * 3, tolerance=1)
-    return data[offset:offset + width * abs(height) * 3]
+    return data
+
+
+def check_shadows(out):
+    # Each new pose must redraw the shadow, then reuse it for the other samples.
+    for cache in ("0", "1"):
+        steps = (f"go stop, wait 2, snap {out}/stop-{cache}.png, use brake, wait 1, "
+                 f"snap {out}/brake-{cache}.png, wait 3")
+        run = subprocess.run(
+            ["./stage", "shot", "decks/inertia", out / f"landing-{cache}.png", steps],
+            env=dict(os.environ, STAGE_SHADOW_CACHE=cache, STAGE_SHADOW_STATS="1", STAGE_SHOT_SAMPLES="3"),
+            capture_output=True, text=True)
+        log = run.stdout + run.stderr
+        if run.returncode or "stage: WebGPU rendered" not in log or "slide trapped" in log:
+            raise SystemExit(log)
+        if cache == "1":
+            masks = re.findall(r"shadows active=(\d+) reused=(\d+)", log)
+            if masks != [("1", "0"), ("1", "1"), ("1", "1")] * 3:
+                raise SystemExit(f"Unexpected shadow reuse across poses\n{log}")
+    for frame in ("stop", "brake", "landing"):
+        if pixels(out / f"{frame}-0.png") != pixels(out / f"{frame}-1.png"):
+            raise SystemExit(f"Cached shadows changed the {frame} picture")
+    print("Shadow cache matched a full redraw through braking and landing.")
 
 
 def check_motion(deck, out):
@@ -141,6 +177,7 @@ def render(out):
     check_frame(out / "right.png", (0, 255, 0), -240)
     check_frame(out / "center.png", (0, 255, 0))
     check_motion(deck, out)
+    check_shadows(out)
     print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps, camera shifts and motion history.")
 
 

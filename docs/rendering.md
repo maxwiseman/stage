@@ -37,6 +37,10 @@ With `shutter: 0`, the renderer fades out temporal antialiasing as motion approa
 
 Models and meshes cast sun shadows by default. Set `casts: false` on a model or its material to omit it from the shadow map. It can still receive shadows if shaded. The map covers the area around `World.focus` set by `reach`. A larger reach spreads the same pixels over more ground, so thin or distant details can disappear. Point lamps add light without casting shadows.
 
+The [shadow cache](../engine/shadows.blood) checks each map separately against the last submission to its actual depth texture. It compares the projection, resolution and visible casters in light space, including their transforms, masks and animated wind. Camera movement alone can reuse the maps. A change outside the near map can still require a new wide or far map. Different scenes, reloaded model textures and failed submissions invalidate reuse. Native previews have their own scratch textures.
+
+To diagnose a stale shadow, repeat the same `./stage shot` with `STAGE_SHADOW_CACHE=0`. On native builds `STAGE_SHADOW_STATS=1` prints active and reused masks per view. Bits 1, 2, 4 and 8 represent wide, near, far and canopy. On macOS `STAGE_SHOT_TIMING=1` measures each batch of render samples through readback, excluding PNG encoding. Warm up with a first `snap` before comparing matching poses. The browser adapter exposes the same masks in `gpu.shadowStats` and accepts `gpu.shadowCache = false`.
+
 [History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. For a stationary floor you reposition under the camera each frame, set `recentered: true` on its material. This excludes horizontal recentering from motion vectors. `Space.lawn` and `Space.meadow` do that automatically. Leave the default on moving platforms. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
 ## Lighting assets

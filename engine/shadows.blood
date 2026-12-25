@@ -1,0 +1,101 @@
+/// Each scratch texture set owns one record of what was last drawn into it.
+/// Compare the actual casters, not the whole picture. A change to a caption,
+/// camera or another cascade should not redraw a depth map.
+namespace stage_engine
+
+const WIDE_MAP: u32 = 1
+const NEAR_MAP: u32 = 2
+const FAR_MAP: u32 = 4
+const SHADE_GRID: u32 = 8
+priv const CACHE_HEADER: u64 = 32
+
+/// Store exact dependencies in a separate stream for each map, in draw order.
+/// The first word of each stream is its length, including that word itself.
+priv fn same_casters(scene: [f32], outside: u32, mut saved: [f32]) -> bool {
+    let cursor = 1u64
+    let same = true
+    let i = HEADER
+    while i < scene.len() {
+        let at = i
+        i += STRIDE
+        let flags = scene[at+19].to_u32()
+        if (flags & (NO_CAST | outside)) != 0 { continue }
+        for j in 0..12u64 {
+            let v = scene[at+j]
+            if v != saved[cursor] { same = false }
+            saved[cursor] = v
+            cursor += 1
+        }
+        // Mesh key, alpha map and cutoff. Animated casters also depend on wind and time.
+        let sway = scene[at+41]*scene[73]
+        for v in [scene[at+24],scene[at+25],scene[at+23],(flags & MASKED).to_f32(),sway,if sway > 0.0 { scene[54] } else { 0.0 }] {
+            if v != saved[cursor] { same = false }
+            saved[cursor] = v
+            cursor += 1
+        }
+    }
+    same = same && saved[0] == cursor.to_f32()
+    saved[0] = cursor.to_f32()
+    same
+}
+
+/// `saved` is zeroed when the backing textures or the scene's assets change.
+/// Two floats per input float allow four independent 18-word caster streams.
+fn reuse_maps(scene: [f32], active: u32, side: u32, real: bool, mut saved: [f32]) -> u32 {
+    if saved.len() < 2*scene.len() || scene.len() < HEADER || (scene.len()-HEADER)%STRIDE != 0 {
+        if saved.len() > 0 { saved[0] = 0.0 }
+        return 0
+    }
+    let prior = saved[0].to_u32()
+    let keep = prior & active
+    let light = [side.to_f32(),if real { 1.0 } else { 0.0 },scene[16],scene[17],scene[18],
+        scene[36],scene[37],scene[38],scene[39],scene[55],scene[40],scene[41],scene[42],scene[44],scene[45],scene[46]]
+    for i in 0..16u64 {
+        if light[i] != saved[2+i] { keep = 0 }
+        saved[2+i] = light[i]
+    }
+    let size = (saved.len()-CACHE_HEADER)/4
+    for k in 0..3u64 {
+        let bit = 1u32 << k.to_u32()
+        let start = CACHE_HEADER+k*size
+        if (active & bit) != 0 && !same_casters(scene,bit * OUTSIDE_WIDE,mut saved[start..start+size]) {
+            keep &= ~bit
+        }
+    }
+    // The canopy samples all enabled cascades, including a change to their number.
+    if (keep & 7) != (active & 7) || (prior & 7) != (active & 7) { keep &= ~SHADE_GRID }
+    saved[0] = active.to_f32()
+    saved[1] = keep.to_f32()
+    keep
+}
+
+test "shadow reuse follows caster membership, lighting, wind and map resolution" {
+    let scene = [0.0f32;296]
+    let saved = [0.0f32;592]
+    // The first caster is only in the far cascade. The second never casts.
+    scene[208+19] = 768.0
+    scene[252+19] = 1.0
+    assert reuse_maps(scene,15,1024,true,mut saved) == 0
+    scene[0] = 5.0
+    scene[54] = 1.0
+    scene[252+9] = 3.0
+    assert reuse_maps(scene,15,1024,true,mut saved) == 15
+    scene[208+9] = 2.0
+    assert reuse_maps(scene,15,1024,true,mut saved) == 3
+    scene[208+19] = 64.0
+    scene[208+41] = 1.0
+    scene[73] = 0.5
+    assert reuse_maps(scene,15,1024,true,mut saved) == 0
+    scene[54] += 0.1
+    assert reuse_maps(scene,15,1024,true,mut saved) == 0
+    assert reuse_maps(scene,15,1024,true,mut saved) == 15
+    scene[208+23] = 0.5
+    assert reuse_maps(scene,15,1024,true,mut saved) == 0
+    scene[16] = 1.0
+    assert reuse_maps(scene,15,1024,true,mut saved) == 0
+    assert reuse_maps(scene,15,2048,true,mut saved) == 0
+    assert reuse_maps(scene,9,2048,true,mut saved) == 1
+    assert reuse_maps(scene,15,2048,true,mut saved) == 1
+    assert reuse_maps(scene,0,2048,true,mut saved) == 0
+    assert reuse_maps(scene,15,2048,true,mut saved) == 0
+}

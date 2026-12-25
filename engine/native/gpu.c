@@ -39,6 +39,12 @@ typedef struct {
     double drawn;
 } History;
 
+typedef struct {
+    float *words;
+    size_t capacity;
+    uint64_t assets;
+} ShadowCache;
+
 struct StageGPU {
     WGPUInstance instance;
     WGPUAdapter adapter;
@@ -55,6 +61,9 @@ struct StageGPU {
     // A small preview should never evict the audience's full-size targets.
     // Only two scratch sets, regardless of how many views have been seen.
     Image assets[SLOTS], full[SLOTS], small[SLOTS], *images, outputs[VIEWS];
+    ShadowCache shadows[2];
+    uint64_t scene_revision;
+    bool cache_shadows, shadow_stats;
     History history[VIEWS];
     stage_engine_Budget budget;
     uint64_t epoch;
@@ -95,6 +104,7 @@ static void drop_image(Image *i) {
 void stage_gpu_free(StageGPU *g) {
     if (!g) return;
     if (g->device) wgpuDevicePoll(g->device, true, NULL);
+    for (int i = 0; i < 2; i++) free(g->shadows[i].words);
     for (int i = 0; i < SLOTS; i++) {
         drop_image(&g->assets[i]);
         drop_image(&g->full[i]);
@@ -131,6 +141,9 @@ void stage_gpu_free(StageGPU *g) {
 StageGPU *stage_gpu_create(const char *wgsl) {
     StageGPU *g = calloc(1, sizeof *g);
     if (!g) return NULL;
+    const char *cache = getenv("STAGE_SHADOW_CACHE");
+    g->cache_shadows = !cache || strcmp(cache, "0");
+    g->shadow_stats = getenv("STAGE_SHADOW_STATS") != NULL;
 #ifdef __linux__
     // The scene shaders load depth textures. wgpu's GLES backend cannot
     // translate that operation. Keep EGL for the separate 2D shader adapter.
@@ -469,10 +482,27 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
                              const float *args, unsigned count) {
     if (!g || g->failed || slot >= VIEWS) return NULL;
     float plan[2048];
-    unsigned size = stage_plan(w, h, quality, density, args, count, plan, 2048);
+    bool small = w*h <= 960*540;
+    ShadowCache *cache = &g->shadows[small];
+    StageScene *s = g->scene;
+    unsigned size;
+    if (s && g->cache_shadows) {
+        if (cache->capacity < 2*s->used) {
+            size_t capacity = 2*s->capacity;
+            float *words = calloc(capacity, sizeof *words);
+            if (!words) return NULL;
+            free(cache->words);
+            *cache = (ShadowCache){ .words=words, .capacity=capacity };
+        }
+        if (cache->assets != s->revision) cache->words[0] = 0;
+        // Only a submitted frame can publish its new shadow contents.
+        cache->assets = 0;
+        size = stage_cached_plan(w,h,quality,density,args,count,s->data,s->used,
+                                 cache->words,cache->capacity,plan,2048);
+    } else size = stage_plan(w, h, quality, density, args, count, plan, 2048);
     if (size <= UNIFORMS || size > 2048) return NULL;
     wgpuDevicePoll(g->device, false, NULL);
-    Image *set = w*h <= 960*540 ? g->small : g->full;
+    Image *set = small ? g->small : g->full;
     if (g->images != set) {
         g->images = set;
         g->epoch++;
@@ -558,6 +588,11 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
     wgpuCommandEncoderRelease(e);
     wgpuQueueSubmit(g->queue, 1, &commands);
     wgpuCommandBufferRelease(commands);
+    if (s && g->cache_shadows && !g->failed) {
+        cache->assets = s->revision;
+        if (g->shadow_stats)
+            fprintf(stderr,"stage: shadows active=%u reused=%u\n",(unsigned)cache->words[0],(unsigned)cache->words[1]);
+    }
     return g->failed ? NULL : g->outputs[slot].texture;
 fail:
     if (pass) end_draw(pass);

@@ -30,7 +30,7 @@ struct StageScene {
     bool physical;
     float *parts, *data;
     size_t length, capacity, used;
-    uint64_t draw;
+    uint64_t draw, revision;
     float *previous[VIEWS];
     size_t allocated[VIEWS];
 };
@@ -135,6 +135,8 @@ static MapImage *find_map(StageScene *s, int32_t key) {
 WGPUTexture stage_scene_image(StageScene *s, int32_t key, unsigned w, unsigned h, const void *pixels, unsigned flags) {
     if (!w || !h || w>8192 || h>8192) return NULL;
     StageGPU *g=s->gpu;
+    // Negative keys are model textures. Their alpha can change a shadow.
+    if (key<0) s->revision=++g->scene_revision;
     MapImage *t=find_map(s,key);
     if (!t) {
         t=calloc(1,sizeof *t);
@@ -197,6 +199,7 @@ StageScene *stage_scene_create(StageGPU *g, const void *data, size_t n, StageDec
     StageScene *s=calloc(1,sizeof *s);
     if (!s) return NULL;
     s->gpu=g;
+    s->revision=++g->scene_revision;
     float panel[]={-.5,.5,0,0, 0,0,1,0, 1,1,1,1, -.5,-.5,0,0, 0,0,1,1, 1,1,1,1,
                    .5,-.5,0,1, 0,0,1,1, 1,1,1,1, .5,.5,0,1, 0,0,1,0, 1,1,1,1};
     uint32_t white=0xffffffff, flat=0xffff8080;

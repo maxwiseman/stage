@@ -74,6 +74,7 @@ export class Scene {
     this.maps.delete(id);
   }
   bitmap(id, w, h, pixels, flags = 10) {
+    if (id < 0) this.gpu.shadowRecord = null;
     let t = this.maps.get(id);
     if (!t || t.texture.width !== w || t.texture.height !== h) {
       if (t) this.forgetBitmap(id);

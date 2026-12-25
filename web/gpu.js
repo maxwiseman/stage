@@ -196,7 +196,17 @@ export class StageGPU {
   }
   render(w, h, quality, density, stream, length, measure = false) {
     const {e, device, resources} = this;
-    const size = e.stage_plan(w, h, quality, density, stream, length, this.output, 2048);
+    let size, record;
+    if (length > 1 && this.scene && this.shadowCache !== false) {
+      const scene = this.scene;
+      scene.reserve("shadows", scene.size * 8);
+      record = scene.shadows;
+      if (this.shadowRecord !== record) new Float32Array(e.memory.buffer, record.ptr, 1)[0] = 0;
+      size = e.stage_cached_plan(w, h, quality, density, stream, length,
+        scene.output.ptr, scene.size, record.ptr, record.capacity / 4, this.output, 2048);
+    } else size = e.stage_plan(w, h, quality, density, stream, length, this.output, 2048);
+    // A failed draw or a different scene must not inherit the last depth maps.
+    this.shadowRecord = null;
     if (size <= UNIFORMS || size > 2048) throw Error("Invalid GPU plan");
     const a = new Float32Array(e.memory.buffer, this.output, size);
     if (length>1 && resources[30] !== this.filters[a[30]]) {
@@ -291,6 +301,8 @@ export class StageGPU {
       encoder.copyBufferToBuffer(this.resolve, 0, this.readback, 0, 16);
     }
     device.queue.submit([encoder.finish()]);
+    this.shadowRecord = record;
+    this.shadowStats = record ? new Float32Array(e.memory.buffer, record.ptr, 2) : undefined;
   }
   tune(load) {
     this.e.stage_budget(this.budget, load, (this.width || 0)*(this.height || 0), this.cost ?? 1);

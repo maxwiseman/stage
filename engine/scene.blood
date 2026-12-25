@@ -2,15 +2,15 @@
 /// matrices or materials. A row is eleven vec4s, directly usable as WGSL storage.
 namespace stage_engine
 
-priv const HEADER: u64 = 208
-priv const STRIDE: u64 = 44
+const HEADER: u64 = 208
+const STRIDE: u64 = 44
 priv const PART: u64 = 48
 // Row flags. The first six belong to the SDK. Masked surfaces need their
 // texture in a shadow pass, and each shadow map skips what lies outside it.
-priv const NO_CAST: u32 = 1
+const NO_CAST: u32 = 1
 priv const LAWN: u32 = 16
-priv const MASKED: u32 = 64
-priv const OUTSIDE_WIDE: u32 = 256
+const MASKED: u32 = 64
+const OUTSIDE_WIDE: u32 = 256
 priv const OUTSIDE_NEAR: u32 = 512
 priv const OUTSIDE_FAR: u32 = 1024
 priv const RECENTERED: u32 = 4096
