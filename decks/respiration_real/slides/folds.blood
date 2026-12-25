@@ -13,7 +13,7 @@ fn folds_slide() -> stage.Slide<State> {
         """ }
 }
 fn folds_tick(mut st: State, in: stage.Input, begin: bool) {}
-fn folds_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, 0.50, 0.0), 22.5, -0.20, 0.14, 0.0, 24.0, 30.0) }
+fn folds_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, 0.50, 0.0), 22.5, -0.20, 0.14, 0.0, 3.0, 3.0) }
 fn folds_set(st: State, mut s: stage.Space) {}
 fn folds_words(mut st: State, mut g: stage.Gfx) {
     headline(st, mut g, "Folds make room", 104.0)

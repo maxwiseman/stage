@@ -21,7 +21,7 @@ fn when_tick(mut st: State, in: stage.Input, begin: bool) {
 }
 /// Once the answer is out, days go by in sixteen seconds each.
 fn when_hour(w: When) -> f32 { 16.4 + w.t * 1.5 }
-fn when_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(-0.02, 0.32, 0.0), 2.25, 0.16, 0.08, 0.42, 24.0, 60.0) }
+fn when_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(-0.02, 0.32, 0.0), 2.25, 0.16, 0.08, 0.42, 0.46, 0.44) }
 fn when_set(st: State, mut s: stage.Space) {
     let w = st.when
     if w.pick == 0 { return }

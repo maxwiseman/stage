@@ -21,8 +21,24 @@ fn lighting(mode: u32, mut g: stage.Gfx) {
     }
 }
 
+// The red edge at depth 6 should be sharp directly and through the pane
+// over its upper half. The white edge at depth 18 should remain soft.
+fn lens_probe(mut g: stage.Gfx) {
+    let cam = stage.Camera { eye: stage.v3(0.0, 0.0, 6.0), at: math.Vec3.ZERO, fov: 45.0, blur: 60.0 }
+    let world = stage.World { probe: .Some(stage.Probe { index: 0 }) }
+    g.scene(g.full(), cam.focus_range(3.0, 6.5), world) { mut scene =>
+        let paint = stage.Mat { color: stage.BLACK, casts: false, shaded: false }
+        scene.block(stage.v3(0.0, 0.0, -13.0), stage.v3(32.0, 20.0, 0.1), 0.0, paint)
+        scene.block(stage.v3(6.0, 0.0, -12.0), stage.v3(4.0, 8.0, 0.1), 0.0, stage.Mat { color: stage.WHITE, ..paint })
+        scene.block(stage.v3(-0.5, 0.0, 0.0), stage.v3(1.0, 2.0, 0.1), 0.0, stage.Mat { color: stage.rgb(0xff0000), ..paint })
+        scene.block(stage.v3(0.0, 0.6, 2.0), stage.v3(3.0, 1.2, 0.02), 0.0,
+            stage.Mat { color: stage.WHITE, rough: 0.02, casts: false, inside: stage.Inside { glass: 1.0 } })
+    }
+}
+
 fn picture(mut s: State, mut g: stage.Gfx) {
-    for digit in 4u32..9u32 { if g.in.hit(.Digit(digit)) { s.roof = digit } }
+    for digit in 4u32..=9u32 { if g.in.hit(.Digit(digit)) { s.roof = digit } }
+    if s.roof == 9 { return lens_probe(mut g) }
     if s.roof != 0 { return lighting(s.roof, mut g) }
     if g.in.hit(.Digit(1)) { s.shift = 0.25 }
     if g.in.hit(.Digit(2)) { s.shift = -0.25 }

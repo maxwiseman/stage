@@ -50,7 +50,7 @@ fn on_ring(turn: f32) -> math.Vec3 { stage.v3(sin(turn * stage.TAU) * RING_R, co
 /// How far around the ring the molecule is.
 fn krebs_turn(t: f32) -> f32 { if t < 2.4 { 0.0 } else { 1.0 * stage.span(t, 2.4, 4.6) } }
 fn krebs_at() -> math.Vec3 { stage.v3(2000.0, MATRIX, 0.0) }
-fn krebs_shot(st: State, g: stage.Gfx) -> stage.Shot { view(krebs_at(), 17.0, 0.06, 0.10, 0.40, 24.0, 100.0) }
+fn krebs_shot(st: State, g: stage.Gfx) -> stage.Shot { view(krebs_at(), 17.0, 0.06, 0.10, 0.40, 1.0, 1.6) }
 fn krebs_set(st: State, mut s: stage.Space) {
     let k = st.krebs
     let p = krebs_at()

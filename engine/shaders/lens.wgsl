@@ -4,9 +4,16 @@
 @group(0) @binding(109) var bokeh: texture_2d<f32>; // Light, how much of it to use
 
 fn wideOpen() -> bool {return view.data[8].y>6. && view.data[5].y<.5;}
+// Measure defocus from the nearer edge of the subject. A zero radius
+// gives the ordinary single-plane lens. Depth is stored as its reciprocal.
+fn defocus(nearness:f32) -> f32 {
+    let z = abs(nearness);
+    let d = 1.-view.data[8].z*z;
+    return sign(d)*max(0.,abs(d)-view.data[6].z*z);
+}
 // Negative in front of the focus. In display pixels.
 fn discRadius(nearness:f32) -> f32 {
-    let r = (1.-view.data[8].z*abs(nearness))*view.data[8].y*filmSize().y/2160.;
+    let r = defocus(nearness)*view.data[8].y*filmSize().y/2160.;
     let most = filmSize().y/18.;
     return clamp(r,-most,most);
 }
@@ -14,16 +21,34 @@ fn discRadius(nearness:f32) -> f32 {
 @fragment fn fs84(@builtin(position) pos:vec4f) -> @location(0) vec4f {
     let limit = vec2i(filmSize())-1;
     let p = vec2i(pos.xy)*2;
-    var sum = vec4f(0.);
+    var sum = vec3f(0.);
+    var focused = false;
     var weight = 0.;
+    var soft = vec4f(0.);
+    var coverage = 0.;
     for (var i=0;i<4;i++) {
-        let s = textureLoad(film,clamp(p+vec2i(i&1,i>>1u),vec2i(0),limit),0);
+        let at = p+vec2i(i&1,i>>1u);
+        let s = textureLoad(film,clamp(at,vec2i(0),limit),0);
         // Single hot pixels would flicker as whole discs.
         let w = 1./(1.+.12*energy(s.rgb));
-        sum += vec4f(s.rgb,discRadius(s.a)*.5)*w;
+        let tap = vec4f(s.rgb,discRadius(s.a)*.5);
+        sum += tap.rgb*w;
+        focused = focused || abs(tap.a)<.25;
         weight += w;
+        // The sharp silhouette comes from the full-size image. Check the
+        // two neighbours outside this 2x2 group too, since antialiasing
+        // carries colour across the edge by a pixel.
+        let dx = vec2i(select(-1,1,(i&1)==1),0);
+        let dy = vec2i(0,select(-1,1,i>=2));
+        let rx = discRadius(textureLoad(film,clamp(at+dx,vec2i(0),limit),0).a);
+        let ry = discRadius(textureLoad(film,clamp(at+dy,vec2i(0),limit),0).a);
+        let clear = tap.a>0. && min(abs(rx),abs(ry))<.5;
+        let m = select(w*smoothstep(.25,1.,abs(tap.a)),0.,clear);
+        soft += tap*m;
+        coverage += m;
     }
-    return sum/weight;
+    if coverage>0. && (!focused || soft.a<0.) {return soft/coverage;}
+    return vec4f(sum/weight,0.);
 }
 @vertex fn vs85(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
 @fragment fn fs85(@builtin(position) pos:vec4f) -> @location(0) vec4f {
@@ -39,7 +64,7 @@ fn discRadius(nearness:f32) -> f32 {
         let near = -textureSampleLevel(halfLens,linearClamp,uv+vec2f(cos(a),sin(a))*r/size,0.).a;
         if near>r*.8 {reach = max(reach,near);}
     }
-    if reach<.4 {return vec4f(here.rgb,0.);}
+    if reach<.4 {return vec4f(0.,0.,0.,-1.);}
     let count = select(96,56,view.viewport.w<1.5);
     let gap = max(.75,.9*reach/sqrt(f32(count)));
     var sum = here.rgb;
@@ -48,11 +73,14 @@ fn discRadius(nearness:f32) -> f32 {
     for (var i=0;i<count;i++) {
         let r = reach*sqrt((f32(i)+.5)/f32(count));
         let a = f32(i)*2.39996+.6;
-        let tap = textureSampleLevel(halfLens,linearClamp,uv+vec2f(cos(a),sin(a))*r/size,0.);
+        // Interpolating the radius with the colour gives an in-focus edge
+        // half its neighbour's disc and spreads it into the background.
+        let q = vec2i(pos.xy+vec2f(cos(a),sin(a))*r);
+        let tap = textureLoad(halfLens,clamp(q,vec2i(0),vec2i(size)-1),0);
         // What lies behind must not bleed over a sharp edge in front of it.
         var disc = abs(tap.a);
         if tap.a>here.a {disc = min(disc,2.*abs(here.a));}
-        let m = smoothstep(r-gap,r+gap,disc);
+        let m = smoothstep(max(0.,r-gap),r+gap,disc);
         sum += mix(sum/total,tap.rgb,m);
         total += 1.;
         if tap.a<here.a-.5 && tap.a<0. {front += m;}
@@ -64,5 +92,9 @@ fn openLens(uv:vec2f, sharp:vec3f, nearness:f32) -> vec3f {
     let t = .75/vec2f(textureDimensions(bokeh));
     let wide = .25*(textureSampleLevel(bokeh,linearClamp,uv+t,0.)+textureSampleLevel(bokeh,linearClamp,uv-t,0.)+
         textureSampleLevel(bokeh,linearClamp,uv+vec2f(t.x,-t.y),0.)+textureSampleLevel(bokeh,linearClamp,uv+vec2f(-t.x,t.y),0.));
-    return mix(sharp,wide.rgb,max(wide.a,smoothstep(.5,2.4,abs(discRadius(nearness)))));
+    // Negative alpha is the fraction of the filter occupied by sharp
+    // pixels. Renormalize the remaining background instead of smearing them.
+    let weight = 1.+min(wide.a,0.);
+    if weight<.001 {return sharp;}
+    return mix(sharp,wide.rgb/weight,max(wide.a,smoothstep(.5,2.4,abs(discRadius(nearness)))));
 }

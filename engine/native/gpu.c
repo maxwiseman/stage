@@ -14,7 +14,7 @@
 #endif
 #include <zlib.h>
 
-enum { SLOTS = 110, PASSES = 90, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
+enum { SLOTS = 110, PASSES = 90, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 68 };
 typedef struct {
     WGPUTexture texture;
     WGPUTextureView view;
@@ -519,7 +519,7 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
             if (g->assets[i].texture) continue;
             if (!target(g,&g->images[i],2,1,1)) return NULL;
         }
-        unsigned taps = plan[30];
+        unsigned taps = plan[41];
         if (taps > 8 || !g->filters[taps]) return NULL;
         if (g->ground != g->filters[taps]) {
             g->ground = g->filters[taps];

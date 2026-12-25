@@ -11,7 +11,7 @@ fn title_slide() -> stage.Slide<State> {
         """ }
 }
 fn title_tick(mut st: State, in: stage.Input, begin: bool) {}
-fn title_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(-0.02, 0.30, 0.0), 2.25, -0.36, 0.12, 0.44, 24.0, 60.0) }
+fn title_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(-0.02, 0.30, 0.0), 2.25, -0.36, 0.12, 0.44, 0.30, 0.42) }
 fn title_set(st: State, mut s: stage.Space) {}
 fn title_words(mut st: State, mut g: stage.Gfx) {
     scrim(st, mut g)

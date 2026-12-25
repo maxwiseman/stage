@@ -28,10 +28,12 @@ fn door(depth: u32) -> math.Vec3 { if depth == 0 { stage.v3(0.21, 0.42, 0.17) } 
 /// The colour of the thing being entered.
 fn tone_of(depth: u32) -> stage.Color { if depth == 1 { stage.rgb(0x35702b) } else { stage.rgb(0xb8402a) } }
 
-/// A long lens `dist` from a point.
-fn view(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, shift: f32, fov: f32 = 24.0, blur: f32 = 2.0) -> stage.Shot {
-    let cam = stage.orbit(at, dist, yaw, pitch, fov)
-    stage.Shot { cam: stage.Camera { shift, blur, ..cam }, focus: at, reach: dist * 0.42 }
+/// Allow for the full depth of the moving subject on both sides of the aim point.
+/// Front extends towards the camera, back away from it, in world units.
+fn view(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, shift: f32, front: f32, back: f32) -> stage.Shot {
+    let lens = stage.Camera { shift, blur: 42.0, ..stage.orbit(at, dist, yaw, pitch, 24.0) }
+    let cam = lens.focus_range(dist - front, dist + back)
+    stage.Shot { cam, focus: at, reach: dist * 0.42 }
 }
 /// The captured skies. The first seven are real, and `light_at` picks from them. In the last two, the fluid inside a
 /// cell and a mitochondrion glows from above. All have their sun in one column.

@@ -20,7 +20,25 @@
 }
 @vertex fn vs86(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
 @fragment fn fs86(@builtin(position) pos:vec4f) -> @location(0) vec4f {
-    let uv = pos.xy*8./view.viewport.xy;
+    let size = ceil(view.viewport.xy/8.);
+    if pos.x>=size.x {
+        // Keep the weighted sum through bilinear filtering. A sharp bead
+        // contributes neither colour nor weight to the background behind it.
+        let center = (pos.xy-vec2f(size.x,0.))/size;
+        let limit = vec2i(view.viewport.xy)-1;
+        let reach = min(24.,view.data[8].y*.5);
+        var light = vec4f(0.);
+        for (var i=0;i<64;i++) {
+            let r = reach*sqrt((f32(i)+.5)/64.);
+            let a = f32(i)*2.39996;
+            let q = center+vec2f(cos(a),sin(a))*r/1080.*view.viewport.y/view.viewport.xy;
+            let tap = textureLoad(behind,clamp(vec2i(q*view.viewport.xy),vec2i(0),limit),0);
+            let radius = abs(discRadius(tap.a))*1080./filmSize().y;
+            light += vec4f(tap.rgb,1.)*smoothstep(r*.5,r*1.2,radius);
+        }
+        return light;
+    }
+    let uv = pos.xy/size;
     let t = 8./view.viewport.xy;
     var sum = vec4f(0.);
     for (var y=-2;y<=2;y++) { for (var x=-2;x<=2;x++) {
@@ -54,11 +72,20 @@ fn pixelOf(p:vec3f) -> vec3f {
 fn inFrame(p:vec3f) -> bool {return p.z>.01 && all(p.xy>=vec2f(0.)) && all(p.xy<view.viewport.xy);}
 fn seenThrough(uv:vec2f, rough:f32) -> vec3f {
     let sharp = textureSampleLevel(behind,linearClamp,uv,0.);
-    // The glass itself is what the lens focuses on, so blur what lies behind it here.
-    var soft = smoothstep(.06,.45,rough);
-    if wideOpen() {soft = max(soft,smoothstep(1.5,14.,abs(discRadius(sharp.a))*1080./filmSize().y));}
-    if soft<=0. {return sharp.rgb;}
-    return mix(sharp.rgb,textureSampleLevel(behindSoft,linearClamp,uv,0.).rgb,soft);
+    // Clamp within each tile so filtering never crosses the seam.
+    let size = ceil(view.viewport.xy/8.);
+    let p = clamp(uv*size,vec2f(.5),size-.5)/vec2f(textureDimensions(behindSoft));
+    var light = sharp.rgb;
+    if wideOpen() {
+        let radius = abs(discRadius(sharp.a))*1080./filmSize().y;
+        if radius>1. {
+            let bg = textureSampleLevel(behindSoft,linearClamp,p+vec2f(.5,0.),0.);
+            if bg.a>.001 {light = mix(light,bg.rgb/bg.a,smoothstep(1.,5.,radius));}
+        }
+    }
+    let frost = smoothstep(.06,.45,rough);
+    if frost<=0. {return light;}
+    return mix(light,textureSampleLevel(behindSoft,linearClamp,p,0.).rgb,frost);
 }
 // Follow a ray that has left the glass until the picture hides it.
 fn onward(start:vec3f, r:vec3f, first:f32, rough:f32, turn:f32) -> vec3f {

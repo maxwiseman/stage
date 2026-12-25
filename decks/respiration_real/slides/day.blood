@@ -28,7 +28,7 @@ fn making(hour: f32) -> f32 {
     10.5 * light / (light + 0.38)
 }
 fn burning(hour: f32) -> f32 { 1.9 + 0.55 * sin((hour - 9.0) / 12.0 * stage.TAU * 0.5) }
-fn day_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.42, 0.0), 2.35, 0.0, 0.05, 0.30, 24.0, 60.0) }
+fn day_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.42, 0.0), 2.35, 0.0, 0.05, 0.30, 0.30, 0.44) }
 /// Which way a gas goes, and how much of it: the difference between the two processes, from -1 to 1.
 fn day_net(hour: f32) -> f32 {
     let net = making(hour) - burning(hour)

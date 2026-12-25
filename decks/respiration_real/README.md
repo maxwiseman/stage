@@ -30,7 +30,7 @@ There are three depths, 1000 apart along x, and the camera dives from one to the
 All of these are settings described in [the rendering guide](../../docs/rendering.md#photoreal-scenes).
 
 - **Light goes into things.** `Inside.soak` lets it pass through leaves, membranes and proteins, `glass` bends the view through the tank, the jars and the vacuole, and `wet` darkens the soil as the water rises.
-- **A macro lens.** `Camera.blur` between 24 and 115 throws the background out of focus and makes small things look small.
+- **A macro lens.** Each shot gives `view` the depth of the subject in front of and behind the aim point, including its movement. `Camera.focus_range` keeps that whole interval sharp. A blur of 42 softens the background beyond it.
 - **Light from two sides.** The painted light in the cell and the mitochondrion is colored where the camera looks and plain behind the camera, so the background has a mood and the subject keeps its own colors.
 
 ## Credits

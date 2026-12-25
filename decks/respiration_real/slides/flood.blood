@@ -32,7 +32,7 @@ fn flood_tick(mut st: State, in: stage.Input, begin: bool) {
     f.fed += in.dt * stage.mix(1.0, 0.25, smooth(f.level))
     st.flood = f
 }
-fn flood_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.27, 0.10), 2.0, -0.10, 0.07, 0.46, 24.0, 60.0) }
+fn flood_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(0.0, 0.27, 0.10), 2.0, -0.10, 0.07, 0.46, 0.25, 0.56) }
 fn flood_set(st: State, mut s: stage.Space) {
     let f = st.flood
     let line = water_y(f.level)

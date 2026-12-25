@@ -281,7 +281,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
 
 test "recentered ground keeps world motion separate from camera motion" {
     // A single MESH, first at the origin and then translated along all axes.
-    let words = [0.0f32;93]
+    let words = [0.0f32;94]
     words[SCENE_WORDS] = 31.0
     words[SCENE_WORDS+1] = 24.0
     let pose = SCENE_WORDS+3

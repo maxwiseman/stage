@@ -67,7 +67,7 @@ fn tally_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
     for side in [-1.0f32, 1.0] { let _ = g.body(if side < 0.0 { "pane back" } else { "pane front" }, stage.v3(0.0, 4.0, side * (BEAD + 0.52)), kind: .Fixed, size: stage.v3(14.0, 12.0, 1.0), friction: 0.0) }
     for i in 0..30u32 { let _ = g.body("bead $i", bead_start(i), radius: BEAD, mass: 0.2, friction: 0.25, bounce: 0.34, reset: first) }
 }
-fn tally_shot(st: State, g: stage.Gfx) -> stage.Shot { view(tally_at(0.0, 1.45, 0.0), 0.90, 0.0, 0.12, 0.0, 24.0, 60.0) }
+fn tally_shot(st: State, g: stage.Gfx) -> stage.Shot { view(tally_at(0.0, 1.45, 0.0), 0.90, 0.0, 0.12, 0.0, 0.04, 0.03) }
 fn tally_set(st: State, mut s: stage.Space) {
     s.group(x: TALLY.x, y: TALLY.y, z: TALLY.z, scale: TALLY_SIZE) { mut s =>
         // Beads rest a little above the wood, on the thick bottoms of the jars.

@@ -35,7 +35,8 @@ fn cell_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let c = st.cell
     let near = 1.0 - stage.span(c.dist, 8.0, 17.0)
     // The shadows have to reach as far as the neighbours that are in the picture.
-    stage.Shot { reach: 24.0, ..view(c.at, c.dist, -0.22 + 0.10 * near, 0.72 + 0.05 * near, c.shift, 24.0, 26.0 + 14.0 * near) }
+    let extent = stage.mix(3.8, 0.95, near)
+    stage.Shot { reach: 24.0, ..view(c.at, c.dist, -0.22 + 0.10 * near, 0.72 + 0.05 * near, c.shift, extent, extent) }
 }
 fn cell_set(st: State, mut s: stage.Space) {}
 fn cell_words(mut st: State, mut g: stage.Gfx) {

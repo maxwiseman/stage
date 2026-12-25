@@ -170,6 +170,20 @@ def check_sky(deck, out):
     print("Directional sky matched a full redraw and shaded the floor independently of the sun.", center)
 
 
+def check_lens(deck, out):
+    path = out / "lens.png"
+    subprocess.run(["./stage", "shot", deck, path, "tap 9"], check=True)
+    data = pixels(path)
+    for y in (440, 640):  # Through clear glass, then directly.
+        edge = [pixel(data, x, y)[0] for x in (957, 963, 980)]
+        if edge[0] - edge[1] < 155 or abs(edge[1] - edge[2]) > 12:
+            raise SystemExit(f"Soft foreground edge or red halo at y={y}: {edge}")
+        far = [pixel(data, x, y)[0] for x in range(1230, 1270)]
+        if sum(min(far) + 15 < v < max(far) - 15 for v in far) < 6:
+            raise SystemExit(f"Missing background blur at y={y}: {far}")
+    print("Focus range and background blur passed directly and through glass.")
+
+
 def check_motion(deck, out):
     # End on the same green panel after the same camera pan. Only the
     # previous frame differs. A settled shot would hide any trails.
@@ -221,6 +235,7 @@ def render(out):
     check_motion(deck, out)
     check_shadows(out)
     check_sky(deck, out)
+    check_lens(deck, out)
     print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps, camera shifts and motion history.")
 
 

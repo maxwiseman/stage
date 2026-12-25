@@ -20,6 +20,8 @@ pub struct Camera {
     pub blur: f32 = 0.0
     /// The distance in focus. 0 focuses on `at`.
     pub sharp: f32 = 0.0
+    /// Distance in world units kept sharp on each side of the focus plane.
+    pub focus_radius: f32 = 0.0
 }
 
 /// The camera part way between two others, for flying from one shot to the next.
@@ -28,10 +30,24 @@ pub fn Camera.mix(a: Camera, b: Camera, t: f32) -> Camera {
         eye: a.eye.lerp(b.eye, t), at: a.at.lerp(b.at, t), up: a.up.lerp(b.up, t).normalize_or_zero()
         fov: stage.mix(a.fov, b.fov, t), shift: stage.mix(a.shift, b.shift, t), near: stage.mix(a.near, b.near, t), far: stage.mix(a.far, b.far, t)
         blur: stage.mix(a.blur, b.blur, t), sharp: stage.mix(a.focus(), b.focus(), t)
+        focus_radius: stage.mix(a.focus_radius, b.focus_radius, t)
     }
 }
 /// The distance that is in focus.
 pub fn Camera.focus(c: Camera) -> f32 { if c.sharp > 0.0 { c.sharp } else { c.eye.distance(c.at) } }
+/// Keep the whole subject sharp from front to back. Use depths along the
+/// view axis (Camera.project's z). The aperture still controls blur outside.
+pub fn Camera.focus_range(c: Camera, front: f32, back: f32) -> Camera {
+    if !(front > 0.0 && back >= front) { return c }
+    Camera { sharp: (front + back) * 0.5, focus_radius: (back - front) * 0.5, ..c }
+}
+
+test "a camera flight interpolates both edges of the focus range" {
+    let cam = Camera { blur: 36.0, shift: 0.3 }
+    let lens = Camera.mix(cam.focus_range(2.0, 3.0), cam.focus_range(4.0, 8.0), 0.5)
+    assert lens.focus() - lens.focus_radius == 3.0 && lens.focus() + lens.focus_radius == 5.5
+    assert lens.eye == cam.eye && lens.at == cam.at && lens.shift == cam.shift && lens.blur == cam.blur
+}
 /// Scale the projected image about the lens centre without moving the eye.
 /// For a full-canvas scene use `cam.zoom(g.fit().scale)` to match a fitted
 /// overlay on narrow screens. Camera shift stays in fractions of the view.
@@ -291,6 +307,7 @@ pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, b
         probe.sky_gain, probe.reflection_gain,
         if w.far_shadows { 1.0 } else { 0.0 }, w.wind, w.canopy,
         (if w.surroundings { 1.0f32 } else { 0.0f32 }) + (if w.sky_shadows { 2.0f32 } else { 0.0f32 }),
+        cam.focus_radius,
     ])
     let s = Space { t: g.t, cam, words: std.mem.take(mut g.words), bytes: std.mem.replace(mut g.bytes, std.bytes.Bytes.new()), sent: std.mem.take(mut g.sent) }
     body(mut s)

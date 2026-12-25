@@ -164,7 +164,7 @@ fn flight_shot(p: stage.Shot, q: stage.Shot, u: f32, drift: math.Vec3) -> stage.
 fn pushed(shot: stage.Shot, k: f32, to: math.Vec3, aim: f32) -> stage.Shot {
     let c = shot.cam
     let at = c.at.lerp(to, aim)
-    let cam = stage.Camera { eye: at.add(c.eye.sub(c.at).scale(k)), at, shift: c.shift * (1.0 - aim), sharp: 0.0, ..c }
+    let cam = stage.Camera { eye: at.add(c.eye.sub(c.at).scale(k)), at, shift: c.shift * (1.0 - aim), sharp: c.focus() * k, focus_radius: c.focus_radius * k, ..c }
     stage.Shot { cam, focus: shot.focus, reach: shot.reach }
 }
 fn dive(p: stage.Shot, q: stage.Shot, a: u32, b: u32, t: f32, start: View) -> View {

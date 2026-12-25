@@ -213,8 +213,8 @@ export class StageGPU {
     this.shadowRecord = null;
     if (size <= UNIFORMS || size > 2048) throw Error("Invalid GPU plan");
     const a = new Float32Array(e.memory.buffer, this.output, size);
-    if (length>1 && resources[30] !== this.filters[a[30]]) {
-      resources[30] = this.filters[a[30]];
+    if (length>1 && resources[30] !== this.filters[a[41]]) {
+      resources[30] = this.filters[a[41]];
       this.bind.clear();
     }
     if (length>1) {

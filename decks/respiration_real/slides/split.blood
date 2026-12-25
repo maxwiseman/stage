@@ -21,7 +21,7 @@ fn split_tick(mut st: State, in: stage.Input, begin: bool) {
     if st.split.t >= 0.0 && !in.preview() { st.split.t = std.f32.min(st.split.t + in.dt, SPLIT_LONG) }
 }
 fn split_at() -> math.Vec3 { stage.v3(1000.6, CYTOSOL, 0.0) }
-fn split_shot(st: State, g: stage.Gfx) -> stage.Shot { stage.Shot { reach: 24.0, ..view(split_at(), 16.0, -0.10, 0.12, 0.38, 24.0, 80.0) } }
+fn split_shot(st: State, g: stage.Gfx) -> stage.Shot { stage.Shot { reach: 24.0, ..view(split_at(), 16.0, -0.10, 0.12, 0.38, 0.90, 0.40) } }
 fn split_set(st: State, mut s: stage.Space) {
     let t = st.split.t
     let p = split_at()

@@ -464,7 +464,7 @@ export function renderer(show) {
         const path = str(a, op === 16 ? 11 : 12);
         if (!images[path]) throw Error("Missing image: " + path);
       }
-      if (op === 30 && a.length !== 67) throw Error("Invalid Stage scene");
+      if (op === 30 && a.length !== 68) throw Error("Invalid Stage scene");
       if (op === 37 && !models.has(str(a, 19)))
         throw Error("Missing model: " + str(a, 19));
     }

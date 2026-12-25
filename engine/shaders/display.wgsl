@@ -399,7 +399,7 @@ fn develop(rgb:vec3f) -> vec3f {
 
 // A transparent view stores coverage in the fourth channel.
 fn blurRadius(depth:f32) -> f32 {
-    return min(5.5,abs((1.0-view.data[8].z*abs(depth))*view.data[8].y)*filmSize().y/2160.0);
+    return min(5.5,abs(defocus(depth)*view.data[8].y)*filmSize().y/2160.0);
 }
 // Integrate an aperture around defocused points.
 fn focus(uv:vec2f, texel:vec2f) -> vec3f {

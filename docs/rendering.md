@@ -32,9 +32,12 @@ g.scene(g.full(), camera, world) { mut space =>
 | `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
 | `shutter` | Motion blur is off by default. Set a positive exposure in seconds to opt in. |
 | `Camera.blur` and `Camera.sharp` | Aperture sampling outside the focus distance. Above 6 a wider pass takes over, up to 120, for macro shots |
+| `Camera.focus_range(front, back)` | Keep a whole subject sharp between two depths along the view axis. Blur grows from the nearer edge of that interval. |
 | `probe` | HDR sky, diffuse irradiance and rough reflections |
 
 With `shutter: 0`, the renderer fades out temporal antialiasing as motion approaches half a display pixel per frame. Faster motion uses only samples from the current frame. Even at rest, opaque views check the previous depth against the current surface to catch newly exposed ground. A large change in colour also reduces the contribution of earlier frames when shadows move. `Camera.blur` controls depth of field independently.
+
+Use the front and back of the subject over its full motion when choosing focus. For example, `cam.focus_range(2.05, 2.79)` covers the gas molecules, leaves and roots on Respiration’s Day slide. Use the z values from `Camera.project` for off-axis objects. The returned camera sets `sharp` to the midpoint and `focus_radius` to half the span. The default radius of zero keeps a single focus plane. `Camera.mix` interpolates both limits during a flight.
 
 Models and meshes cast sun shadows by default. Set `casts: false` on a model or its material to omit it from the shadow map. It can still receive shadows if shaded. The map covers the area around `World.focus` set by `reach`. A larger reach spreads the same pixels over more ground, so thin or distant details can disappear. Point lamps add light without casting shadows.
 
@@ -132,6 +135,6 @@ On [Linux](linux.md), `./stage shot` and `./stage present` build and load `rende
 1. Append the deck’s `gpu/*.wgsl` files to `stage.wgsl` in filename order. Call `stage_gpu_create` with the result. If `gpu/assets.stagepack` exists, pass its bytes to `stage_gpu_load` before drawing. The instance, adapter, device and queue accessors return borrowed handles. Use them to configure the host surface on the same device.
 2. Create a `StageScene` per deck with its SGM2 bytes or a zero-length pack. In the image decode callback, pass straight RGBA8 pixels, the provided key and flags to `stage_scene_image`. Flag 32 marks normal, roughness and metal maps, whose numbers must not go through a color profile.
 3. Register SDK meshes with `stage_scene_mesh`. For panels, pass null pixels and paint into the returned BGRA8 sRGB texture before the draw, or supply RGBA8 pixels. For solid type, resubmit each label mesh with a distinct key of −1,000,000 or lower and supply those keys in text-command order. The renderer retires unused labels.
-4. Pass the resolved quality tier (0, 1 or 2) and shading density (0.5–1) to `stage_scene_draw`, followed by the 67-float scene payload and nested commands up to the scene end, plus the frame’s string buffer. Give each simultaneous view its own output slot (0–127). Composite the borrowed BGRA8 texture before reusing the slot. Release scenes before freeing the GPU.
+4. Pass the resolved quality tier (0, 1 or 2) and shading density (0.5–1) to `stage_scene_draw`, followed by the 68-float scene payload and nested commands up to the scene end, plus the frame’s string buffer. Give each simultaneous view its own output slot (0–127). Composite the borrowed BGRA8 texture before reusing the slot. Release scenes before freeing the GPU.
 
 Run `./tools/check-renderer.sh` on macOS or Linux for panel, model, camera and slide checks. Linux requires ImageMagick. Run `python3 tools/check-linux.py` to check a native PNG, an EGL effect, GTK controls and the live presenter. `./tools/check-physics.sh` exercises the seven physics examples in WebAssembly. `./tools/portability/check.sh` compares native and WebAssembly outputs. For browser pixels use `./stage web decks/inertia` on localhost in a hardware WebGPU browser.

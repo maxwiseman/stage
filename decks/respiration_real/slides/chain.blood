@@ -34,7 +34,7 @@ fn chain_tick(mut st: State, in: stage.Input, begin: bool) {
     st.chain.step(if in.preview() { 0.0 } else { std.f32.min(in.dt, 0.1) })
 }
 const CHAIN_Y: f32 = -40.0
-fn chain_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, CHAIN_Y - 1.25, 0.0), 31.5, 0.0, 0.12, 0.0, 24.0, 115.0) }
+fn chain_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(2000.0, CHAIN_Y - 1.25, 0.0), 31.5, 0.0, 0.12, 0.0, 2.6, 2.2) }
 /// Where the machines stand along the membrane. `tools/respiration_real/proteins.py` leaves gaps for them there, and
 /// draws them all to one scale: a unit is 4 nm.
 const PUMPS: [f32; 3] = [-5.35, -1.05, 2.15]

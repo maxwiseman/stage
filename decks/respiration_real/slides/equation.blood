@@ -22,7 +22,7 @@ fn equation_tick(mut st: State, in: stage.Input, begin: bool) {
 const EQ: math.Vec3 = math.Vec3 { x: -1.0, y: 0.27, z: 0.0 }
 const EQ_SIZE: f32 = 0.07
 fn eq_at(x: f32, y: f32) -> math.Vec3 { EQ.add(stage.v3(x, y, 0.0).scale(EQ_SIZE)) }
-fn equation_shot(st: State, g: stage.Gfx) -> stage.Shot { view(EQ, 1.54, 0.0, 0.10, 0.0, 24.0, 60.0) }
+fn equation_shot(st: State, g: stage.Gfx) -> stage.Shot { view(EQ, 1.54, 0.0, 0.10, 0.0, 0.15, 0.15) }
 
 /// Atoms 0 to 5 are carbon, 6 to 17 hydrogen and 18 to 35 oxygen.
 fn kind(i: u32) -> (stage.Color, f32) { if i < 6 { (CARBON, 0.33) } else if i < 18 { (HYDROGEN, 0.19) } else { (OXYGEN, 0.30) } }
