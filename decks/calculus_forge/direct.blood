@@ -1,7 +1,5 @@
 namespace calculus_forge
 
-fn fit(w: f32) -> f32 { std.f32.min(1.0, w / 1920.0) }
-
 // Keep the slide actually on screen and its opacity when the presenter redirects a fade.
 priv fn dissolve(mut s: State, target: f32, phase: f32) {
     if s.nav.from == 0 {
@@ -34,16 +32,14 @@ priv fn dissolve(mut s: State, target: f32, phase: f32) {
 }
 
 priv fn frame_art(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
-    let k = fit(g.w)
     let draw = slide.draw
-    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k, alpha: s.ink) { mut g =>
+    g.group(stage.Place { alpha: s.ink, ..g.fit() }) { mut g =>
         draw(mut s, mut g)
     }
 }
 priv fn controls(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
-    let k = fit(g.w)
     let ready = s.nav.from == 0 && !s.nav.waiting && !s.print
-    g.group(x: (g.w - 1920.0 * k) * 0.5, y: 540.0 * (1.0 - k), scale: k) { mut g =>
+    g.group(g.fit()) { mut g =>
         stage.show_ui(mut s, slide, ready, mut g)
     }
 }
@@ -65,7 +61,7 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     let page = (s.nav.index(all) + 1).to_f32() / all.len().to_f32()
     dissolve(mut s, if full { 0.0 } else { 1.0 }, page)
     g.background(fill: NIGHT)
-    g.shader(stage.rect(0.0,0.0,g.w,g.h),FLOW,[s.quiet,s.phase,fit(g.w)])
+    g.shader(stage.rect(0.0,0.0,g.w,g.h),FLOW,[s.quiet,s.phase,g.fit().scale])
     let place = s.nav
     place.at = s.visible
     frame_art(mut s, all[place.index(all)], mut g)

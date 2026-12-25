@@ -46,7 +46,7 @@ fn cell_words(mut st: State, mut g: stage.Gfx) {
         label(st, mut g, stage.v3(1000.75, 1.05, 2.35), -50.0, 160.0, "Chloroplast")
         label(st, mut g, stage.v3(1002.75, 1.0, 1.55), 40.0, 190.0, "Mitochondrion")
         label(st, mut g, stage.v3(1000.2, 2.1, -0.6), 30.0, -200.0, "Vacuole")
-        label(st, mut g, stage.v3(996.5, 1.9, -1.4), -60.0, -120.0, "Nucleus")
+        label(st, mut g, stage.v3(996.5, 1.9, -1.4), 20.0, -152.0, "Nucleus")
     }
 }
 fn cell_ui(mut st: State, mut g: stage.Gfx) { st.cell.pick = g.segments("cell-part", stage.rect(wide(g) * 0.5 - 450.0, 944.0, 900.0, 76.0), "Whole cell\nChloroplast\nMitochondrion", st.cell.pick, tabs: true) }

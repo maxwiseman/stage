@@ -81,7 +81,7 @@ fn tally_set(st: State, mut s: stage.Space) {
     }
 }
 fn tally_words(mut st: State, mut g: stage.Gfx) {
-    headline(st, mut g, "About 30 ATP from one glucose")
+    g.fit_text(LEFT, 78.0, 1160.0, "About 30 ATP from one glucose", size: 96.0, weight: 600.0, color: ink(st), font: face(), tracking: -0.015)
     copy(st, mut g, LEFT + 4.0, 188.0, "Most of it comes from the step that needs oxygen.")
     if st.nav.from != 0 { return }
     let names = ["Glycolysis", "Krebs cycle", "Electron transport"]

@@ -140,6 +140,15 @@ priv fn origin(g: Gfx, x: f32, y: f32) -> Xf {
 @derive(Copy)
 pub struct Place { pub x: f32 = 0.0, pub y: f32 = 0.0, pub angle: f32 = 0.0, pub scale: f32 = 1.0, pub alpha: f32 = 1.0 }
 
+/// Centre a drawing of the given size on the canvas, preserving its aspect
+/// ratio. Use the same placement for artwork and controls with `g.group(g.fit())`.
+/// To use extra width on wide screens pass max(g.w, 1920) as the width.
+pub fn Gfx.fit(g: Gfx, width: f32 = 1920.0, height: f32 = 1080.0) -> Place {
+    if !(width > 0.0 && height > 0.0) { return Place { scale: 0.0, alpha: 0.0 } }
+    let k = std.f32.min(g.w / width, g.h / height)
+    Place { x: (g.w - width * k) * 0.5, y: (g.h - height * k) * 0.5, scale: k }
+}
+
 /// Draws `body` moved, turned, scaled and faded: `g.group(x: 960.0, y: 540.0, scale: 1.2) { mut g => ... }`.
 pub fn Gfx.group(mut g: Gfx, p: Place, body: (mut Gfx) -> ()) {
     let old = g.xf
@@ -149,6 +158,17 @@ pub fn Gfx.group(mut g: Gfx, p: Place, body: (mut Gfx) -> ()) {
     g.xf = Xf { a: m.a * c + m.c * s, b: m.b * c + m.d * s, c: m.c * c - m.a * s, d: m.d * c - m.b * s, tx: m.tx, ty: m.ty, alpha: m.alpha * p.alpha }
     if g.xf.alpha > 0.002 { body(mut g) }
     g.xf = old
+}
+/// Convert a canvas point to the current group's coordinates, for example
+/// to hit test an object inside nested translation, scale and rotation.
+pub fn Gfx.local(g: Gfx, x: f32, y: f32) -> Option<math.Vec2> {
+    let m = g.xf
+    let det = m.a * m.d - m.b * m.c
+    if std.f32.abs(det) < 0.00000001 { return .None }
+    let dx = x - m.tx
+    let dy = y - m.ty
+    let p = math.Vec2.new((m.d * dx - m.c * dy) / det, (m.a * dy - m.b * dx) / det)
+    if p.is_finite() { .Some(p) } else { .None }
 }
 /// Draws `body` faded to `alpha`.
 pub fn Gfx.fade(mut g: Gfx, alpha: f32, body: (mut Gfx) -> ()) { g.group(Place { alpha }, body) }
@@ -253,6 +273,16 @@ pub fn Gfx.text(mut g: Gfx, x: f32, y: f32, s: str, p: Type) {
         c.r, c.g, c.b, c.a * m.alpha, at, n, fa, fnn, anchor_num(p.anchor),
     ])
 }
+/// Keep explicit line breaks and shrink uniformly to fit beside a drawing.
+/// Uses the player's font metrics, including when a named font falls back.
+/// The alignment and anchor still refer to x, y. Use text with width to wrap.
+pub fn Gfx.fit_text(mut g: Gfx, x: f32, y: f32, room: f32, s: str, p: Type) {
+    if !(room > 0.0) || s.len() == 0 { return }
+    let look = Type { width: 0.0, ..p }
+    let width = g.measure(s, look).x
+    let scale = if width > room { room / width } else { 1.0 }
+    g.group(x: x, y: y, scale: scale) { mut g => g.text(0.0, 0.0, s, look) }
+}
 /// The size `s` takes up, for placing things around it.
 pub fn Gfx.measure(mut g: Gfx, s: str, p: Type) -> math.Vec2 {
     if s.len() == 0 { return math.Vec2.ZERO }
@@ -322,4 +352,19 @@ pub fn Gfx.shader(mut g: Gfx, r: Rect, source: str, params: [f32], a: str = "", 
     v[12] = g.t
     for i in 0..params.len() { if i < 16 { v[13 + i] = params[i] } }
     emit(mut g, stage.wire.SHADER, v)
+}
+
+test "fitted text uses host metrics and preserves its anchor" {
+    let look = Type { size: 60.0, align: .Right }
+    let probe = Gfx.new(Input {})
+    let _ = probe.measure("Time", look)
+    let in = Input { n_measure: 1 }
+    in.measure[0] = stage.wire.Measure { id: probe.words[2].to_u32(), w: 320.0, h: 64.0 }
+    let g = Gfx.new(in)
+    g.fit_text(300.0, 40.0, 160.0, "Time", look)
+    assert g.words[0] == stage.wire.TEXT && g.words[2] == 0.5 && g.words[5] == 0.5
+    assert g.words[6] == 300.0 && g.words[7] == 40.0
+    let next = g.words.len()
+    g.fit_text(300.0, 40.0, 640.0, "Time", look)
+    assert g.words[next + 2] == 1.0
 }

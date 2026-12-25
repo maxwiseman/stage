@@ -1,6 +1,6 @@
-/// Real AppKit views placed over the drawing. Draw them in a slide's `ui`, not in `draw`. The app fades each one
-/// in when it first appears and out when it is no longer drawn, so never fade or move them yourself. A control takes the current value and returns the new
-/// one, so the deck's state stays the only truth: `s.speed = g.slider("speed", r, s.speed, 0.0, 1.0)`.
+/// Controls over the drawing use AppKit on macOS, GTK on Linux and the DOM
+/// on the web. Place them in the slide's `ui`. The player manages fading.
+/// Keep values in the deck, e.g. `s.speed = g.slider("speed", r, s.speed, 0.0, 1.0)`.
 ///
 /// The app also picks light or dark. A control whose middle is over a `g.glass` panel belongs to that panel and
 /// takes its look. One straight on the picture goes by how bright the picture behind it is.
@@ -38,6 +38,16 @@ pub fn Gfx.button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = B
 /// The one main action on a slide, filled with `tint`.
 pub fn Gfx.main_button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
     control(mut g, name, 1.0, r, 0.0, 0.0, 1.0, label, p).yes
+}
+/// Choose the starting action, e.g. "Launch". Set at_end to offer a replay.
+pub struct PlayStyle { pub label: str = "Play", pub at_end: bool = false, pub tint: Color = stage.CLEAR }
+
+/// A main button with matching words and symbols for play, pause and replay.
+/// Returns true on a press. Use toggle_play for a finite clock.
+pub fn Gfx.play_button(mut g: Gfx, name: str, r: Rect, playing: bool, p: PlayStyle = PlayStyle {}) -> bool {
+    let label = if playing { "Pause" } else if p.at_end { "Again" } else { p.label }
+    let symbol = if playing { "pause.fill" } else if p.at_end { "arrow.counterclockwise" } else { "play.fill" }
+    g.main_button(name, r, label, symbol: symbol, tint: p.tint)
 }
 /// A button with no background until the pointer is over it.
 pub fn Gfx.quiet_button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {

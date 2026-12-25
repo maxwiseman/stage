@@ -164,26 +164,17 @@ fn launcher(mut s: stage.Space, z: f32, angle: f32) {
 }
 /// Launches are measured from the ball's middle. This is how high that is when it is at height 0.
 const BALL: f32 = 0.55
+/// Display the throw's velocity in metres of travel over this many seconds.
+const THROW_SCALE: f32 = 0.35
 fn ball(mut s: stage.Space, x: f32, y: f32, z: f32) { s.ball(stage.v3(x, y + BALL, z), BALL, stage.Mat { color: stage.rgb(0xff5a1f), rough: 0.3, coat: 1.0 }) }
 /// Where the ball was at one tick of the clock.
 fn ghost(mut s: stage.Space, x: f32, y: f32, z: f32, color: stage.Color, r: f32 = 0.26) {
     s.ball(stage.v3(x, y + BALL, z), r, stage.Mat { color, rough: 0.6, glow: 0.45, casts: false })
 }
-/// An arrow for a velocity or an acceleration, from the ball's middle.
-fn vector(mut s: stage.Space, x: f32, y: f32, z: f32, along: f32, up: f32, color: stage.Color) {
-    let a = stage.v3(x, y + BALL, z)
-    s.arrow(a, a.add(stage.v3(0.0, up, along)), 0.17, stage.Mat { color, rough: 0.6, glow: 0.45, casts: false })
-}
-/// The way a throw goes, up to `t` seconds.
-fn trail(mut s: stage.Space, p: Throw, z: f32, t: f32, r: f32, color: stage.Color) {
-    let look = stage.Mat { color, rough: 0.7, glow: 0.4, casts: false }
-    let n = std.f32.ceil(t / 0.08).to_u32()
-    if n == 0 { return }
-    let a = p.at(0.0)
-    for i in 1..=n {
-        let b = p.at(t * i.to_f32() / n.to_f32())
-        s.rod(stage.v3(0.0, a.y + BALL, z + a.x), stage.v3(0.0, b.y + BALL, z + b.x), r, look)
-        a = b
+/// A throw's local +x is along the track (+z). Its origin is the muzzle.
+fn flight_path(mut s: stage.Space, path: stage.Trail, z: f32, r: f32, color: stage.Color) {
+    s.group(y: BALL, z: z, yaw: 0.0 - stage.TAU * 0.25) { mut s =>
+        s.trail(path, r, stage.marker(color, 0.4, 0.7))
     }
 }
 /// A level view of the flat from the side: `z` is the middle, `wide` how many metres fit across at the track,

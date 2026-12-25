@@ -83,9 +83,10 @@ fn carousel(mut s: stage.Space, angle: f32) {
     }
 }
 
-/// A ring of road, `r` to its middle, with a dashed line.
-fn road(mut s: stage.Space, r: f32, width: f32) {
+/// A ring of road, `r` to its middle. Omit the centre line under a trail.
+fn road(mut s: stage.Space, r: f32, width: f32, dashes: bool = true) {
     s.mesh("road ${(r * 100.0).to_u32()} ${(width * 100.0).to_u32()}", stage.v3(0.0, 0.02, 0.0), math.Vec3.ONE, stage.Mat { color: stage.rgb(0x5b616e), rough: 0.95, casts: false }) { mut m => hoop(mut m, r, width, 0.0, stage.TAU) }
+    if !dashes { return }
     for i in 0..24u32 {
         let a = i.to_f32() / 24.0 * stage.TAU
         s.group(yaw: a) { mut s => s.mesh("dash ${(r * 100.0).to_u32()}", stage.v3(0.0, 0.035, 0.0), math.Vec3.ONE, stage.Mat { color: stage.WHITE, rough: 0.9, casts: false }) { mut m => hoop(mut m, r, 0.07, 0.0, stage.TAU / 48.0) } }
@@ -130,10 +131,8 @@ fn plane(mut s: stage.Space, at: math.Vec3, yaw: f32, bank: f32, scale: f32 = 1.
 }
 fn post(mut s: stage.Space) { s.model(RIDES, "post") }
 fn string(mut s: stage.Space, a: math.Vec3, b: math.Vec3) { s.rod(a, b, 0.028, stage.Mat { color: INK, rough: 0.8 }) }
-/// An arrow in a flat bright colour, for speed (teal), and acceleration or force (coral).
-fn arrow(mut s: stage.Space, from: math.Vec3, way: math.Vec3, color: stage.Color, r: f32 = 0.085) {
-    s.arrow(from, from.add(way), r, stage.Mat { color, rough: 0.5, glow: 0.25, casts: false })
-}
+/// Teal for velocity, coral for acceleration or force.
+fn arrow_paint(color: stage.Color) -> stage.Mat { stage.marker(color, 0.25, 0.5) }
 const GO: stage.Color = stage.Color { r: 0.0, g: 0.62, b: 0.58 }
 
 /// Trees in the middle of a round road.

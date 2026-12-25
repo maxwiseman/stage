@@ -5,7 +5,7 @@ fn velocity_slide() -> stage.Slide<State> {
     stage.Slide { key: "velocity", title: "Velocity", draw: velocity_words, ui: .Some(velocity_ui), scene: .Some(stage.Scene { tick: velocity_tick, shot: velocity_shot, set: velocity_set, physics: .Some(velocity_physics) }), notes: """
         The car drops a flag every second. At a steady velocity the flags are evenly spaced.
 
-        Run 10 m/s first, then 5 m/s, then −10 m/s. Earlier runs stay on the graph so you can compare them.
+        Run 10 m/s first, then 5 m/s, then −10 m/s. Earlier runs stay on the graph so you can compare them. Drag the graph to replay any moment.
 
         Ask before each run: how will the line look? Faster is steeper. Backwards slopes down. The slope of a position graph is the velocity. Speed is velocity without the direction.
         """ }
@@ -32,17 +32,22 @@ fn velocity_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
 fn velocity_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(2.0) + 30.0, 74.0, 0.48) }
 fn velocity_set(st: State, mut s: stage.Space) {
     let z0 = spot(2.0)
-    let l = speed_line(st.speed.pick)
     let t = st.speed.clip.t
     ticks(mut s, 0.0, z0, z0 + 60.0, 10.0)
-    for i in 0..=6 { if i.to_f32() <= t + 0.001 { flag(mut s, z0 + l.x(i.to_f32())) } }
+    let flags = st.velocity_body.trail(1.0)
+    for i in 0..flags.count { flag(mut s, z0 + flags.point(i).x) }
     let z = z0 + st.velocity_body.at.x
     car(mut s, 0.0, 0.0, z, 0.0, st.velocity_body.at.x, "red")
-    if t > 0.0 && t < SPEED_END { s.arrow(stage.v3(0.0, 5.0, z), stage.v3(0.0, 5.0, z + st.velocity_body.velocity.x * 0.8), 0.22, stage.Mat { color: VEL, rough: 0.6, glow: 0.4, casts: false }) }
+    if t > 0.0 && t < SPEED_END {
+        s.vector(stage.v3(0.0, 5.0, z), math.Vec3.Z.scale(st.velocity_body.velocity.x), 0.22, stage.marker(VEL), scale: 0.8)
+    }
+}
+priv fn velocity_chart(g: stage.Gfx) -> stage.Plot {
+    stage.Plot { x: wide(g) - 860.0, y: 118.0, w: 760.0, h: 420.0, end: SPEED_END, lo: 0.0, hi: 60.0 }
 }
 fn velocity_words(mut st: State, mut g: stage.Gfx) {
     let p = st.speed
-    headline(mut g, "Velocity is how fast,\nand which way.")
+    headline(mut g, "Velocity is how fast,\nand which way.", 100.0, wide(g) - 1090.0)
     let x = LEFT
     piece(mut g, mut x, 362.0, "v", 76.0, VEL)
     piece(mut g, mut x, 362.0, "=", 76.0, stage.WHITE)
@@ -50,7 +55,7 @@ fn velocity_words(mut st: State, mut g: stage.Gfx) {
     piece(mut g, mut x, 362.0, "/", 76.0, stage.WHITE)
     piece(mut g, mut x, 362.0, "Δt", 76.0, stage.WHITE)
     copy(mut g, LEFT, 432.0, "One flag every second")
-    let q = Plot { x: wide(g) - 860.0, y: 118.0, w: 760.0, h: 420.0, end: SPEED_END, lo: 0.0, hi: 60.0 }
+    let q = velocity_chart(g)
     axes(mut g, q, 1.0, 20.0, true)
     g.text(q.x, 58.0, "Position (m)", size: 32.0, weight: 600.0, color: POS)
     g.text(q.x + q.w, q.y + q.h + 54.0, "Time (s)", size: 28.0, weight: 600.0, color: PALE, align: .Right)
@@ -60,7 +65,7 @@ fn velocity_words(mut st: State, mut g: stage.Gfx) {
     dot(mut g, q.at(p.clip.t, st.velocity_body.at.x), POS)
     marks(st, mut g, spot(2.0), 60, 10)
 }
-priv fn run_line(mut g: stage.Gfx, q: Plot, l: Line, t: f32, alpha: f32) {
+priv fn run_line(mut g: stage.Gfx, q: stage.Plot, l: Line, t: f32, alpha: f32) {
     let a = q.at(0.0, l.x(0.0))
     let b = q.at(t, l.x(t))
     g.line(a.x, a.y, b.x, b.y, 7.0, POS.fade(alpha))
@@ -74,6 +79,7 @@ priv fn run_line(mut g: stage.Gfx, q: Plot, l: Line, t: f32, alpha: f32) {
     g.text(d.x + 14.0, (c.y + d.y) * 0.5, "${num(l.v0)} m/s", size: 30.0, weight: 700.0, color: VEL.fade(alpha), anchor: .Middle)
 }
 fn velocity_ui(mut st: State, mut g: stage.Gfx) {
+    if pick_time(g, velocity_chart(g)) is .Some(t) { st.speed.clip = Clip { t } }
     let r = console(mut g, 1160.0) { mut g, r => tag(mut g, r.x + 48.0, r, "Velocity") }
     let pick = g.segments("speed", stage.rect(r.x + 210.0, r.y + 22.0, 640.0, 64.0), "10 m/s\n5 m/s\n−10 m/s", st.speed.pick, tint: RED)
     if pick != st.speed.pick {

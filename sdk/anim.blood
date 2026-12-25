@@ -3,6 +3,55 @@ namespace stage
 
 pub const TAU: f32 = 6.2831855
 
+/// What to do when a playing clock reaches its end.
+@derive(Copy, Eq)
+pub enum Playback { Once, Loop }
+
+/// Advance a slide's clock by the supplied amount of simulation time.
+/// Stop exactly at end, or pass .Loop to wrap and keep the overshoot.
+/// Call once per tick. Leave the same time in place while paused.
+pub fn play(mut time: f32, mut playing: bool, dt: f32, end: f32, mode: Playback = .Once) {
+    if !playing { return }
+    if !(end > 0.0) {
+        time = 0.0
+        playing = false
+        return
+    }
+    time += std.f32.max(0.0, dt)
+    if time < end { return }
+    if mode == .Loop { time = std.f32.rem_euclid(time, end) } else {
+        time = end
+        playing = false
+    }
+}
+
+/// Play, pause, or replay from zero after the end. Use the same action
+/// for a play_button press and the slide's keyboard shortcut.
+pub fn toggle_play(mut time: f32, mut playing: bool, end: f32) {
+    if !playing && time >= end { time = 0.0 }
+    playing = !playing && end > 0.0
+}
+
+test "a slide clock respects pause, replay, and multiple loops in one tick" {
+    let t = 1.5f32
+    let playing = false
+    play(mut t, mut playing, 0.2, 2.0)
+    assert t == 1.5
+    toggle_play(mut t, mut playing, 2.0)
+    play(mut t, mut playing, 0.25, 2.0)
+    assert playing && t == 1.75
+    play(mut t, mut playing, 0.5, 2.0)
+    assert !playing && t == 2.0
+    toggle_play(mut t, mut playing, 2.0)
+    assert playing && t == 0.0
+    play(mut t, mut playing, 4.25, 2.0, .Loop)
+    assert playing && t == 0.25
+    toggle_play(mut t, mut playing, 2.0)
+    assert !playing && t == 0.25
+    toggle_play(mut t, mut playing, 0.0)
+    assert !playing && t == 0.0
+}
+
 /// How far `t` is through the window that starts at `from` and lasts `len`, held to 0..1.
 pub fn span(t: f32, from: f32, len: f32) -> f32 {
     if len <= 0.0 { return if t >= from { 1.0 } else { 0.0 } }

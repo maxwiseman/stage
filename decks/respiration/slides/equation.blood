@@ -16,10 +16,7 @@ fn equation_slide() -> stage.Slide<State> {
 pub struct React { pub u: f32 = 0.0, pub on: bool = false, pub pad: bool = false }
 fn equation_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.react = React { u: if in.preview() { 1.0 } else { 0.0 } } }
-    if st.react.on {
-        st.react.u += in.dt / 5.0
-        if st.react.u >= 1.0 { st.react = React { u: 1.0 } }
-    }
+    stage.play(mut st.react.u, mut st.react.on, in.dt / 5.0, 1.0)
 }
 const EQ_X: f32 = 60.0
 fn equation_shot(st: State, g: stage.Gfx) -> stage.Shot { view(stage.v3(EQ_X, 0.0, 0.0), 22.0, 0.0, 0.07, 0.0, 24.0, 0.0) }
@@ -148,8 +145,8 @@ fn term(st: State, mut g: stage.Gfx, at: math.Vec3, formula: str, name: str) {
 fn sign(st: State, mut g: stage.Gfx, x: f32, say: str) { under(st, mut g, stage.v3(EQ_X + x, 0.1, 0.0), say, 84.0, 400.0) }
 fn equation_ui(mut st: State, mut g: stage.Gfx) {
     let r = console(mut g, 1080.0) { mut g, r =>
-        tag(mut g, r.x + 48.0, r, "Before")
-        tag(mut g, r.x + 720.0, r, "After")
+        tag(mut g, r.x + 48.0, r, "Before", 136.0)
+        tag(mut g, r.x + 720.0, r, "After", 112.0)
     }
     let u = g.slider("react-slider", stage.rect(r.x + 200.0, r.y + 24.0, 470.0, 60.0), st.react.u, 0.0, 1.0, "How far the reaction has gone", LEAF)
     if u != st.react.u { st.react = React { u } }

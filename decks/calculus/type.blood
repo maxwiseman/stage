@@ -17,10 +17,10 @@ fn small(mut g: stage.Gfx, x: f32, y: f32, words: str, c: stage.Color) {
     g.text(x, y, words, size: 24.0, weight: 650.0, tracking: 0.105, color: c, anchor: .Middle)
 }
 fn title(mut g: stage.Gfx, words: str, size: f32 = 88.0) {
-    g.text(LEFT - 3.0, 179.0, words, size: size, weight: 550.0, tracking: -0.033, color: PAPER, font: .Serif, leading: 1.035)
+    g.fit_text(LEFT - 3.0, 179.0, 680.0, words, size: size, weight: 550.0, tracking: -0.033, color: PAPER, font: .Serif, leading: 1.035)
 }
 fn copy(mut g: stage.Gfx, y: f32, words: str, size: f32 = 38.0) {
-    g.text(LEFT, y, words, size: size, weight: 420.0, color: MIST, tracking: -0.008, leading: 1.28)
+    g.fit_text(LEFT, y, 690.0, words, size: size, weight: 420.0, color: MIST, tracking: -0.008, leading: 1.28)
 }
 fn mathline(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32, c: stage.Color) {
     g.text(x, y, words, size: size, anchor: .Middle, weight: 500.0, color: c, tracking: -0.015, font: .Serif)

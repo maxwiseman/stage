@@ -14,8 +14,8 @@ fn center(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32, c: stage.Colo
 
 fn heading(mut g: stage.Gfx, x: f32, tag: str, title: str, text: str) {
     g.text(x,137.0,tag,size: 26.0,weight: 620.0,color: EMBER,tracking: 0.085)
-    g.text(x-5.0,209.0,title,size: 94.0,weight: 660.0,tracking: -0.039,leading: 1.01,color: WHITE)
-    g.text(x,448.0,text,size: 38.0,weight: 435.0,tracking: -0.01,leading: 1.26,color: GREY)
+    g.fit_text(x-5.0,209.0,640.0,title,size: 94.0,weight: 660.0,tracking: -0.039,leading: 1.01,color: WHITE)
+    g.fit_text(x,448.0,640.0,text,size: 38.0,weight: 435.0,tracking: -0.01,leading: 1.26,color: GREY)
 }
 fn amount(mut g: stage.Gfx, x: f32, value: str, size: f32 = 100.0) {
     g.text(x-4.0,734.0,value,size: size,weight: 660.0,tracking: -0.036,color: EMBER,anchor: .Middle)
@@ -28,7 +28,7 @@ fn detail(mut g: stage.Gfx, x: f32, label: str) {
 }
 fn across(mut g: stage.Gfx, tag: str, title: str) {
     g.text(115.0,91.0,tag,size: 26.0,weight: 620.0,color: EMBER,tracking: 0.085)
-    g.text(110.0,144.0,title,size: 85.0,weight: 660.0,tracking: -0.035,color: WHITE)
+    g.fit_text(110.0,144.0,890.0,title,size: 85.0,weight: 660.0,tracking: -0.035,color: WHITE)
 }
 
 // Keep slider positions continuous. Only the numerical examples use tenths of a second.

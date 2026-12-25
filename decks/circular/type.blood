@@ -14,16 +14,15 @@ const TEAL: stage.Color = stage.Color { r: 0.0, g: 0.48, b: 0.46 }
 const LEFT: f32 = 104.0
 fn face() -> stage.Font { .Named { family: "Avenir Next" } }
 
-fn fit(g: stage.Gfx) -> f32 { std.f32.min(1.0, g.w / 1920.0) }
-/// How far down that canvas starts, which keeps it in the middle of a narrower screen, like the scene behind it.
-fn lift(g: stage.Gfx) -> f32 { g.h * (1.0 - fit(g)) * 0.5 }
 /// The width of the canvas that words are laid out on.
-fn wide(g: stage.Gfx) -> f32 { g.w / fit(g) }
+fn wide(g: stage.Gfx) -> f32 { std.f32.max(g.w, 1920.0) }
 
 fn words(mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32, weight: f32, color: stage.Color, align: stage.Align = .Left, anchor: stage.Anchor = .Top) {
     g.text(x, y, say, size: size, weight: weight, color: color, font: face(), align: align, anchor: anchor, tracking: if size > 48.0 { -0.025 } else { -0.008 }, leading: if size > 48.0 { 1.02 } else { 1.25 })
 }
-fn headline(mut g: stage.Gfx, say: str, size: f32 = 88.0) { words(mut g, LEFT, 78.0, say, size, 700.0, INK) }
+fn headline(mut g: stage.Gfx, say: str, size: f32 = 88.0, room: f32 = 0.0) {
+    g.fit_text(LEFT, 78.0, if room > 0.0 { room } else { wide(g) - 2.0 * LEFT }, say, size: size, weight: 700.0, color: INK, font: face(), tracking: -0.025, leading: 1.02)
+}
 fn copy(mut g: stage.Gfx, x: f32, y: f32, say: str, size: f32 = 38.0, color: stage.Color = SUB) { words(mut g, x, y, say, size, 500.0, color) }
 /// A small name with its value underneath.
 fn fact(mut g: stage.Gfx, x: f32, y: f32, name: str, value: str, color: stage.Color = INK) {
@@ -32,11 +31,10 @@ fn fact(mut g: stage.Gfx, x: f32, y: f32, name: str, value: str, color: stage.Co
 }
 /// Words pinned to a point of the scene, on a white pill like a price on a map.
 fn pin(st: State, mut g: stage.Gfx, p: math.Vec3, say: str, color: stage.Color = INK, on: bool = false) {
-    let q = st.lens.project(p, g.full())
+    let q = g.project(st.lens, p, g.full())
     if q.z < 0.0 { return }
-    let k = fit(g)
     let w = g.measure(say, size: 32.0, weight: 700.0, font: face()).x + 44.0
-    let r = stage.rect(q.x / k - w * 0.5, (q.y - lift(g)) / k - 30.0, w, 60.0)
+    let r = stage.rect(q.x - w * 0.5, q.y - 30.0, w, 60.0)
     g.shadow(stage.rect(r.x, r.y + 5.0, r.w, r.h), 30.0, 20.0, stage.BLACK.fade(0.20))
     g.rect(r, fill: if on { color } else { stage.WHITE }, radius: 30.0)
     words(mut g, r.cx(), r.cy(), say, 32.0, 700.0, if on { stage.WHITE } else { color }, .Center, .Middle)
@@ -79,8 +77,6 @@ fn votes_bar(mut g: stage.Gfx) {
     let r = bar(mut g, 1200.0)
     for x in [402.0f32, 798.0f32] { g.line(r.x + x, r.y + 30.0, r.x + x, r.y + r.h - 30.0, 2.0, EDGE) }
 }
-/// A 2D arrow that starts at `x, y`.
-fn vector(mut g: stage.Gfx, x: f32, y: f32, dx: f32, dy: f32, color: stage.Color, thick: f32 = 9.0) { g.arrow(x, y, x + dx, y + dy, thick, color) }
 /// Colours the letters of a formula: speed teal, acceleration and force coral.
 fn math_line(mut g: stage.Gfx, x: f32, y: f32, eq: stage.Equation, size: f32) {
     g.latex(x, y, eq, size: size, color: INK, align: .Left, terms: [stage.Term { name: "v", color: .Some(TEAL) }, stage.Term { name: "a", color: .Some(DEEP) }, stage.Term { name: "f", color: .Some(DEEP) }])

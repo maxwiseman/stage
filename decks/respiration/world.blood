@@ -37,8 +37,8 @@ fn tone_of(depth: u32) -> stage.Color { if depth == 1 { stage.rgb(0x3f9a47) } el
 /// closer and takes a wider lens, which keeps the subject the same size.
 fn view(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, shift: f32, fov: f32 = 24.0, blur: f32 = 2.0) -> stage.Shot {
     let k = std.f32.min(1.0, 14.0 / dist)
-    let lens = 2.0 * std.f32.atan2(std.f32.tan(rad(fov) * 0.5) / k, 1.0) * 360.0 / stage.TAU
-    stage.Shot { cam: stage.Camera { shift, blur, ..stage.orbit(at, dist * k, yaw, pitch, lens) }, focus: at, reach: dist * 0.42 }
+    let cam = stage.orbit(at, dist * k, yaw, pitch, fov).zoom(k)
+    stage.Shot { cam: stage.Camera { shift, blur, ..cam }, focus: at, reach: dist * 0.42 }
 }
 
 fn air(depth: u32, night: f32) -> stage.World {

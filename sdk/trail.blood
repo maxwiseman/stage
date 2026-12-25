@@ -1,0 +1,290 @@
+/// Time-spaced marks for an experiment. Store the trail in deck state for
+/// measured motion, or use trace to rebuild it at any time on a scrubber.
+namespace stage
+
+/// The most recent 128 marks plus the current position between marks.
+/// Coordinates are local to the group that will draw them. For a 2D path
+/// use (x, y, 0) in canvas units.
+@derive(Copy) @repr(C)
+pub struct Trail {
+    pub count: u32 = 0
+    priv marks: [math.Vec3; 128] = [math.Vec3.ZERO; 128]
+    priv first: u32 = 0
+    priv tip: math.Vec3 = math.Vec3.ZERO
+    priv origin: f32 = 0.0
+    priv time: f32 = 0.0
+    priv every: f32 = 0.0
+}
+
+/// Initial value for a trail stored in deck state.
+pub const Trail.EMPTY: Trail = Trail {}
+
+// f32 cannot represent consecutive integer indices above this limit.
+priv const MARK_LIMIT: f32 = 16777216.0
+
+// Treat a mark reached within rounding error as complete. In particular,
+// (5.1 - 5.0) / 0.1 is slightly less than one.
+priv fn stamp(t: f32, origin: f32, every: f32) -> f32 {
+    let u = (t - origin) / every
+    let nearest = std.f32.round(u)
+    if std.f32.abs(u - nearest) < 0.00001 || origin + nearest * every == t { nearest } else { u }
+}
+
+/// Read a complete mark, oldest first. The current partial interval does
+/// not add a mark, so a paused display still has evenly timed dots.
+pub fn Trail.point(path: Trail, index: u32) -> math.Vec3 {
+    assert index < path.count
+    path.marks[(path.first + index).to_u64() % path.marks.len()]
+}
+
+// Index directly by clock tick so a large jump never has to visit the
+// discarded part of the path, and alternating dashes keep their phase.
+priv fn Trail.store(mut path: Trail, i: u32, at: math.Vec3) {
+    let n = path.marks.len().to_u32()
+    path.marks[(i % n).to_u64()] = at
+    path.count = std.num.min(i + 1, n)
+    path.first = (i + 1 - path.count) % n
+}
+
+/// Visit the crossings in (from, to] for a clock starting at zero. The
+/// callback receives the integer tick and the fraction between the two
+/// frames, e.g. to interpolate a pose into a small fixed array. Like Trail,
+/// keep at most the latest 128 ticks on a jump. A pause emits nothing.
+pub fn crossings(from: f32, to: f32, every: f32, emit_mark: (u32, f32) -> ()) {
+    if !(from >= 0.0 && to > from && every > 0.0 && std.f32.is_finite(every)) { return }
+    visit(stamp(from, 0.0, every), stamp(to, 0.0, every), emit_mark)
+}
+
+priv fn visit(from: f32, to: f32, emit_mark: (u32, f32) -> ()) {
+    if !(to > from && to < MARK_LIMIT) { return }
+    let last = std.f32.floor(to).to_u32()
+    let n = std.num.min(last - std.f32.floor(from).to_u32(), 128u32)
+    for i in (last + 1 - n)..(last + 1) {
+        emit_mark(i, (i.to_f32() - from) / (to - from))
+    }
+}
+
+/// Start another run. A backward seek or change in spacing also starts over.
+pub fn Trail.clear(mut path: Trail) {
+    path.count = 0
+    path.first = 0
+}
+
+/// Translate existing samples when the world origin moves. Use the same
+/// shift as g.simulation before recording the first pose in the new frame.
+pub fn Trail.shift(mut path: Trail, by: math.Vec3) {
+    for i in 0..path.count.to_u64() { path.marks[i] = path.marks[i].add(by) }
+    path.tip = path.tip.add(by)
+}
+
+/// Record the pose for absolute simulation time t, once in tick, outside
+/// camera passes. Linear interpolation fills every crossed time boundary.
+/// An unchanged time is a pause. Explicitly clear on a teleport or respawn.
+pub fn Trail.record(mut path: Trail, t: f32, at: math.Vec3, every: f32 = 0.05) {
+    if !(every > 0.0 && std.f32.is_finite(every) && std.f32.is_finite(t) && at.is_finite()) {
+        path.clear()
+        return
+    }
+    let to = stamp(t, path.origin, every)
+    if path.count == 0 || t < path.time || every != path.every || !(to < MARK_LIMIT) {
+        path.clear()
+        path.origin = t
+        path.every = every
+        path.store(0, at)
+    } else {
+        if t == path.time { return }
+        let from = stamp(path.time, path.origin, every)
+        let previous = path.tip
+        visit(from, to) { i, u =>
+            path.store(i, if u == 1.0 { at } else { previous.lerp(at, u) })
+        }
+    }
+    path.time = t
+    path.tip = at
+}
+
+/// Sample a known path from time zero through t, including a partial final
+/// segment. Keeps the most recent 128 marks. Seeking backward is exact.
+pub fn trace(t: f32, every: f32, position: (f32) -> math.Vec3) -> Trail {
+    let path = Trail {}
+    if !(t >= 0.0 && every > 0.0 && std.f32.is_finite(every)) { return path }
+    let to = stamp(t, 0.0, every)
+    if !(to < MARK_LIMIT) { return path }
+    path.time = t
+    path.every = every
+    let last = std.f32.floor(to).to_u32()
+    let n = std.num.min(last + 1, path.marks.len().to_u32())
+    for i in (last + 1 - n)..(last + 1) {
+        path.store(i, position(if i.to_f32() == to { t } else { i.to_f32() * every }))
+    }
+    path.tip = if last.to_f32() == to { path.point(n - 1) } else { position(t) }
+    path
+}
+
+@derive(Copy, Eq)
+pub enum TrailPattern { Solid, Dashes, Dots }
+
+@derive(Copy)
+pub struct TrailStyle {
+    /// Dashes alternate whole time intervals. Dots mark equal times, so
+    /// greater spacing on the page really does indicate greater speed.
+    pub pattern: TrailPattern = .Solid
+    /// Keep just the latest marks on screen. Zero shows the whole trail.
+    pub last: u32 = 0
+    /// 0 keeps the whole trace opaque. 1 fades the oldest mark to clear.
+    pub fade: f32 = 0.0
+}
+
+/// Dashes keep their phase when the oldest mark falls off the ring.
+priv fn Trail.each(path: Trail, p: TrailStyle, draw: (math.Vec3, math.Vec3, f32) -> ()) {
+    if path.count == 0 { return }
+    let dots = p.pattern == .Dots
+    let start = if p.last > 0 && p.last < path.count { path.count - p.last } else { 0u32 }
+    let end = if dots || path.tip != path.point(path.count - 1) { path.count } else { path.count - 1 }
+    if start >= end { return }
+    // Keep the fade on visible marks. A final gap must not dim the last
+    // dash or make the only dash disappear.
+    let dashed = p.pattern == .Dashes
+    if dashed {
+        start += (start + path.first) % 2
+        end -= (end - 1 + path.first) % 2
+    }
+    if start >= end { return }
+    let fade = std.f32.clamp(p.fade, 0.0, 1.0)
+    let i = start
+    while i < end {
+        let a = path.point(i)
+        let b = if dots { a } else if i + 1 == path.count { path.tip } else { path.point(i + 1) }
+        if b.is_finite() && (dots || (a.is_finite() && b.distance_sq(a) > 0.00000001)) {
+            let alpha = if i == end - 1 { 1.0 } else { 1.0 - fade * (end - 1 - i).to_f32() / (end - 1 - start).to_f32() }
+            if alpha > 0.0 { draw(a, b, alpha) }
+        }
+        i += if dashed { 2 } else { 1 }
+    }
+}
+
+/// Draw in the current 3D group. Reuses the unit meshes regardless of
+/// how many different paths are drawn. r is a tube or dot radius.
+pub fn Space.trail(mut s: Space, path: Trail, r: f32, paint: Mat, p: TrailStyle = TrailStyle {}) {
+    if path.count == 0 || !(r > 0.0 && std.f32.is_finite(r)) { return }
+    // Small marks can occur hundreds of times per frame. Use a light ball
+    // or flat-ended tube, without the rounded rims of a full-size rod.
+    let dots = p.pattern == .Dots
+    let id = if dots {
+        ensure(mut s, "trail dot") { mut m => m.ball(16) }
+    } else {
+        ensure(mut s, "trail line") { mut m =>
+            let a = math.Vec2.new(1.0, -0.5)
+            let b = math.Vec2.new(1.0, 0.5)
+            m.lathe([math.Vec2.new(0.0, -0.5), a, a, b, b, math.Vec2.new(0.0, 0.5)],
+                [math.Vec2.NEG_Y, math.Vec2.NEG_Y, math.Vec2.X, math.Vec2.X, math.Vec2.Y, math.Vec2.Y], 12)
+        }
+    }
+    path.each(p) { a, b, alpha =>
+        let look = Mat { color: paint.color.fade(alpha), ..paint }
+        if dots { put(mut s, id, b, math.Vec3.splat(r), look) } else { put_rod(mut s, id, a, b, r, look) }
+    }
+}
+
+/// Draw the x,y coordinates in the current 2D group. thick is the stroke
+/// width or the dot diameter. Use the same trail for multiple views.
+pub fn Gfx.trail(mut g: Gfx, path: Trail, thick: f32, color: Color, p: TrailStyle = TrailStyle {}) {
+    if !(thick > 0.0 && std.f32.is_finite(thick)) { return }
+    path.each(p) { a, b, alpha =>
+        if p.pattern == .Dots { g.circle(b.x, b.y, thick * 0.5, fill: color.fade(alpha)) }
+        else { g.line(a.x, a.y, b.x, b.y, thick, color.fade(alpha)) }
+    }
+}
+
+test "marks interpolate each clock crossing, including several in a single frame" {
+    for hz in [10u32, 30, 60, 120] {
+        let path = Trail {}
+        for i in 0..=hz {
+            let t = i.to_f32() / hz.to_f32()
+            path.record(t, v3(10.0 * t, 1.0, 0.0), 0.025)
+        }
+        assert path.count == 41
+        for i in 0..path.count {
+            assert std.f32.abs(path.point(i).x - i.to_f32() * 0.25) < 0.00001
+        }
+        path.record(1.0, math.Vec3.ZERO, 0.025)
+        assert path.count == 41 && path.tip.x == 10.0
+        path.record(0.1, math.Vec3.Y, 0.025)
+        assert path.count == 1 && path.point(0) == math.Vec3.Y
+        path.record(0.2, math.Vec3.X, 0.05)
+        assert path.count == 1 && path.point(0) == math.Vec3.X
+        path.clear()
+        assert path.count == 0
+    }
+}
+
+test "a bounded trace and a large jump agree after wrapping, shifting and resuming" {
+    let path = Trail {}
+    path.record(0.0, math.Vec3.ZERO, 0.25)
+    path.record(100.0, math.Vec3.X.scale(100.0), 0.25)
+    path.shift(math.Vec3.Y)
+    path.record(101.0, v3(101.0, 1.0, 0.0), 0.25)
+    let ideal = trace(101.0, 0.25) { t => v3(t, 1.0, 0.0) }
+    assert path.count == 128 && path.first == ideal.first
+    for i in 0..path.count { assert path.point(i).distance(ideal.point(i)) < 0.00001 }
+    path.record(101.0, math.Vec3.ZERO, 0.0)
+    assert path.count == 0
+}
+
+test "a fractional tip completes a line but never adds a premature time dot" {
+    let path = trace(1.25, 0.5) { t => v3(t * 100.0, t * t, 0.0) }
+    let g = Gfx.new(Input {})
+    g.trail(path, 2.0, WHITE)
+    assert g.words.len() == 33 && g.words[26] == 125.0
+    let dots = Gfx.new(Input {})
+    dots.trail(path, 4.0, WHITE, pattern: .Dots)
+    assert dots.words.len() == 78 && dots.words[58] == 100.0
+    let dashes = Gfx.new(Input {})
+    dashes.trail(path, 2.0, WHITE, pattern: .Dashes, fade: 0.75)
+    assert dashes.words.len() == 22 && dashes.words[10] == 0.25
+    assert dashes.words[13] == 100.0 && dashes.words[15] == 125.0 && dashes.words[21] == 1.0
+}
+
+test "an offset clock keeps the boundary and short fades keep their only segment" {
+    let path = Trail.EMPTY
+    path.record(5.0, math.Vec3.ZERO, 0.1)
+    path.record(5.1, math.Vec3.X, 0.1)
+    assert path.count == 2 && path.point(1) == math.Vec3.X
+    let g = Gfx.new(Input {})
+    g.trail(path, 1.0, WHITE, fade: 1.0)
+    assert g.words.len() == 11 && g.words[10] == 1.0
+    path.record(5.5, math.Vec3.X.scale(5.0), 0.1)
+    assert path.count == 6
+    let recent = Gfx.new(Input {})
+    recent.trail(path, 2.0, WHITE, pattern: .Dots, last: 2)
+    assert recent.words.len() == 52 && recent.words[6] == 4.0 && recent.words[32] == 5.0
+}
+
+test "crossings visit the right boundary once and bound work on a long frame" {
+    let seen: Vec<u32> = []
+    crossings(0.0, 0.5, 0.25) { mark, u =>
+        seen.push(mark)
+        assert u == mark.to_f32() * 0.5
+    }
+    crossings(0.5, 0.5, 0.25) { _, _ => assert false }
+    crossings(0.5, 0.1, 0.25) { _, _ => assert false }
+    crossings(0.5, 0.8, 0.25) { mark, _ => seen.push(mark) }
+    assert seen.len() == 3 && seen[0] == 1 && seen[1] == 2 && seen[2] == 3
+    let count = 0u32
+    crossings(0.25, 4000.0, 0.25) { mark, _ =>
+        assert mark == 16000 - 127 + count
+        count += 1
+    }
+    assert count == 128
+}
+
+test "dashes keep the phase of the original clock after wrapping" {
+    let path = trace(129.5, 1.0) { t => v3(t, 0.0, 0.0) }
+    let g = Gfx.new(Input {})
+    g.trail(path, 3.0, WHITE, pattern: .Dashes, last: 3, fade: 1.0)
+    assert g.words.len() == 11 && g.words[2] == 128.0 && g.words[4] == 129.0 && g.words[10] == 1.0
+    let fresh = trace(130.5, 1.0) { t => v3(t, 0.0, 0.0) }
+    let next = Gfx.new(Input {})
+    next.trail(fresh, 3.0, WHITE, pattern: .Dashes, last: 3)
+    assert next.words.len() == 22 && next.words[2] == 128.0 && next.words[13] == 130.0 && next.words[15] == 130.5
+}

@@ -3,7 +3,7 @@ namespace circular
 
 fn turn_slide() -> stage.Slide<State> {
     stage.Slide { key: "turn", title: "Same speed, new direction", draw: turn_words, ui: .Some(turn_ui), scene: .Some(stage.Scene { tick: turn_tick, shot: turn_shot, set: turn_set, physics: .Some(turn_physics) }), notes: """
-        The speedometer never moves. Is the velocity constant? Velocity has a direction, and the arrow keeps swinging round.
+        Each dot marks a fifth of a second. The car travels the same distance between dots. Is its velocity constant? Watch the arrow turn.
 
         Pause it, or drag the slider, and ask which way the car is heading at that instant. It is always along the edge of the circle, at a right angle to the radius.
 
@@ -12,28 +12,46 @@ fn turn_slide() -> stage.Slide<State> {
 }
 const ROAD_R: f32 = 4.0
 const CAR_V: f32 = 6.0
+const DOT_TIME: f32 = 0.2
 fn turn_tick(mut st: State, in: stage.Input, begin: bool) {
-    if begin { st.turn = Lap { angle: if in.preview() { 0.7 } else { 0.0 }, period: stage.TAU * ROAD_R / CAR_V } }
+    if begin {
+        st.turn = Lap { angle: if in.preview() { 0.7 } else { 0.0 }, period: stage.TAU * ROAD_R / CAR_V }
+        st.turn_time = 0.0
+        st.turn_path.clear()
+        if in.preview() {
+            st.turn_path = stage.trace(2.0, DOT_TIME) { t => around(0.7 + (t - 2.0) * CAR_V / ROAD_R, ROAD_R, 0.03) }
+        }
+    }
     st.turn_car = on_road(in, "circular/turn", st.turn.angle, ROAD_R, CAR_V, begin)
     if st.turn.on { st.turn.angle = st.turn_car.angle }
+    if !in.preview() { st.turn_path.record(st.turn_time, st.turn_car.at, DOT_TIME) }
 }
 fn turn_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    drive(mut g, "circular/turn", st.turn.angle, ROAD_R, CAR_V, if st.turn.on { g.dt } else { 0.0 }, reset || st.lap_changed)
+    if st.lap_changed {
+        st.turn_time = 0.0
+        st.turn_path.clear()
+    }
+    let dt = if st.turn.on { g.dt } else { 0.0 }
+    drive(mut g, "circular/turn", st.turn.angle, ROAD_R, CAR_V, dt, reset || st.lap_changed)
+    st.turn_time += dt
     st.lap_changed = false
 }
 fn turn_shot(st: State, g: stage.Gfx) -> stage.Shot { view(3.0, 0.0, 0.3, 0.3, 37.0, 0.0, 0.80, 0.36) }
 fn turn_set(st: State, mut s: stage.Space) {
     s.group(x: stop(3.0)) { mut s =>
-        road(mut s, ROAD_R, 1.9)
+        road(mut s, ROAD_R, 1.9, false)
         island(mut s, 1.15)
+        s.group(y: 0.12) { mut s =>
+            s.trail(st.turn_path, 0.12, stage.marker(GO, 0.85), pattern: .Dots, last: 11, fade: 0.85)
+        }
         car_at(mut s, st.turn_car.at, st.turn.angle, ROAD_R)
-        arrow(mut s, st.turn_car.at.add(stage.v3(0.0, 1.72, 0.0)), st.turn_car.speed.scale(0.48), GO, 0.12)
+        s.vector(st.turn_car.at.add(stage.v3(0.0, 1.72, 0.0)), st.turn_car.speed, 0.12, arrow_paint(GO), scale: 0.48)
     }
 }
 fn turn_words(mut st: State, mut g: stage.Gfx) {
     headline(mut g, "Same speed.\nNew direction.")
-    copy(mut g, LEFT, 284.0, "Velocity is both, so it keeps changing.")
-    let w = st.turn_car.speed.normalize_or_zero()
+    copy(mut g, LEFT, 284.0, "One dot every 0.2 seconds.")
+    let w = st.turn_car.speed
     let r = stage.rect(LEFT, 400.0, 660.0, 360.0)
     card(mut g, r)
     words(mut g, r.x + 44.0, r.y + 40.0, "Speed", 32.0, 600.0, SUB)
@@ -43,7 +61,7 @@ fn turn_words(mut st: State, mut g: stage.Gfx) {
     let cx = r.x + 495.0
     g.circle(cx, r.cy(), 126.0, fill: SOFT)
     g.circle(cx, r.cy(), 9.0, fill: TEAL)
-    vector(mut g, cx, r.cy(), w.x * 114.0, w.z * 114.0, TEAL, 13.0)
+    g.vector(math.Vec2.new(cx, r.cy()), math.Vec2.new(w.x, w.z), 13.0, TEAL, length: 114.0)
     let b = bar(mut g, 1120.0)
     cell(mut g, b, 52.0, "Around the lap", "${num(std.f32.round(st.turn.angle / stage.TAU * 360.0))}°")
 }
@@ -55,5 +73,5 @@ fn turn_ui(mut st: State, mut g: stage.Gfx) {
         st.turn.angle = at
         st.turn.on = false
     }
-    if g.main_button("turn-play", act(r, 220.0), if st.turn.on { "Pause" } else { "Drive" }, symbol: if st.turn.on { "pause.fill" } else { "play.fill" }, tint: DEEP) { st.turn.on = !st.turn.on }
+    if g.play_button("turn-play", act(r, 220.0), st.turn.on, label: "Drive", tint: DEEP) { st.turn.on = !st.turn.on }
 }

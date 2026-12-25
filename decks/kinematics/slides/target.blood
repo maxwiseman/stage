@@ -97,7 +97,7 @@ fn target_set(st: State, mut s: stage.Space) {
     launcher(mut s, z0, if p.result == 1 { p.shot.angle } else { p.angle })
     if p.result > 0 {
         let at = st.target_body.at
-        trail(mut s, p.shot, z0, p.t, 0.08, if p.result == 2 { POS } else { stage.WHITE })
+        flight_path(mut s, st.target_body.trail(0.08), z0, 0.08, if p.result == 2 { POS } else { stage.WHITE })
         ball(mut s, 0.0, at.y, z0 + at.x)
     }
 }

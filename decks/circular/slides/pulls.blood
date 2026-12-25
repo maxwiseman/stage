@@ -85,26 +85,25 @@ fn held(mut s: stage.Space, i: u64, p: Pulls) {
             post(mut s)
             string(mut s, stage.v3(0.0, FLY_Y, 0.0), at)
             plane(mut s, at, p.heading, 0.22)
-            arrow(mut s, at.add(stage.v3(0.0, 0.5, 0.0)), stage.v3(0.0, FLY_Y, 0.0).sub(at).normalize_or_zero().scale(1.5), CORAL, 0.13)
+            s.vector(at.add(stage.v3(0.0, 0.5, 0.0)), stage.v3(0.0, FLY_Y, 0.0).sub(at), 0.13, arrow_paint(CORAL), length: 1.5)
         }
         1 => {
             road(mut s, 3.0, 1.8)
             s.group(scale: 1.1) { mut s => s.model(ICONS, "tree") }
             car_at(mut s, p.road.at, p.road.angle, 3.0)
-            arrow(mut s, p.road.at.add(stage.v3(0.0, 1.72, 0.0)), around(p.road.angle, -1.8, 0.0), CORAL, 0.13)
+            s.vector(p.road.at.add(stage.v3(0.0, 1.72, 0.0)), around(p.road.angle, -1.8, 0.0), 0.13, arrow_paint(CORAL))
         }
         2 => {
             let at = p.moon.add(stage.v3(0.0, 2.6, 0.0))
-            let inward = p.moon.normalize_or_zero().scale(-1.0)
             s.group(y: 2.6, yaw: p.earth, scale: 1.45) { mut s => s.model(ICONS, "globe") }
             s.group(x: at.x, y: at.y, z: at.z, scale: 0.42) { mut s => s.model(ICONS, "moon") }
-            arrow(mut s, at.add(inward.scale(0.45)), inward.scale(1.2), CORAL, 0.12)
+            s.vector(at, p.moon.scale(-1.0), 0.12, arrow_paint(CORAL), gap: 0.45, length: 1.2)
         }
         _ => {
             track(mut s, 0.0, stage.TAU, true)
             cart_at(mut s, p.cart, p.tilt)
             let up = stage.v3(sin(p.tilt), cos(p.tilt), 0.0)
-            arrow(mut s, p.cart.add(up.scale(1.15)), up.scale(1.15), CORAL, 0.12)
+            s.vector(p.cart, up, 0.12, arrow_paint(CORAL), gap: 1.15, length: 1.15)
         }
     }
 }

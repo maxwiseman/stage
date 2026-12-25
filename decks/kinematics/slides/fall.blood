@@ -33,33 +33,43 @@ fn fall_set(st: State, mut s: stage.Space) {
     let t = st.fall.t
     let z = spot(8.0) + TOSS_Z
     launcher(mut s, z, 90.0)
-    for i in 1..=4 {
-        let k = i.to_f32() * 0.5
-        if k <= t { ghost(mut s, 0.0, TOSS.at(k).y, z, stage.WHITE) }
-    }
+    s.trail(heights(st.fall_body), 0.26, stage.marker(stage.WHITE, 0.45), pattern: .Dots)
     let y = st.fall_body.at.y
     ball(mut s, 0.0, y, z)
     if t > 0.0 && t < TOSS_END {
-        vector(mut s, -0.2, y, z - 1.4, 0.0, st.fall_body.velocity.y * 0.35, VEL)
-        vector(mut s, -0.2, y, z + 1.4, 0.0, 0.0 - GRAVITY * 0.35, ACC)
+        let v = math.Vec3.Y.scale(st.fall_body.velocity.y)
+        // Keep the full lengths visible even just before landing.
+        s.vector(stage.v3(-0.2, y + BALL, z - 1.4), v, 0.17, stage.marker(VEL, 0.45), scale: THROW_SCALE, anchor: if v.y < 0.0 { .Tip } else { .Tail })
+        s.vector(stage.v3(-0.2, y + BALL, z + 1.4), st.fall_body.acceleration, 0.17, stage.marker(ACC, 0.45), scale: 0.35, anchor: .Tip)
+    }
+}
+// The descent revisits the same heights. Keep one dot per height and
+// pin the rising and falling velocities to that same mark.
+priv fn heights(body: stage.Trajectory) -> stage.Trail {
+    stage.trace(std.f32.min(body.time, 2.0) - 0.5, 0.5) { u =>
+        stage.v3(0.0, body.reference(u + 0.5).at.y + BALL, spot(8.0) + TOSS_Z)
     }
 }
 fn fall_words(mut st: State, mut g: stage.Gfx) {
     let t = st.fall.t
     let v = st.fall_body.velocity.y
-    if t < 2.0 { headline(mut g, "At the very top,\nwhat is the acceleration?") } else { headline(mut g, "Still 9.8 m/s² down.\nOnly the velocity was zero.") }
+    let title = if t < 2.0 { "At the very top,\nwhat is the acceleration?" } else { "Still 9.8 m/s² down.\nOnly the velocity was zero." }
+    headline(mut g, title, 100.0, 1160.0)
     if t > 0.0 {
         numbers_row(mut g, 400.0, "Height", "${num1(st.fall_body.at.y)} m", stage.WHITE)
         numbers_row(mut g, 486.0, "Velocity", "${num1(v)} m/s", VEL)
         numbers_row(mut g, 572.0, "Acceleration", "−9.8 m/s²", ACC)
     }
-    let z = spot(8.0) + TOSS_Z
-    for i in 1..=4 {
-        let k = i.to_f32() * 0.5
-        if k <= t {
-            let at = pin(st, g, stage.v3(0.0, TOSS.at(k).y + BALL, z))
-            g.text(at.x - 100.0, at.y, num1(TOSS.up().v(k)), size: 34.0, weight: 700.0, color: VEL, align: .Right, anchor: .Middle)
-            if t >= TOSS_END - k && i < 4 { g.text(at.x + 100.0, at.y, num1(TOSS.up().v(TOSS_END - k)), size: 34.0, weight: 700.0, color: VEL, anchor: .Middle) }
+    let marks = heights(st.fall_body)
+    for i in 0..marks.count {
+        let k = (i + 1).to_f32() * 0.5
+        let at = pin(st, g, marks.point(i))
+        if at.z < 0.0 { continue }
+        let up = st.fall_body.reference(k).velocity.y
+        g.text(at.x - 100.0, at.y, num1(up), size: 34.0, weight: 700.0, color: VEL, align: .Right, anchor: .Middle)
+        if t >= TOSS_END - k && k < 2.0 {
+            let down = st.fall_body.reference(TOSS_END - k).velocity.y
+            g.text(at.x + 100.0, at.y, num1(down), size: 34.0, weight: 700.0, color: VEL, anchor: .Middle)
         }
     }
 }

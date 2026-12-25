@@ -8,6 +8,11 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["sg_*"]
+        linux: Link {
+            c_sources: ["linux/host.c", "linux/process.c", "linux/agent.c"]
+            c_flags: ["-std=gnu11", "-O2"]
+            libs: ["dl"]
+        }
         macos: Link {
             c_sources: ["native/host.m", "native/render.m", "native/glyphs.m", "native/agent.m"]
             include_dirs: ["native"]

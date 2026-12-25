@@ -1,0 +1,152 @@
+/// Vectors and annotations for moving bodies. Use the same drawing commands
+/// for live physics, a replay and a presenter thumbnail.
+namespace stage
+
+/// A bright, shadowless material for arrows and traces.
+pub fn marker(color: Color, glow: f32 = 0.4, rough: f32 = 0.6) -> Mat {
+    Mat { color, glow, rough, casts: false }
+}
+
+/// Which end of the arrow is next to the object it describes.
+@derive(Copy, Eq)
+pub enum VectorAnchor { Tail, Tip }
+
+@derive(Copy)
+pub struct VectorStyle {
+    /// Drawing units per unit of magnitude. For a velocity in m/s, this
+    /// is the number of seconds of travel to show.
+    pub scale: f32 = 1.0
+    /// A positive length shows direction only, overriding scale.
+    pub length: f32 = 0.0
+    /// Place the tail here by default. Use Tip for an arrow pointing at
+    /// the object, e.g. to keep a downward arrow above the ground.
+    pub anchor: VectorAnchor = .Tail
+    /// Leave this much room between the object and the anchored end.
+    pub gap: f32 = 0.0
+    /// Suppress small values in the original units, before scaling.
+    pub threshold: f32 = 0.0
+}
+
+priv fn VectorStyle.factors(p: VectorStyle, magnitude: f32) -> Option<(f32, f32)> {
+    if !(magnitude > 0.0 && magnitude >= p.threshold && std.f32.is_finite(magnitude)) { return .None }
+    let size = if p.length > 0.0 { p.length / magnitude } else { p.scale }
+    let gap = std.f32.max(0.0, p.gap) / magnitude
+    if !(size > 0.0 && std.f32.is_finite(gap + size)) { return .None }
+    if p.anchor == .Tip { .Some((0.0 - gap - size, 0.0 - gap)) } else { .Some((gap, gap + size)) }
+}
+
+/// Draw a vector in canvas coordinates (+y down). For a compass use
+/// `length:` to keep the arrow the same size as its direction changes.
+pub fn Gfx.vector(mut g: Gfx, at: math.Vec2, value: math.Vec2, thick: f32, color: Color, p: VectorStyle = VectorStyle {}) {
+    let .Some((start, end)) = p.factors(value.length()) else { return }
+    let a = at.add(value.scale(start))
+    let b = at.add(value.scale(end))
+    if thick > 0.0 && std.f32.is_finite(thick) && a.is_finite() && b.is_finite() { g.arrow(a.x, a.y, b.x, b.y, thick, color) }
+}
+
+/// A velocity, acceleration or force in the current group's axes (+y up).
+/// Example: `s.vector(body.at, body.velocity, 0.08, stage.marker(blue), scale: 0.4)`.
+pub fn Space.vector(mut s: Space, at: math.Vec3, value: math.Vec3, r: f32, paint: Mat, p: VectorStyle = VectorStyle {}) {
+    let .Some((start, end)) = p.factors(value.length()) else { return }
+    let a = at.add(value.scale(start))
+    let b = at.add(value.scale(end))
+    // Let the head shrink with the shaft as the vector passes through zero.
+    if r > 0.0 && std.f32.is_finite(r) && a.is_finite() && b.is_finite() {
+        s.arrow(a, b, std.f32.min(r, a.distance(b) * 0.2), paint)
+    }
+}
+
+/// Like Camera.project, in the current overlay group's coordinates. Pass the
+/// scene rectangle in canvas coordinates, e.g. g.full(). Negative z means
+/// the anchor is outside the camera's depth range.
+pub fn Gfx.project(g: Gfx, cam: Camera, at: math.Vec3, frame: Rect) -> math.Vec3 {
+    let hidden = v3(0.0, 0.0, -1.0)
+    if !(frame.w > 0.0 && frame.h > 0.0) { return hidden }
+    let q = cam.project(at, frame)
+    if !q.is_finite() || q.z < std.f32.max(cam.near, 0.001) || q.z > cam.far { return hidden }
+    let .Some(p) = g.local(q.x, q.y) else { return hidden }
+    v3(p.x, p.y, q.z)
+}
+
+/// Anchor and unit direction of travel in the overlay. Pass the previous
+/// position of the same point on the model to follow measured displacement.
+/// Both positions use the current camera, so camera motion contributes nothing.
+/// On a repeated pose use the perspective derivative of velocity at the anchor.
+pub fn Gfx.project_direction(g: Gfx, cam: Camera, at: math.Vec3, velocity: math.Vec3, frame: Rect,
+    previous: Option<math.Vec3> = .None) -> Option<(math.Vec2, math.Vec2)> {
+    let a = g.project(cam, at, frame)
+    if a.z < 0.0 { return .None }
+    let origin = math.Vec2.new(a.x, a.y)
+    if previous is .Some(last) {
+        let b = g.project(cam, last, frame)
+        let d = origin.sub(math.Vec2.new(b.x, b.y))
+        if b.z > 0.0 && d.length() >= 0.05 { return .Some((origin, d.normalize_or_zero())) }
+    }
+    // Remove the part pointing along the sightline. Projecting at + velocity
+    // as a second point would fail when a fast body crosses the camera plane.
+    let b = basis(cam)
+    let v = velocity.add(at.sub(cam.eye).scale(velocity.dot(b.z) / a.z))
+    let x = v.dot(b.x)
+    let y = 0.0 - v.dot(b.y)
+    // Purely radial travel can leave a tiny cancellation error. Turning it
+    // into a unit vector would send a compass spinning at the camera.
+    if x * x + y * y <= velocity.dot(velocity) * 0.000000000001 { return .None }
+    let m = g.xf
+    let d = math.Vec2.new(m.d * x - m.c * y, m.a * y - m.b * x)
+    let .Some(unit) = d.try_normalize() else { return .None }
+    .Some((origin, unit))
+}
+
+test "vectors respect scale, fixed length, clearance and a speed threshold" {
+    let g = Gfx.new(Input {})
+    let at = math.Vec2.new(10.0, 20.0)
+    let v = math.Vec2.new(3.0, 4.0)
+    g.vector(at, math.Vec2.ZERO, 2.0, WHITE, length: 30.0)
+    g.vector(at, v, 2.0, WHITE, threshold: 5.1)
+    assert g.words.len() == 0
+    g.vector(at, v, 2.0, WHITE, gap: 10.0, scale: 4.0)
+    assert g.words[0] == stage.wire.LINE && g.words[2] == 16.0 && g.words[3] == 28.0
+    assert g.words[11] == stage.wire.TRI && g.words[13] == 28.0 && g.words[14] == 44.0
+    let next = g.words.len()
+    g.vector(at, v.scale(20.0), 2.0, WHITE, length: 10.0)
+    assert g.words[next + 13] == 16.0 && g.words[next + 14] == 28.0
+    let tip = g.words.len()
+    g.vector(at, math.Vec2.Y, 2.0, WHITE, anchor: .Tip, gap: 2.0, length: 12.0)
+    assert g.words[tip + 3] == 6.0 && g.words[tip + 14] == 18.0
+}
+
+test "projected travel uses one camera and falls back to the tangent on a repeated pose" {
+    let cam = Camera { eye: v3(0.0, 0.0, 5.0), shift: 0.2 }
+    let frame = rect(240.0, 90.0, 600.0, 480.0)
+    let at = v3(1.0, 0.0, 0.0)
+    let g = Gfx.new(Input {})
+    // A fast approach would put at + v behind the eye. At this point the
+    // outward perspective component and upward travel have equal magnitude.
+    let v = v3(0.0, 2.0, 10.0)
+    let .Some((a, d)) = g.project_direction(cam, at, v, frame, .Some(at)) else { assert false; return }
+    assert a.x > frame.cx() && a.y == frame.cy()
+    assert d.x > 0.7 && std.f32.abs(d.x + d.y) < 0.0001
+    let .Some((_, measured)) = g.project_direction(cam, at, v, frame, .Some(math.Vec3.ZERO)) else { assert false; return }
+    assert measured == math.Vec2.X
+    assert g.project_direction(cam, at, math.Vec3.ZERO, frame).is_none()
+    let tilted = Camera { eye: v3(3.0, 5.0, 11.0) }
+    assert g.project_direction(tilted, at, at.sub(tilted.eye), frame).is_none()
+    assert g.project_direction(cam, v3(0.0, 0.0, 5.01), v, frame).is_none()
+    assert g.project_direction(cam, v3(0.0, 0.0, 4.99), v, frame).is_none()
+    assert g.project_direction(cam, v3(0.0, 0.0, -401.0), v, frame).is_none()
+}
+
+test "overlay anchors and directions follow the inverse group transform" {
+    let cam = Camera { eye: math.Vec3.Z }
+    let g = Gfx.new(Input {})
+    let frame = g.full()
+    let checked = false
+    g.group(x: 860.0, y: 540.0, scale: 0.5, angle: TAU * 0.25) { mut g =>
+        let .Some((a, d)) = g.project_direction(cam, math.Vec3.ZERO, math.Vec3.X, frame) else { assert false; return }
+        assert a.distance(math.Vec2.new(0.0, -200.0)) < 0.001
+        assert d.distance(math.Vec2.NEG_Y) < 0.0001
+        checked = true
+    }
+    assert checked
+    g.group(scale: 0.0) { mut g => assert g.project(cam, math.Vec3.ZERO, frame).z < 0.0 }
+}

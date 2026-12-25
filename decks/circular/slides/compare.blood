@@ -45,7 +45,10 @@ fn compare_words(mut st: State, mut g: stage.Gfx) {
             road(mut s, far, 1.7)
             if far > 3.0 { island(mut s, 1.1) } else { s.group(scale: 0.8) { mut s => s.model(ICONS, "pine") } }
             car_at(mut s, ride.at, a, far)
-            if pick > 0 { arrow(mut s, ride.at.add(stage.v3(0.0, 1.77, 0.0)), around(a, 0.0 - std.f32.sqrt(pull_of(v, far)) * 0.85, 0.0), CORAL, 0.15) }
+            if pick > 0 {
+                let toward = stage.v3(0.0, ride.at.y, 0.0).sub(ride.at)
+                s.vector(ride.at.add(stage.v3(0.0, 1.77, 0.0)), toward, 0.15, arrow_paint(CORAL), length: std.f32.sqrt(pull_of(v, far)) * 0.85)
+            }
         }
         let mine = pick == i.to_u32() + 1
         g.symbol(r.x + r.w - 50.0, r.y + 50.0, "heart.fill", 44.0, if mine { CORAL } else { stage.BLACK.fade(0.35) })

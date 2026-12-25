@@ -1,6 +1,6 @@
 # Stage
 
-Stage lets you build interactive presentations in [Blood](https://github.com/anomalyco/blood) and run them on macOS or in a browser. Each deck is a program that draws every frame. A slide can be a live experiment, a game, or a calculation you can rewind.
+Stage lets you build interactive presentations in [Blood](https://github.com/anomalyco/blood) and run them on macOS, Linux or in a browser. Each deck is a program that draws every frame. A slide can be a live experiment, a game, or a calculation you can rewind.
 
 Try the [Inertia deck](decks/inertia). Ask the room what will happen to the duck when the truck stops, then press **Brake**. If someone asks whether a rubber mat would help, you can [add that experiment mid-talk](#slides-from-a-live-agent).
 
@@ -10,7 +10,7 @@ Try the [Inertia deck](decks/inertia). Ask the room what will happen to the duck
 
 A scripted agent offers a follow-up experiment, “What if the truck speeds up?” The presenter accepts and runs it. This clip from an earlier build fast-forwards through the wait.
 
-[Download Stage](#download-stage) · [Run on macOS](#run-it-on-macos) · [Browse the decks](#example-decks) · [Run in a browser](#run-a-deck-in-a-browser) · [Write a deck](#how-a-deck-works)
+[Download Stage](#download-stage) · [Run on macOS](#run-it-on-macos) · [Run on Linux](#run-it-on-linux) · [Browse the decks](#example-decks) · [Run in a browser](#run-a-deck-in-a-browser) · [Write a deck](#how-a-deck-works)
 
 ## Download Stage
 
@@ -19,10 +19,10 @@ Choose an archive from [GitHub Releases](https://github.com/maxwiseman/stage/rel
 | Archive | Available commands |
 | --- | --- |
 | `stage-macos-arm64.tar.gz` | Native `present`, `shot`, `check`, `agent`, `propose` and browser `web`, `export` |
-| `stage-linux-x86_64.tar.gz` | `web` and `export --web` |
+| `stage-linux-x86_64.tar.gz` | Native `present`, `shot`, `check`, `agent`, `propose` and browser `web`, `export` |
 | `stage-windows-x86_64.zip` | `web` and `export --web` with [experimental Windows Blood](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) |
 
-Extract the archive. On macOS 26 or later, keep the folder together and run `./stage-macos-arm64/stage present path/to/deck` with Xcode Command Line Tools installed. Mac deck builds also need Python 3.9+. On Linux run `./stage web path/to/deck` or on Windows run `.\stage.exe web path\to\deck`. Open [the local player](http://127.0.0.1:8764/). The first build fetches the pinned Blood packages.
+Extract the archive. On macOS and Linux, keep the folder together and install Python 3.9+. On macOS 26 or later, run `./stage-macos-arm64/stage present path/to/deck` with Xcode Command Line Tools installed. On Linux, follow the [Linux setup](docs/linux.md) and run `./stage-linux-x86_64/stage present path/to/deck`. On Windows, run `.\stage.exe web path\to\deck` and open [the local player](http://127.0.0.1:8764/). The first build fetches the pinned Blood packages.
 
 The [Release Stage workflow](https://github.com/maxwiseman/stage/actions/workflows/release.yml) builds and tests all three archives. Run it manually for downloadable build artifacts. Pushing a version tag such as `v0.1.0` publishes the tested archives and `SHA256SUMS` as a GitHub Release.
 
@@ -45,6 +45,17 @@ Press **⌘P** for the presenter window shown above. With a second display, Stag
 | Return / Esc in the focused presenter window | Accept / cancel a waiting suggestion |
 | Esc in full screen | Leave full screen |
 | A / D in Inertia’s driving game | Steer left / right |
+
+## Run it on Linux
+
+Install the [Linux dependencies](docs/linux.md). The same command can capture a PNG on a headless machine or a desktop. Use `present` on a desktop to see the GTK controls and presenter window.
+
+```sh
+./stage shot decks/inertia /tmp/brake.png "go stop, wait 2, use brake, wait 1"
+./stage present decks/inertia
+```
+
+Use the slide keys above. **F11** toggles full screen, **Ctrl+P** reopens the presenter window and **Ctrl+Q** ends the talk.
 
 ## Example decks
 
@@ -98,13 +109,13 @@ Write slides in source files, by hand or with a coding agent. Stage calls `deck_
 3. [`slides/stop.blood`](decks/inertia/slides/stop.blood) defines the **Brake** button, the truck’s motion, the camera shot and the presenter notes.
 4. [`direct.blood`](decks/inertia/direct.blood) moves the camera between scenes, even if you press Next halfway through a flight.
 
-**Edit while presenting.** Add a file under `slides/` and its function call in `order.blood`. Both players rebuild in the background. Keep existing slide keys stable and append new fields to the end of the state struct so the talk and simulation can continue where they were. An incompatible layout resets the simulation. A failed build leaves the last working version on screen.
+**Edit while presenting.** Add a file under `slides/` and its function call in `order.blood`. The players rebuild in the background. Keep existing slide keys stable and append new fields to the end of the state struct so the talk and simulation can continue where they were. An incompatible layout resets the simulation. A failed build leaves the last working version on screen.
 
-See the [deck authoring guide](AGENTS.md) for the package layout and [Stage SDK](sdk) for drawing, input, motion and physics.
+See the [deck authoring guide](AGENTS.md) for the package layout and [Stage SDK](sdk) for drawing, input, motion and physics. The [motion diagrams guide](docs/motion.md) covers velocity vectors, trails and draggable graphs.
 
 ## Run a deck in a browser
 
-The web player runs the audience view locally. 3D scenes require hardware WebGPU over HTTPS or localhost. Custom 2D effects use WebGL 2. The two-window presenter, suggestion review and native Liquid Glass controls are available on macOS.
+The web player runs the audience view locally. 3D scenes require hardware WebGPU over HTTPS or localhost. Custom 2D effects use WebGL 2. The two-window presenter and suggestion review are available on macOS and Linux.
 
 To build the web player from source, install Blood 0.0.22, `wasm-ld`, and Python 3.9+. Fetch the [pinned packages](package.lock) once.
 
@@ -139,11 +150,12 @@ Serve the directory over HTTPS or on localhost with the MIME type `application/w
 <summary>What the players share and how rendering differs</summary>
 
 - **macOS.** AppKit handles windows and native controls. Stage composites text, 2D graphics and custom shaders on the same Metal queue as wgpu-native. Stage samples slide panels directly on the GPU. Stage can lower 3D resolution to keep up with the display while keeping text and controls sharp.
+- **Linux.** GTK handles windows and native controls. Cairo and Pango draw the canvas and text, including translucent panels. The compositor reads back wgpu-native scenes and runs custom 2D effects with EGL. Font metrics and symbols can differ across desktops.
 - **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D and WebGPU, with frosted panels and [shadcn controls](web/controls) that match the Mac ones. Text in 3D is flat, and symbols are simplified. Font metrics can vary.
-- **3D scenes.** Both players share the [Blood scene planner](engine/scene.blood), [WGSL lighting and materials](engine/scene.wgsl) and [GLB loader](tools/gpu/models.py). The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB. Every camera gets temporal antialiasing. Choose extra effects per [scene](docs/rendering.md). [Coast](decks/coast/README.md) demonstrates procedural geometry, HDR skies and film effects with the same API.
+- **3D scenes.** All players share the [Blood scene planner](engine/scene.blood), [WGSL lighting and materials](engine/scene.wgsl) and [GLB loader](tools/gpu/models.py). The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB. Every camera gets temporal antialiasing. Choose extra effects per [scene](docs/rendering.md). [Coast](decks/coast/README.md) demonstrates procedural geometry, HDR skies and film effects with the same API.
 - **Physics.** The seven physics examples use the [Blood solver](engine/physics.blood) through the [Stage physics API](sdk/physics.blood). Worlds step at 120 Hz, or 1920 Hz with a rail. Spheres roll and boxes and cylinders stay upright. Inertia records contact and motion for its two-camera replay. Circular uses friction on a turntable, ropes, tyre grip, a two-axle coaster and orbital gravity. Kinematics uses wheel contacts for its ramp jump. Both it and the Calculus decks use seekable trajectories for constant acceleration. Respiration pours beads into three jars. Lensing advances markers along the light paths calculated by the deck. Presenter thumbnails use still poses.
 - **Simulation state.** Give each experiment a clock and stable keys with [`g.simulation`, `g.body` and `g.rail_body`](sdk/physics.blood). Read the previous pose via `g.in.motion`. Run each active scene’s optional `physics` callback after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
-- **Shaders.** Use the SDK’s `shade` signature and common scalar and vector math. The [web adapter](web/shader.js) translates this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Other Metal code may need a port. Test effects in both players.
+- **Shaders.** Use the SDK’s `shade` signature and common scalar and vector math. The [web](web/shader.js) and [Linux](host/linux/effects.c) adapters translate this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Other Metal code may need a port. Test effects in each player.
 
 </details>
 
@@ -162,7 +174,7 @@ The presenter card shows where a suggestion fits in the running order. If you pa
 
 Agents can [use a recipe or write a custom slide](docs/agent-protocol.md#choosing-how-to-build-a-slide). Inertia’s [recipes](decks/inertia/agent.json) expose braking speed, roof friction and duck mass. The demo script works without a microphone or AI service. Stage doesn’t include a listening agent. A paid realtime API may charge while it listens.
 
-**Only connect agents you trust.** Stage runs proposed code on your Mac to generate a preview before you accept it.
+**Only connect agents you trust.** Stage runs proposed code on your machine to generate a preview before you accept it.
 
 ## Animated LaTeX
 
@@ -194,8 +206,9 @@ Use `check` to compile a deck and `shot` to render a specific moment without ope
 
 Open the PNG and check the log for `slide trapped`. A trapped slide can still save the last good frame and exit successfully. Screenshots use the same WebGPU renderer as the live player, with simplified controls and glass. Check native controls in `./stage present`.
 
-- **macOS.** Run `./tools/check-renderer.sh` to capture all eight Inertia slides, check Circular’s five views, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`.
-- **Frame pacing.** Run `STAGE_FRAME_STATS=1 ./stage present decks/inertia` with both windows visible. Compare the opening drive with the split on slide 4. The log reports displayed fps, 3D resolution scale, the 95th percentile and longest gap between displayed frames, dropped drawables and main loop timings. At 120 Hz a refresh takes 8.33 ms. At 60 Hz it takes 16.67 ms. Main loop timings include waiting for drawables and presenter work.
+- **macOS and Linux.** Run `./tools/check-renderer.sh` to capture all eight Inertia slides, check Circular’s five views, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`. Linux needs ImageMagick for pixel checks.
+- **Linux controls.** Run `python3 tools/check-linux.py` for headless shots and a GTK window test on an isolated Xvfb display. See [Linux verification](docs/linux.md#check-the-player).
+- **macOS frame pacing.** Run `STAGE_FRAME_STATS=1 ./stage present decks/inertia` with both windows visible. Compare the opening drive with the split on slide 4. The log reports displayed fps, 3D resolution scale, the 95th percentile and longest gap between displayed frames, dropped drawables and main loop timings. At 120 Hz a refresh takes 8.33 ms. At 60 Hz it takes 16.67 ms. Main loop timings include waiting for drawables and presenter work.
 - **Web and physics.** Run `./tools/check-physics.sh` to export the seven physics examples and exercise the compiled WebAssembly modules. It checks Inertia’s eight slides, including arrow alignment and a reload mid-push, plus the other decks’ trajectories, controls, turntable slip, rope release, loop crossings, ramp landing and orbits. See the [native and web comparison](tools/portability/README.md) for the command parity check.
 
 ## Where things are
@@ -204,9 +217,10 @@ Open the PNG and check the log for `slide trapped`. A trapped slide can still sa
 | --- | --- |
 | [`decks/`](decks) | Example presentations, including [Inertia’s models and Blender script](decks/inertia/models) |
 | [`sdk/`](sdk) | Drawing, motion, input, controls and physics for [deck authors](AGENTS.md) |
-| [`host/`](host) | macOS player, presenter view and [agent protocol](docs/agent-protocol.md) |
+| [`host/`](host) | Native player, presenter view and [agent protocol](docs/agent-protocol.md) |
 | [`host/native/`](host/native) | AppKit windows, 2D compositing and Metal queue sharing |
+| [`host/linux/`](host/linux) | GTK windows, Cairo compositor, WebGPU readback and EGL effects |
 | [`engine/`](engine) | Blood physics and scene planning, shared WGSL and the native WebGPU adapter |
 | [`web/controls/`](web/controls) | The browser's controls: shadcn preset `b1aIcEagM`. `npm install && npm run build` there updates `web/controls.js` and `web/controls.css` |
-| [`tools/controls/`](tools/controls) | A deck with every control, for checking them in both players |
+| [`tools/controls/`](tools/controls) | A deck with every control, for checking them in each player |
 | [`web/`](web) and [`tools/web.py`](tools/web.py) | Browser player, static export and live rebuild server |

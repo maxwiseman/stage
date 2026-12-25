@@ -33,24 +33,25 @@ fn split_set(st: State, mut s: stage.Space) {
     let at = st.split_body.at
     launcher(mut s, z0, p.angle)
     s.rod(stage.v3(0.0, 0.0, z0 + POST), stage.v3(0.0, 13.0, z0 + POST), 0.09, stage.Mat { color: stage.WHITE, rough: 0.6 })
-    for i in 0..=6 {
-        let k = i.to_f32() * 0.5
-        if k <= t + 0.001 {
-            let q = p.at(k)
-            if i > 0 { ghost(mut s, 0.0, q.y, z0 + q.x, stage.WHITE) }
-            s.ball(stage.v3(-2.6, 0.3, z0 + q.x), 0.3, stage.Mat { color: POS, rough: 0.5, glow: 0.3 })
-            s.ball(stage.v3(0.0, q.y + BALL, z0 + POST), 0.3, stage.Mat { color: UP, rough: 0.5, glow: 0.4, casts: false })
-        }
+    let marks = st.split_body.trail(0.5)
+    for i in 0..marks.count {
+        let q = marks.point(i)
+        if i > 0 { ghost(mut s, 0.0, q.y, z0 + q.x, stage.WHITE) }
+        s.ball(stage.v3(-2.6, 0.3, z0 + q.x), 0.3, stage.Mat { color: POS, rough: 0.5, glow: 0.3 })
+        s.ball(stage.v3(0.0, q.y + BALL, z0 + POST), 0.3, stage.marker(UP))
     }
-    trail(mut s, p, z0, t, 0.05, stage.WHITE)
+    flight_path(mut s, st.split_body.trail(0.08), z0, 0.05, stage.WHITE)
     // The ball's shadows on the ground and on the post.
     let thin = stage.Mat { color: stage.WHITE.fade(0.6), glow: 0.5, casts: false }
     s.rod(stage.v3(0.0, at.y + BALL, z0 + at.x), stage.v3(0.0, at.y + BALL, z0 + POST), 0.035, thin)
     s.rod(stage.v3(0.0, at.y + BALL, z0 + at.x), stage.v3(-2.6, 0.1, z0 + at.x), 0.035, thin)
     ball(mut s, 0.0, at.y, z0 + at.x)
     if t > 0.0 && t < ARC_END {
-        vector(mut s, -0.6, at.y, z0 + at.x, st.split_body.velocity.x * 0.35, 0.0, VEL)
-        vector(mut s, -0.6, at.y, z0 + at.x, 0.0, st.split_body.velocity.y * 0.35, VEL)
+        let center = stage.v3(-0.6, at.y + BALL, z0 + at.x)
+        let v = st.split_body.velocity
+        let paint = stage.marker(VEL, 0.45)
+        s.vector(center, math.Vec3.Z.scale(v.x), 0.17, paint, scale: THROW_SCALE)
+        s.vector(center, math.Vec3.Y.scale(v.y), 0.17, paint, scale: THROW_SCALE, anchor: if v.y < 0.0 { .Tip } else { .Tail })
     }
 }
 fn split_words(mut st: State, mut g: stage.Gfx) {
@@ -62,11 +63,11 @@ fn split_words(mut st: State, mut g: stage.Gfx) {
     if t > 0.0 && t < ARC_END {
         let q = st.split_body.at
         let z = spot(10.0) + q.x
-        let a = pin(st, g, stage.v3(-0.6, q.y + BALL, z + st.split_body.velocity.x * 0.35))
+        let a = pin(st, g, stage.v3(-0.6, q.y + BALL, z + st.split_body.velocity.x * THROW_SCALE))
         formula(mut g, a.x + 14.0, a.y, "v_x", 40.0, VEL)
-        let v = st.split_body.velocity.y * 0.35
-        let b = pin(st, g, stage.v3(-0.6, q.y + BALL + v, z))
-        if std.f32.abs(v) > 0.8 { formula(mut g, b.x - 18.0, b.y + (if v > 0.0 { -34.0 } else { 26.0 }), "v_y", 40.0, VEL) }
+        let height = std.f32.abs(st.split_body.velocity.y) * THROW_SCALE
+        let b = pin(st, g, stage.v3(-0.6, q.y + BALL + height, z))
+        if height > 0.8 { formula(mut g, b.x - 18.0, b.y - 34.0, "v_y", 40.0, VEL) }
     }
 }
 priv fn column(mut g: stage.Gfx, x: f32, name: str, a: str, b: str, v: str, color: stage.Color) {

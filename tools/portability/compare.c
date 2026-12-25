@@ -1,4 +1,4 @@
-// Replay a deck's inputs through the native Mac C ABI and compare every command.
+// Replay a deck's inputs through the native C ABI and compare every command.
 #include "deck-native.h"
 #include "engine.h"
 #include <stdio.h>

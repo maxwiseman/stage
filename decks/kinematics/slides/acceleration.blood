@@ -28,18 +28,17 @@ fn acceleration_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
 fn acceleration_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(3.0) + 25.0, 66.0, 0.48) }
 fn acceleration_set(st: State, mut s: stage.Space) {
     let z0 = spot(3.0)
-    let l = gain_line(st.gain.pick)
-    let t = st.gain.clip.t
     let z = z0 + st.acceleration_body.at.x
     ticks(mut s, 0.0, z0, z0 + 50.0, 10.0)
-    for i in 0..=5 { if i.to_f32() <= t + 0.001 { flag(mut s, z0 + l.x(i.to_f32())) } }
+    let flags = st.acceleration_body.trail(1.0)
+    for i in 0..flags.count { flag(mut s, z0 + flags.point(i).x) }
     if st.acceleration_body.velocity.x > 6.0 && st.gain.clip.on { dust(mut s, 0.0, z, st.acceleration_body.velocity.x, z0) }
     car(mut s, 0.0, 0.0, z, 0.0, st.acceleration_body.at.x, "red")
 }
 fn acceleration_words(mut st: State, mut g: stage.Gfx) {
     let l = gain_line(st.gain.pick)
     let t = st.gain.clip.t
-    headline(mut g, "Acceleration is how fast\nvelocity changes.")
+    headline(mut g, "Acceleration is how fast\nvelocity changes.", 100.0, wide(g) - 840.0)
     let x = LEFT
     piece(mut g, mut x, 362.0, "a", 76.0, ACC)
     piece(mut g, mut x, 362.0, "=", 76.0, stage.WHITE)
@@ -53,23 +52,22 @@ fn acceleration_words(mut st: State, mut g: stage.Gfx) {
     readout(mut g, right, 70.0, "Velocity", "${num1(st.acceleration_body.velocity.x)} m/s", VEL)
     let z0 = spot(3.0)
     let last: math.Vec3 = math.Vec3.ZERO
-    for i in 0..=5 {
-        let k = i.to_f32()
-        if k <= t + 0.001 {
-            let at = pin(st, g, stage.v3(FLAG_X, 2.4, z0 + l.x(k)))
-            label(mut g, at, -66.0, num(l.v(k)), 42.0, VEL)
-            if i > 0 {
-                // The change over that second, on a bracket between its two flags.
-                let y = at.y - 112.0
-                let a = std.f32.min(last.x, at.x) + 5.0
-                let b = std.f32.max(last.x, at.x) - 5.0
-                g.line(a, y, b, y, 4.0, ACC)
-                g.line(a, y, a, y + 12.0, 4.0, ACC)
-                g.line(b, y, b, y + 12.0, 4.0, ACC)
-                label(mut g, stage.v3((a + b) * 0.5, y, 1.0), -28.0, signed(l.a), 34.0, ACC)
-            }
-            last = at
+    let flags = st.acceleration_body.trail(1.0)
+    for i in 0..flags.count {
+        let at = pin(st, g, stage.v3(FLAG_X, 2.4, z0 + flags.point(i).x))
+        let speed = st.acceleration_body.reference(i.to_f32()).velocity.x
+        label(mut g, at, -66.0, num(speed), 42.0, VEL)
+        if i > 0 {
+            // The change over that second, on a bracket between its two flags.
+            let y = at.y - 112.0
+            let a = std.f32.min(last.x, at.x) + 5.0
+            let b = std.f32.max(last.x, at.x) - 5.0
+            g.line(a, y, b, y, 4.0, ACC)
+            g.line(a, y, a, y + 12.0, 4.0, ACC)
+            g.line(b, y, b, y + 12.0, 4.0, ACC)
+            label(mut g, stage.v3((a + b) * 0.5, y, 1.0), -28.0, signed(l.a), 34.0, ACC)
         }
+        last = at
     }
     marks(st, mut g, z0, 50, 10)
 }

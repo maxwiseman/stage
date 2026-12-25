@@ -7,11 +7,8 @@ const CREAM: stage.Color = stage.Color { r: 1.0, g: 0.975, b: 0.92 }
 const LEFT: f32 = 104.0
 fn face() -> stage.Font { .Named { family: "Gill Sans" } }
 
-fn fit(g: stage.Gfx) -> f32 { std.f32.min(1.0, g.w / 1920.0) }
-/// How far down that canvas starts, which keeps it in the middle of a narrower screen, like the scene behind it.
-fn lift(g: stage.Gfx) -> f32 { g.h * (1.0 - fit(g)) * 0.5 }
 /// The width of the canvas that words are laid out on.
-fn wide(g: stage.Gfx) -> f32 { g.w / fit(g) }
+fn wide(g: stage.Gfx) -> f32 { std.f32.max(g.w, 1920.0) }
 
 /// The colour of words. In the garden they turn from ink to cream as night falls.
 fn ink(st: State) -> stage.Color { if depth_of(st.lens) > 0 { CREAM } else { INK.mix(CREAM, smooth(stage.span(st.night, 0.35, 0.2))) } }
@@ -78,9 +75,7 @@ fn count(st: State, mut g: stage.Gfx, x: f32, y: f32, value: str, name: str, col
 
 /// Where a point of the scene is on the canvas that words are laid out on.
 fn pin(st: State, g: stage.Gfx, p: math.Vec3) -> math.Vec3 {
-    let q = st.lens.project(p, g.full())
-    let k = fit(g)
-    stage.v3(q.x / k, (q.y - lift(g)) / k, q.z)
+    g.project(st.lens, p, g.full())
 }
 /// A name beside a thing in the scene, joined to it by a thin line. `dx, dy` is where the words go from there.
 fn label(st: State, mut g: stage.Gfx, p: math.Vec3, dx: f32, dy: f32, say: str, size: f32 = 36.0) {
@@ -109,7 +104,9 @@ fn console_at(mut g: stage.Gfx, x: f32, w: f32, body: (mut stage.Gfx, stage.Rect
     r
 }
 /// What a control does, at its left.
-fn tag(mut g: stage.Gfx, x: f32, r: stage.Rect, say: str, size: f32 = 34.0) { g.text(x, r.cy(), say, size: size, weight: 600.0, font: face(), color: INK, anchor: .Middle) }
+fn tag(mut g: stage.Gfx, x: f32, r: stage.Rect, say: str, room: f32, size: f32 = 34.0) {
+    g.fit_text(x, r.cy(), room, say, size: size, weight: 600.0, font: face(), color: INK, anchor: .Middle)
+}
 /// Where the bar's button goes, at its right end.
 fn act(r: stage.Rect, w: f32) -> stage.Rect { stage.rect(r.x + r.w - w - 12.0, r.y + 12.0, w, 84.0) }
 const LEAF: stage.Color = stage.Color { r: 0.09, g: 0.44, b: 0.25 }

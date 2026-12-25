@@ -1,6 +1,6 @@
 // Run against the actual exported modules. No npm packages or browser globals.
 import assert from "node:assert/strict";
-import { player, field } from "./web-test.mjs";
+import { player, field, meshes } from "./web-test.mjs";
 
 const { manifest, accepts, make, input, advance } = await player(
   process.argv[2] ?? ".stage/web-inertia",
@@ -217,12 +217,22 @@ function checkReplay(result) {
     );
     assert.equal(ducks.length, 2);
     assert.deepEqual(ducks[0][1].slice(0, 12), ducks[1][1].slice(0, 12));
+    // Only the overhead camera draws two dashed traces, one dash per 0.1 s.
+    const lines = meshes(result, "trail line");
+    assert.equal(lines.length, 2 * Math.ceil(time * 10));
+    if (time === 1.95) {
+      const mark = lines.at(-1);
+      for (const i of [0, 2])
+        assert(Math.abs(mark[10 + i] + mark[4 + i] / 2 - ducks[0][1][9 + i]) < 0.001,
+          "Recorded trail left Duck");
+    }
     return ducks[0][1].slice(0, 12);
   }
   // A wide footprint stays supported longer than a single point.
   const open = seek(1.95);
   assert(open[10] < 0.8);
   seek(0.5);
+  seek(0);
   assert.deepEqual(seek(1.95), open);
   input.events.set(control(result, "Sides on the truck"), 1);
   frame();

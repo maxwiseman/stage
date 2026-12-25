@@ -21,24 +21,21 @@ cp web/*.{html,css,js} "$bundle/web/"
 cp .stage/gpu/{engine.wasm,stage.wgsl} "$bundle/runtime/"
 
 case "$1" in
-    macos-arm64)
+    macos-arm64|linux-x86_64)
         mkdir -p "$bundle"/{libexec,tools/gpu}
         blood --no-color pkg fetch
         blood --no-color build host.main --release -o "$PWD/$bundle/libexec/stage"
         python3 tools/gpu/build.py native
-        cp .stage/gpu/{engine.dylib,renderer.dylib,stage.wgsl} .stage/gpu/native/lib/libwgpu_native.dylib "$bundle/libexec/"
+        if [[ "$1" == macos-* ]]; then ext=dylib; else ext=so; fi
+        cp .stage/gpu/{engine."$ext",renderer."$ext",stage.wgsl} .stage/gpu/native/lib/libwgpu_native."$ext" "$bundle/libexec/"
         cp stage "$bundle/"
         cp tools/{build-deck.sh,web.py} "$bundle/tools/"
         cp tools/gpu/{build,models}.py "$bundle/tools/gpu/"
         COPYFILE_DISABLE=1 tar -czf ".stage/dist/$name.tar.gz" -C "$work" "$name"
         ;;
-    linux-x86_64|windows-x86_64)
-        # Keep the SDK and player inside the executable on both browser platforms.
+    windows-x86_64)
+        # Keep the SDK and browser player inside the Windows executable.
         (cd "$work" && python -m PyInstaller --onefile --name stage --add-data "$name:." ../../tools/web.py)
-        if [[ "$1" == windows-* ]]; then
-            python -m zipfile -c ".stage/dist/$name.zip" "$work/dist/stage.exe"
-        else
-            tar -czf ".stage/dist/$name.tar.gz" -C "$work/dist" stage
-        fi
+        python -m zipfile -c ".stage/dist/$name.zip" "$work/dist/stage.exe"
         ;;
 esac

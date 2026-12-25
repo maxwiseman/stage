@@ -26,9 +26,11 @@ fn inward_set(st: State, mut s: stage.Space) {
         s.can(stage.v3(0.0, 0.06, 0.0), 0.2, 0.12, stage.Mat { color: INK, rough: 0.6 })
         if half > 0.19 { car(mut s, MIDWAY - half, ROAD_R) }
         car(mut s, MIDWAY + half, ROAD_R)
-        for a in [MIDWAY - half, MIDWAY + half] { arrow(mut s, around(a, ROAD_R, 1.6), along(a).scale(CAR_V * 0.42), GO, 0.11) }
+        for a in [MIDWAY - half, MIDWAY + half] {
+            s.vector(around(a, ROAD_R, 1.6), along(a).scale(CAR_V), 0.11, arrow_paint(GO), scale: 0.42)
+        }
         let pull = change(CAR_V, ROAD_R, st.inward.dt) / st.inward.dt
-        arrow(mut s, around(MIDWAY, ROAD_R, 1.75), around(MIDWAY, pull * -0.34, 0.0), CORAL, 0.13)
+        s.vector(around(MIDWAY, ROAD_R, 1.75), around(MIDWAY, 0.0 - pull, 0.0), 0.13, arrow_paint(CORAL), scale: 0.34)
     }
 }
 fn inward_words(mut st: State, mut g: stage.Gfx) {
@@ -43,10 +45,12 @@ fn inward_words(mut st: State, mut g: stage.Gfx) {
     let x = r.x + 60.0
     let y = r.y + 215.0
     let k: f32 = 178.0 / std.f32.max(sin(0.9), 0.5)
-    vector(mut g, x, y, a.x * k, a.z * k, TEAL)
-    vector(mut g, x, y, b.x * k, b.z * k, TEAL)
-    let reach = (a.z - b.z) * k
-    if reach > 24.0 { vector(mut g, x + a.x * k + 12.0, y + a.z * k, 0.0, 0.0 - reach, CORAL, 11.0) }
+    let origin = math.Vec2.new(x, y)
+    let va = math.Vec2.new(a.x, a.z).scale(k)
+    let vb = math.Vec2.new(b.x, b.z).scale(k)
+    g.vector(origin, va, 9.0, TEAL)
+    g.vector(origin, vb, 9.0, TEAL)
+    g.vector(origin.add(va).add(math.Vec2.new(12.0, 0.0)), vb.sub(va), 11.0, CORAL, threshold: 24.0)
     g.circle(x, y, 9.0, fill: TEAL)
     words(mut g, r.x + r.w - 40.0, r.y + 130.0, "Change", 30.0, 600.0, SUB, .Right)
     words(mut g, r.x + r.w - 40.0, r.y + 168.0, "${num1(change(CAR_V, ROAD_R, dt))} m/s", 54.0, 700.0, DEEP, .Right)

@@ -38,7 +38,7 @@ priv fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.
         if args[0] == "propose" { return propose(place, args)? }
         if args[0] == "check" { return check(place)? }
         if Native.init() == 0 {
-            std.sys.Stdio.eprintln("stage: this Mac has no usable graphics device")
+            std.sys.Stdio.eprintln("stage: could not initialize the native player")
             return 1
         }
         if args[0] == "present" { return present(move place, !args.contains("--background"))? }
@@ -83,9 +83,13 @@ priv fn propose(p: Place, args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.
         std.sys.Stdio.eprintln(HELP)
         return 2
     }
+    let id = args[2].clone()
+    if !safe_id(id) {
+        std.sys.Stdio.eprintln("stage: a proposal id may use a-z, 0-9 and dashes")
+        return 2
+    }
     let files: Vec<FileEdit> = []
     gather(args[3], "", mut files)?
-    let id = args[2].clone()
     let title = args.get_cloned(4) ?? id
     let why = args.get_cloned(5) ?? ""
     let slide = args.get_cloned(6) ?? id

@@ -7,7 +7,7 @@ fn area_slide() -> stage.Slide<State> {
 
         Now add acceleration. The extra is a triangle: base t, height at, and half of base times height. That is where the ½ comes from.
 
-        Set the acceleration to zero, and only the rectangle is left. Set the start velocity to zero, and only the triangle is left. The car stands at the total.
+        Set the acceleration to zero, and only the rectangle is left. Set the start velocity to zero, and only the triangle is left. Drag the graph to change the time. The car stands at the total.
         """ }
 }
 
@@ -30,10 +30,13 @@ fn area_set(st: State, mut s: stage.Space) {
     ticks(mut s, 0.0, z0, z0 + 70.0, 10.0)
     car(mut s, 0.0, 0.0, z0 + x, 0.0, x, "red")
 }
+priv fn area_chart(g: stage.Gfx) -> stage.Plot {
+    stage.Plot { x: wide(g) - 880.0, y: 100.0, w: 720.0, h: 480.0, end: 5.0, lo: 0.0, hi: 25.0 }
+}
 fn area_words(mut st: State, mut g: stage.Gfx) {
     let p = st.area
-    let q = Plot { x: wide(g) - 880.0, y: 100.0, w: 720.0, h: 480.0, end: 5.0, lo: 0.0, hi: 25.0 }
-    headline(mut g, "Displacement is\nthe area under\nthe velocity.")
+    let q = area_chart(g)
+    headline(mut g, "Displacement is\nthe area under\nthe velocity.", 100.0, q.x - LEFT - 124.0)
     axes(mut g, q, 1.0, 5.0, true)
     g.text(q.x, 40.0, "Velocity (m/s)", size: 32.0, weight: 600.0, color: VEL)
     g.text(q.x + q.w, q.y + q.h + 54.0, "Time (s)", size: 28.0, weight: 600.0, color: PALE, align: .Right)
@@ -66,6 +69,7 @@ fn area_words(mut st: State, mut g: stage.Gfx) {
 }
 priv fn round_to(x: f32, step: f32) -> f32 { std.f32.round(x / step) * step }
 fn area_ui(mut st: State, mut g: stage.Gfx) {
+    if pick_time(g, area_chart(g)) is .Some(t) { st.area.t = round_to(std.f32.min(t, 4.0), 0.1) }
     let p = st.area
     let w: f32 = 500.0
     let r = console(mut g, 1560.0) { mut g, r =>

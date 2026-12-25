@@ -1,6 +1,6 @@
 # Coast
 
-Run commands from the repository root. Before the first run, bake `decks/coast/gpu/assets.stagepack` with `python3 -B tools/coast/pack.py`. See [asset inputs](#asset-inputs) for dependencies and credits.
+Run commands from the repository root. Before the first run, bake `decks/coast/gpu/assets.stagepack` with `python3 -B tools/coast/pack.py`. See [asset inputs](#asset-inputs) for dependencies and credits. For [Linux](../../docs/linux.md), the same `shot` script works headlessly. Use `STAGE_SHOT_SAMPLES=2` for a quick check with software Vulkan. The frame timing trace below is specific to macOS.
 
 ## Run and verify
 
@@ -50,6 +50,6 @@ The clouds in the sky stand still, though their shadows drift, and the two do no
 
 ## Asset inputs
 
-Git ignores the generated `decks/coast/gpu/assets.stagepack` because it exceeds 100 MiB. Shader edits need no asset bake. Rebuild geometry or materials with `python3 -B tools/coast/pack.py` on macOS with Blood, Python 3.12, NumPy 2.5.5, opencv-python-headless 5.1.0.95 and meshoptimizer 0.2.30a0. Source files are cached in `.stage/sources` and checked against [SHA-256 pins](../../tools/coast/sources.json).
+Git ignores the generated `decks/coast/gpu/assets.stagepack` because it exceeds 100 MiB. Shader edits need no asset bake. Rebuild geometry or materials with `python3 -B tools/coast/pack.py` on macOS or Linux with Blood, Python 3.12, NumPy 2.5.5, opencv-python-headless 5.1.0.95 and meshoptimizer 0.2.30a0. Building meshoptimizer from source on Ubuntu requires a C++ compiler and `python3-dev`. Source files are cached in `.stage/sources` and checked against [SHA-256 pins](../../tools/coast/sources.json).
 
 Sky, material and scan inputs are [CC0 from Poly Haven](https://polyhaven.com/license). The two skies are [Kloofendal](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest and [Wasteland Clouds](https://polyhaven.com/a/wasteland_clouds_puresky) by Jarod Guest and Sergej Majboroda. Sand materials include [Sand 03](https://polyhaven.com/a/sand_03) by Charlotte Baglioni and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02) by Dimitrios Savva. Rob Tuytel provided the other coastal and aerial materials and rock scans, with Rico Cilliers contributing scan cleanup and grass modeling. Plants include Rico Cilliers’ Shrub 04, James Ray Cock and Jenelle van Heerden’s Wild Rooibos Bush, and Amal Kumar’s Periwinkle Plant.

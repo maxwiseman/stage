@@ -55,13 +55,16 @@ fn angle_set(st: State, mut s: stage.Space) {
     launcher(mut s, z0, if p.clip.on { p.flying } else { p.aim })
     for i in 0..p.count.to_u64() {
         let q = shot_at(p.past[i])
-        trail(mut s, q, z0, q.time(), 0.08, angle_color(p.past[i]))
+        let path = stage.trace(q.time(), 0.08) { t =>
+            let at = q.at(t)
+            stage.v3(at.x, at.y, 0.0)
+        }
+        flight_path(mut s, path, z0, 0.08, angle_color(p.past[i]))
         ball(mut s, 0.0, 0.0, z0 + q.range())
     }
-    let q = shot_at(p.flying)
     if p.clip.on {
         let at = st.angle_body.at
-        trail(mut s, q, z0, p.clip.t, 0.08, angle_color(p.flying))
+        flight_path(mut s, st.angle_body.trail(0.08), z0, 0.08, angle_color(p.flying))
         ball(mut s, 0.0, at.y, z0 + at.x)
     }
 }

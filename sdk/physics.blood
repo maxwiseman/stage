@@ -99,7 +99,7 @@ pub fn Gfx.simulation(mut g: Gfx, key: str, dt: f32, p: Simulation = Simulation 
 /// Declare once per simulation step, outside camera passes. A missing key retires that
 /// body. Up to 32 distinct keys. The returned pose is from the previous step.
 /// Previews and hosts without physics return the initial pose. Stage includes
-/// the same Blood solver for every deck on both macOS and the web.
+/// the same Blood solver for every deck on macOS, Linux and the web.
 pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Motion {
     let id = stage.wire.id(key).to_f32()
     let first = Motion { id, at: start, velocity: p.velocity, rotation: math.Quat.from_rotation_y(p.yaw) }
@@ -199,6 +199,25 @@ pub struct Trajectory {
     pub acceleration: math.Vec3 = math.Vec3.ZERO
 }
 
+priv fn free_pose(start: math.Vec3, initial: math.Vec3, acceleration: math.Vec3, t: f32) -> Motion {
+    Motion {
+        at: start.add(initial.scale(t)).add(acceleration.scale(0.5 * t * t))
+        velocity: initial.add(acceleration.scale(t))
+    }
+}
+
+/// Reference pose at absolute time t in this constant-acceleration stretch.
+/// Does not change the clock or submit a physics step.
+pub fn Trajectory.reference(p: Trajectory, t: f32) -> Motion {
+    free_pose(p.start, p.initial, p.acceleration, t)
+}
+
+/// Equal-time reference marks up to the current pose. Safe to draw after
+/// a seek, in a thumbnail or in several cameras without advancing motion.
+pub fn Trajectory.trail(p: Trajectory, every: f32 = 0.05) -> Trail {
+    trace(p.time, every) { t => if t == p.time { p.at } else { p.reference(t).at } }
+}
+
 /// Time is absolute within this stretch of constant acceleration. Re-seed
 /// directly on jumps or a change of initial conditions. During playback only
 /// predict the display fraction since the last committed pose, never feed it
@@ -217,8 +236,9 @@ pub fn Trajectory.sample(mut p: Trajectory, in: Input, key: str, t: f32, start: 
             p.dt = dt
         }
     }
-    p.at = from.add(v.scale(ahead)).add(acceleration.scale(0.5 * ahead * ahead))
-    p.velocity = v.add(acceleration.scale(ahead))
+    let pose = free_pose(from, v, acceleration, ahead)
+    p.at = pose.at
+    p.velocity = pose.velocity
     p.start = start
     p.initial = initial
     p.acceleration = acceleration
@@ -238,4 +258,22 @@ test "a playing trajectory uses physics samples and a seek ignores stale poses" 
     assert p.at.x == 7.05 && p.dt == 0.05
     p.sample(input, "probe", 0.0, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
     assert p.at.x == 0.0 && p.dt < 0.0
+}
+
+test "reference marks are reversible and never advance the simulation" {
+    let p = Trajectory {}
+    let in = Input { mode: 1 }
+    let v = v3(3.0, 10.0, 0.0)
+    let a = v3(0.0, -10.0, 0.0)
+    p.sample(in, "ball", 2.0, math.Vec3.ZERO, v, a)
+    let full = p.trail(0.5)
+    assert full.count == 5 && full.point(2) == v3(3.0, 5.0, 0.0)
+    assert p.reference(1.0).velocity.y == 0.0
+    assert p.time == 2.0 && p.dt < 0.0 && p.at == v3(6.0, 0.0, 0.0)
+    p.sample(in, "ball", 0.75, math.Vec3.ZERO, v, a)
+    let short = p.trail(0.5)
+    assert short.count == 2 && short.point(1) == full.point(1)
+    p.sample(in, "ball", 0.75, math.Vec3.X, v, a)
+    let shifted = p.trail(0.5)
+    assert shifted.point(1) == short.point(1).add(math.Vec3.X)
 }

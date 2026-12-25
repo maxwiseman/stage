@@ -2,7 +2,9 @@
 import argparse
 import hashlib
 import os
+import platform
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,19 +16,26 @@ ENGINE = ROOT / "engine"
 OUT = ROOT / ".stage/gpu"
 NATIVE = OUT / "native"
 RELEASE = "v27.0.4.1"  # macOS needs the shared-queue accessor in this release.
-ARCHIVE = "wgpu-macos-aarch64-release.zip"
-DIGEST = "214fa6aa3a6d011643f1dcbc5a971db6f9d110f97f94a4c0b7e1e31271ef3b00"
+DIGESTS = {
+    "macos-aarch64": "214fa6aa3a6d011643f1dcbc5a971db6f9d110f97f94a4c0b7e1e31271ef3b00",
+    "linux-x86_64": "9385b8a9e4e6f0b00264757577511097104fedf6db7819aa3e34a106c3dc0a42",
+    "linux-aarch64": "0d8b0172ccc811a811d6813c2d97e0a7e89926f8f618694b595a8c9f7f89e059",
+}
 
 
 def wgpu():
+    name = "macos-aarch64" if sys.platform == "darwin" else f"linux-{platform.machine()}"
+    if name not in DIGESTS:
+        raise SystemExit(f"No pinned wgpu-native library for {name}")
+    library = "libwgpu_native.dylib" if sys.platform == "darwin" else "libwgpu_native.so"
     marker = NATIVE / "wgpu-native-meta/wgpu-native-git-tag"
-    if marker.is_file() and marker.read_text().strip() == RELEASE and (NATIVE/"lib/libwgpu_native.dylib").exists():
+    if marker.is_file() and marker.read_text().strip() == RELEASE and (NATIVE/"lib"/library).exists():
         return
     archive = OUT / "wgpu.zip"
-    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:
-        url = f"https://github.com/gfx-rs/wgpu-native/releases/download/{RELEASE}/{ARCHIVE}"
+    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[name]:
+        url = f"https://github.com/gfx-rs/wgpu-native/releases/download/{RELEASE}/wgpu-{name}-release.zip"
         subprocess.run(["curl", "-fsSL", "--retry", "2", url, "-o", archive], check=True)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[name]:
         raise ValueError("Unexpected wgpu-native archive checksum")
     with zipfile.ZipFile(archive) as z:
         z.extractall(NATIVE)
@@ -85,12 +94,34 @@ def native(name):
     return target
 
 
+def linux():
+    """Keep GUI dependencies out of the CLI, check and Blood unit tests."""
+    wgpu()
+    lib = compile_blood(False)
+    gpu, host = ENGINE / "native", ROOT / "host"
+    ui = host / "linux"
+    target = OUT / "renderer.so"
+    sources = [gpu / "gpu.c", *(ui / s for s in ("render.c", "scene.c", "glyphs.c", "effects.c", "window.c"))]
+    if not changed(target, [*sources, *ui.glob("*.h"), host/"native/stage.h",
+                            gpu/"gpu.h", gpu/"scene.inc", lib, Path(__file__)]):
+        return
+    try:
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gtk+-3.0", "epoxy"], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit("Linux rendering needs pkg-config and the GTK 3 and libepoxy development packages")
+    subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-Wall", "-O3", "-std=gnu11",
+                    "-I", OUT, "-I", NATIVE/"include", "-I", gpu, "-fPIC", "-shared", *sources,
+                    *shlex.split(flags), "-L", NATIVE/"lib", "-lwgpu_native", "-lz", "-lm",
+                    "-L", OUT, "-l:engine.so", "-Wl,-z,defs", "-Wl,-rpath,$ORIGIN:$ORIGIN/native/lib",
+                    "-o", target], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["probe","web","native","engine"])
     args = parser.parse_args()
     mode = args.mode
-    if mode in ( "native", "probe") and sys.platform != "darwin":
+    if (mode=="native" and sys.platform not in ("darwin","linux")) or (mode=="probe" and sys.platform!="darwin"):
         parser.error("Use engine to build the shared library and shaders for a native host, or web for the browser")
     OUT.mkdir(parents=True,exist_ok=True)
     source = shader(mode=="probe")
@@ -103,7 +134,9 @@ def main():
         shutil.copyfile(Path(__file__).with_name("probe.html"),OUT/"probe.html")
         subprocess.run([native("probe"),source,OUT/"native-"],check=True)
         print("Serve .stage/gpu on localhost and open probe.html to compare the browser pixels.")
-    if mode=="native":
+    if mode=="native" and sys.platform=="linux":
+        linux()
+    elif mode=="native":
         native("renderer.dylib")
 
 

@@ -4,6 +4,22 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
+// Match stage.wire.id so tests use stable slide, control and body keys.
+export function id(key) {
+  let h = 1469598103934665603n;
+  for (const b of new TextEncoder().encode(key))
+    h = BigInt.asUintN(48, (h ^ BigInt(b)) * 16777n);
+  return Number(BigInt.asUintN(24, (h >> 20n) ^ h)) || 1;
+}
+
+// Copy matched instance transforms before the deck reuses its frame buffer.
+export function meshes(result, key) {
+  const mesh = id(key);
+  return result.ops
+    .filter(([op, a]) => op === 31 && a[0] === mesh)
+    .map(([, a]) => a.slice());
+}
+
 export async function player(folder) {
   const base = pathToFileURL(resolve(folder) + "/");
   const { Deck, accepts } = await import(new URL("deck.js", base));

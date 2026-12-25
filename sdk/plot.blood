@@ -1,0 +1,74 @@
+/// Plot a quantity against time. The deck chooses the grid, units and labels.
+namespace stage
+
+/// A plot in the current 2D group. Time increases to the right, values
+/// increase upwards. The horizontal domain is [start, end], vertical [lo, hi].
+@derive(Copy)
+pub struct Plot {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub start: f32 = 0.0
+    pub end: f32
+    pub lo: f32 = 0.0
+    pub hi: f32
+}
+
+pub fn Plot.px(p: Plot, t: f32) -> f32 {
+    if p.end <= p.start { p.x } else { p.x + p.w * (t - p.start) / (p.end - p.start) }
+}
+pub fn Plot.py(p: Plot, v: f32) -> f32 {
+    if p.hi <= p.lo { p.y + p.h } else { p.y + p.h * (p.hi - v) / (p.hi - p.lo) }
+}
+pub fn Plot.at(p: Plot, t: f32, v: f32) -> math.Vec2 { math.Vec2.new(p.px(t), p.py(v)) }
+
+/// Read a press or drag on a plot in its drawing group. Optional margins
+/// extend the hit area over tick labels. The result stays in the time range.
+pub fn Plot.pick(p: Plot, g: Gfx, sides: f32 = 0.0, above: f32 = 0.0, below: f32 = 0.0) -> Option<f32> {
+    if g.in.preview() || (g.in.down == 0 && g.in.pressed == 0) { return .None }
+    if !(p.w > 0.0 && p.h > 0.0 && p.end > p.start) { return .None }
+    let .Some(at) = g.local(g.in.px, g.in.py) else { return .None }
+    if at.x < p.x - sides || at.x > p.x + p.w + sides || at.y < p.y - above || at.y > p.y + p.h + below { return .None }
+    .Some(mix(p.start, p.end, std.f32.clamp((at.x - p.x) / p.w, 0.0, 1.0)))
+}
+
+/// A graph ready for g.trail. Sample both endpoints, up to 127 equal
+/// intervals. Use a separate curve for each continuous stretch.
+pub fn Plot.curve(p: Plot, steps: u32, value: (f32) -> f32) -> Trail {
+    if steps == 0 || !(p.end > p.start && p.hi > p.lo) { return Trail.EMPTY }
+    let n = std.f32.min(steps.to_f32(), 127.0)
+    trace(n, 1.0) { i =>
+        let t = if i == n { p.end } else { mix(p.start, p.end, i / n) }
+        let q = p.at(t, value(t))
+        v3(q.x, q.y, 0.0)
+    }
+}
+
+test "curves include the endpoints and respect a nonzero start and negative values" {
+    let p = Plot { x: 10.0, y: 30.0, w: 60.0, h: 80.0, start: 2.0, end: 8.0, lo: -10.0, hi: 10.0 }
+    let curve = p.curve(6) { t => t * 2.0 - 10.0 }
+    assert curve.count == 7
+    assert curve.point(0) == v3(10.0, 94.0, 0.0)
+    assert curve.point(3) == v3(40.0, 70.0, 0.0)
+    assert curve.point(6) == v3(70.0, 46.0, 0.0)
+    let full = p.curve(1000) { t => t }
+    assert full.count == 128 && full.point(0).x == p.x && full.point(127).x == p.x + p.w
+}
+
+test "a plot can be scrubbed in its own nested transform, including a label margin" {
+    let p = Plot { x: 10.0, y: 20.0, w: 80.0, h: 40.0, start: 2.0, end: 6.0, hi: 10.0 }
+    let g = Gfx.new(Input { px: 180.0, py: 75.0, down: 1 })
+    assert p.pick(g).is_none()
+    g.group(x: 200.0, y: 50.0, scale: 0.5) { mut g =>
+        g.group(angle: TAU * 0.25) { mut g =>
+            let .Some(t) = p.pick(g) else { assert false; return }
+            assert std.f32.abs(t - 4.0) < 0.0001
+        }
+    }
+    let press = Gfx.new(Input { px: 96.0, py: 61.0, pressed: 1 })
+    assert p.pick(press).is_none()
+    assert (p.pick(press, 6.0, 0.0, 1.0) ?? 0.0) == 6.0
+    let hover = Gfx.new(Input { px: 30.0, py: 40.0 })
+    assert p.pick(hover).is_none()
+}

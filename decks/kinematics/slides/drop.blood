@@ -37,7 +37,6 @@ fn drop_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
 fn drop_shot(st: State, g: stage.Gfx) -> stage.Shot { side_view(spot(9.0), 64.0, 0.62) }
 fn drop_set(st: State, mut s: stage.Space) {
     let z0 = spot(9.0) + DROP_Z
-    let t = st.drop.clip.t
     s.group(z: z0) { mut s => s.model("models/things.glb", "tower") }
     s.group(y: TOWER + BALL, z: z0 - 1.9, scale: 0.8) { mut s => s.model("models/launcher.glb", "barrel") }
     s.block(stage.v3(0.0, TOWER - 0.35, z0 - 1.9), stage.v3(0.5, 0.7, 1.4), 0.06, stage.Mat { color: INK, rough: 0.5 })
@@ -46,15 +45,14 @@ fn drop_set(st: State, mut s: stage.Space) {
     s.rod(stage.v3(0.0, TOWER - 0.6, z0 - 3.0), stage.v3(0.0, TOWER + 1.35, z0 - 3.0), 0.09, arm)
     s.rod(stage.v3(0.0, TOWER + 1.35, z0 - 3.0), stage.v3(0.0, TOWER + 1.35, z0 + LET_GO), 0.09, arm)
     s.rod(stage.v3(0.0, TOWER + 1.35, z0 + LET_GO), stage.v3(0.0, TOWER + 1.05, z0 + LET_GO), 0.16, arm)
-    for i in 1..=5 {
-        let k = i.to_f32() * 0.4
-        if k <= t {
-            let y = drop_line().x(k)
-            let to = z0 + MUZZLE + SIDEWAYS * k
-            ghost(mut s, 0.0, y, z0 + LET_GO, stage.rgb(0x9cc6ff))
-            ghost(mut s, 0.0, y, to, stage.rgb(0xffb08a))
-            s.rod(stage.v3(0.0, y + BALL, z0 + LET_GO), stage.v3(0.0, y + BALL, to), 0.06, stage.Mat { color: stage.WHITE, glow: 0.5, casts: false })
-        }
+    let left = st.dropped_body.trail(0.4)
+    let right = st.fired_body.trail(0.4)
+    for i in 1..left.count {
+        let a = left.point(i)
+        let b = right.point(i)
+        ghost(mut s, 0.0, a.y, z0 + a.x, stage.rgb(0x9cc6ff))
+        ghost(mut s, 0.0, b.y, z0 + b.x, stage.rgb(0xffb08a))
+        s.rod(stage.v3(0.0, a.y + BALL, z0 + a.x), stage.v3(0.0, b.y + BALL, z0 + b.x), 0.06, stage.marker(stage.WHITE, 0.5))
     }
     let dropped = st.dropped_body.at
     let fired = st.fired_body.at
@@ -66,8 +64,9 @@ fn drop_words(mut st: State, mut g: stage.Gfx) {
     let x: f32 = 780.0
     let look = stage.Type { size: 100.0, weight: 800.0, font: face(), leading: 0.98, tracking: -0.012 }
     // Nothing to read while they fall.
-    if t == 0.0 { g.text(x, 66.0, "One is dropped.\nOne is fired sideways.\nWhich lands first?", look) } else if t >= DROP_END {
-        g.text(x, 66.0, "They land together.", look)
+    let room = wide(g) - x - LEFT
+    if t == 0.0 { g.fit_text(x, 66.0, room, "One is dropped.\nOne is fired sideways.\nWhich lands first?", look) } else if t >= DROP_END {
+        g.fit_text(x, 66.0, room, "They land together.", look)
         copy(mut g, x, 186.0, "Going sideways\ndoesn’t change the fall.", 48.0)
     }
     if st.drop.pick == 0 { copy(mut g, x, 386.0, "Same height, same moment.", 44.0) }

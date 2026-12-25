@@ -53,14 +53,18 @@ jobs:
           shutil.unpack_archive(archive, root)
           with open(os.environ["GITHUB_PATH"], "a") as f:
               print(root / "bin" if os.name == "nt" else root, file=f)
-      - name: Install WebAssembly linker
+      - name: Install Linux renderer, WebAssembly linker and test tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld clang rsync pkg-config libgtk-3-dev libepoxy-dev zlib1g-dev \
+            libvulkan1 mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri libgles2 \
+            fonts-dejavu-core fonts-liberation imagemagick xvfb xauth xdotool
       - name: Install WebAssembly linker
         if: runner.os == 'macOS'
         run: command -v wasm-ld || brew install lld
       - name: Install browser CLI packager
-        if: runner.os != 'macOS'
+        if: runner.os == 'Windows'
         run: python -m pip install pyinstaller==6.22.3
       - name: Build release
         run: |
@@ -76,7 +80,9 @@ jobs:
               cli=./stage.exe ;;
             Linux)
               tar -xzf .stage/dist/*.tar.gz -C smoke
-              cli=./stage ;;
+              cli=./stage-linux-x86_64/stage
+              smoke/stage-linux-x86_64/stage check decks/inertia
+              python3 tools/check-linux.py --stage smoke/stage-linux-x86_64/stage ;;
             macOS)
               tar -xzf .stage/dist/*.tar.gz -C smoke
               cli=./stage-macos-arm64/stage

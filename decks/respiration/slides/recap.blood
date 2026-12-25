@@ -19,7 +19,7 @@ fn recap_words(mut st: State, mut g: stage.Gfx) {
     // The block's shadow falls this way, so lighten the ground under the words.
     let pale = stage.rgb(0xe6f2f0)
     g.rect(stage.rect(x - 260.0, -600.0, 1300.0, 2400.0), fill: pale.fade(0.0), fill_to: .Some(pale), angle: 0.0)
-    words(mut g, x, 96.0, "From sugar to ATP", 104.0, 600.0, c)
+    g.fit_text(x, 96.0, 900.0, "From sugar to ATP", size: 104.0, weight: 600.0, color: c, font: face(), tracking: -0.015)
     let names = ["Glycolysis", "Krebs cycle", "Electron transport"]
     let where_ = ["Splits the sugar, in the cytosol", "Releases the carbon as CO₂, in the matrix", "Uses oxygen, on the inner membrane"]
     let gives = ["2", "2", "26"]
@@ -32,7 +32,7 @@ fn recap_words(mut st: State, mut g: stage.Gfx) {
     }
     let y: f32 = 268.0 + 3.0 * 172.0
     g.line(x, y, x + 900.0, y, 2.5, c.fade(0.25))
-    words(mut g, x, y + 32.0, "One glucose, about", 58.0, 600.0, c)
+    g.fit_text(x, y + 32.0, 490.0, "One glucose, about", size: 58.0, weight: 600.0, color: c, font: face())
     words(mut g, x + 900.0, y + 28.0, "30 ATP", 92.0, 600.0, c, .Right)
     copy(st, mut g, x, y + 160.0, "Day and night, in every living cell.")
 }

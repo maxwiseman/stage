@@ -113,19 +113,19 @@ fn chain_words(mut st: State, mut g: stage.Gfx) {
     under(st, mut g, stage.v3(2000.95, y - 3.62, 0.6), if c.oxygen { "O₂ to H₂O" } else { "O₂ missing" }, 36.0)
     under(st, mut g, stage.v3(2004.3, y - 3.62, 0.6), "ATP synthase", 36.0)
     let q = pin(st, g, stage.v3(2009.0, y + 0.0, 1.0))
-    words(mut g, wide(g) - LEFT, q.y - 190.0, "Between membranes", 32.0, 400.0, ink(st), .Right, .Middle)
+    words(mut g, wide(g) - LEFT, q.y - 190.0, "Between\nmembranes", 32.0, 400.0, ink(st), .Right, .Middle)
     words(mut g, wide(g) - LEFT, q.y + 200.0, "Matrix", 32.0, 400.0, ink(st), .Right, .Middle)
 }
 fn chain_ui(mut st: State, mut g: stage.Gfx) {
     let c = st.chain
     let r = console(mut g, 1240.0) { mut g, r =>
-        tag(mut g, r.x + 52.0, r, "Oxygen")
-        tag(mut g, r.x + 350.0, r, "Protons held back")
+        tag(mut g, r.x + 42.0, r, "Oxygen", 124.0)
+        tag(mut g, r.x + 332.0, r, "Protons held back", 270.0)
         let bar = stage.rect(r.x + 630.0, r.cy() - 12.0, 230.0, 24.0)
         g.rect(bar, fill: INK.fade(0.16), radius: 12.0)
         g.rect(stage.rect(bar.x, bar.y, std.f32.max(24.0, bar.w * c.charge), 24.0), fill: LEAF, radius: 12.0)
         let n = std.f32.round(c.rate * 0.3 * 10.0).to_u32()
-        tag(mut g, r.x + 912.0, r, "${n / 10}.${n % 10} ATP a second", 34.0)
+        tag(mut g, r.x + 894.0, r, "${n / 10}.${n % 10} ATP a second", 304.0)
     }
     st.chain.oxygen = g.toggle("oxygen", stage.rect(r.x + 176.0, r.y + 24.0, 120.0, 60.0), c.oxygen, "Oxygen")
 }

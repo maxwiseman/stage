@@ -28,6 +28,10 @@ pub struct State {
     pub lap_changed: bool = false
     pub turn_car: OnRoad = OnRoad {}
     pub rides: [OnRoad; 3] = [OnRoad {}; 3]
+    pub orbit_path: stage.Trail = stage.Trail.EMPTY
+    pub attempts: [stage.Trail; 4] = [stage.Trail.EMPTY; 4]
+    pub turn_path: stage.Trail = stage.Trail.EMPTY
+    pub turn_time: f32 = 0.0
 }
 
 /// Something going round: its angle, its seconds per lap, and whether it is moving.

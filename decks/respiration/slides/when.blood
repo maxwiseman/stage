@@ -40,7 +40,7 @@ fn when_set(st: State, mut s: stage.Space) {
 }
 fn when_words(mut st: State, mut g: stage.Gfx) {
     if st.when.pick == 0 {
-        headline(st, mut g, "When does a plant\nrespire?", 112.0)
+        g.fit_text(LEFT, 78.0, 1040.0, "When does a plant\nrespire?", size: 112.0, weight: 600.0, color: ink(st), font: face(), tracking: -0.015, leading: 1.0)
         return
     }
     headline(st, mut g, "All the time.", 112.0)

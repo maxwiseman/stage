@@ -129,7 +129,17 @@ void stage_gpu_free(StageGPU *g) {
 StageGPU *stage_gpu_create(const char *wgsl) {
     StageGPU *g = calloc(1, sizeof *g);
     if (!g) return NULL;
+#ifdef __linux__
+    // The scene shaders load depth textures. wgpu's GLES backend cannot
+    // translate that operation. Keep EGL for the separate 2D shader adapter.
+    WGPUInstanceExtras extras = {.chain.sType = (WGPUSType)WGPUSType_InstanceExtras,
+                                 .backends = WGPUInstanceBackend_Vulkan};
+    WGPUInstanceDescriptor instance = WGPU_INSTANCE_DESCRIPTOR_INIT;
+    instance.nextInChain = &extras.chain;
+    g->instance = wgpuCreateInstance(&instance);
+#else
     g->instance = wgpuCreateInstance(NULL);
+#endif
     if (!g->instance) goto fail;
     WGPURequestAdapterOptions opts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
     opts.powerPreference = WGPUPowerPreference_HighPerformance;
@@ -145,7 +155,12 @@ StageGPU *stage_gpu_create(const char *wgsl) {
     message("GPU adapter", info.device);
     bool cpu = info.adapterType == WGPUAdapterType_CPU;
     wgpuAdapterInfoFreeMembers(info);
+#ifdef __linux__
+    // A Linux shot can run on a headless builder with Mesa's Vulkan ICD.
+    if (cpu) fprintf(stderr, "stage: using software WebGPU, rendering may be slow\n");
+#else
     if (cpu) goto fail;
+#endif
     WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
     desc.uncapturedErrorCallbackInfo.callback = gpu_error;
     desc.uncapturedErrorCallbackInfo.userdata1 = g;

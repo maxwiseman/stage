@@ -43,10 +43,15 @@ fn finish_tick(mut st: State, in: stage.Input, begin: bool) {
     // Mark the measured centre of mass every quarter simulation second
     // while both wheels are clear. Interpolate across display boundaries.
     if p.at.x >= 2.0 && m.at.x < GAP {
-        let delay = p.count.to_f32() * 0.25 - p.elapsed
-        if p.step > 0.0 && delay <= p.step && p.count < 8 {
-            p.marks[p.count.to_u64()] = p.at.add(m.at.sub(p.at).scale(delay / p.step))
-            p.count += 1
+        if p.count == 0 {
+            p.marks[0] = p.at
+            p.count = 1
+        }
+        stage.crossings(p.elapsed, p.elapsed + p.step, 0.25) { i, u =>
+            if i.to_u64() < p.marks.len() {
+                p.marks[i.to_u64()] = p.at.lerp(m.at, u)
+                p.count = i + 1
+            }
         }
         p.elapsed += p.step
     }

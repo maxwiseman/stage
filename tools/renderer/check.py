@@ -52,11 +52,18 @@ def swatch():
 
 
 def check_frame(path, top, shift=0):
-    # Use the system converter on Mac. The 24-bit BMP rows may be top-down.
+    # Read the same uncompressed 24-bit BMP on both hosts. Rows may be top-down.
     with tempfile.TemporaryDirectory() as temp:
         bmp = Path(temp) / "frame.bmp"
-        subprocess.run(["sips", "-s", "format", "bmp", path, "--out", bmp],
-                       stdout=subprocess.DEVNULL, check=True)
+        if sys.platform == "darwin":
+            command = ["sips", "-s", "format", "bmp", path, "--out", bmp]
+        else:
+            converter = shutil.which("magick") or shutil.which("convert")
+            if not converter:
+                raise SystemExit("Install ImageMagick to check renderer pixels on Linux")
+            command = [converter, path, "-alpha", "off", "-type", "TrueColor",
+                       "-depth", "8", f"bmp3:{bmp}"]
+        subprocess.run(command, stdout=subprocess.DEVNULL, check=True)
         data = bmp.read_bytes()
     offset, _, width, height, _, bits, compression = struct.unpack_from("<IIIiHHI", data, 10)
     if (width, abs(height), bits, compression) != (1920, 1080, 24, 0):

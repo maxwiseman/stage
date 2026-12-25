@@ -30,33 +30,45 @@ fn away(v: f32, a: f32) -> f32 {
 // together so the orbit is well conditioned at the shared 120 Hz tick.
 const KM: f32 = 0.001
 const SATELLITE: str = "orbit/case"
-fn launch(mut p: Orbit) {
+// Sample by swept angle to fit a full lap even on a very slow ellipse.
+const ARC: f32 = stage.TAU / 96.0
+fn launch(mut st: State) {
+    let p = st.orbit
     if p.state > 0 {
-        let seen = false
-        for i in 0..p.count.to_u64() { if p.past[i] == p.shot { seen = true } }
-        if !seen {
+        let slot = p.count
+        for i in 0..p.count { if p.past[i.to_u64()] == p.shot { slot = i } }
+        if slot == p.count {
             if p.count == 4 {
-                for i in 1..4 { p.past[i - 1] = p.past[i] }
-                p.count = 3
-            }
-            p.past[p.count.to_u64()] = p.shot
-            p.count += 1
+                for i in 1..4 {
+                    p.past[i - 1] = p.past[i]
+                    st.attempts[i - 1] = st.attempts[i]
+                }
+                slot = 3
+            } else { p.count += 1 }
         }
+        p.past[slot.to_u64()] = p.shot
+        st.attempts[slot.to_u64()] = st.orbit_path
     }
     p.shot = p.speed
     p.turned = 0.0
     p.roll = 0.0
     p.far = LAUNCH
     p.state = 1
+    st.orbit = p
+    st.orbit_path.clear()
+    st.orbit_path.record(0.0, sky(LAUNCH, 0.0), ARC)
 }
 fn orbit_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin {
         st.orbit = Orbit {}
+        st.orbit_path.clear()
         if in.preview() {
             st.orbit = Orbit { speed: 7.6, past: [6.0f32, 7.0, 8.4, 0.0], count: 3 }
-            launch(mut st.orbit)
+            launch(mut st)
             st.orbit.turned = 4.4
             st.orbit.far = away(7.6, 4.4)
+            st.orbit_path = preview_path(7.6, 4.4)
+            for i in 0..3 { st.attempts[i] = preview_path(st.orbit.past[i], stage.TAU) }
         }
         return
     }
@@ -65,9 +77,18 @@ fn orbit_tick(mut st: State, in: stage.Input, begin: bool) {
     if in.motion(SATELLITE) is .Some(body) {
         let at = body.at
         let angle = std.f32.atan2(at.x, at.y)
+        let before = p.turned
         p.turned += std.f32.rem_euclid(angle - p.turned + stage.TAU * 0.5, stage.TAU) - stage.TAU * 0.5
         p.far = at.length() / KM
         p.roll = body.angle_xy()
+        if before < stage.TAU && p.far <= EARTH * 12.0 {
+            // Stop at one lap, even on a frame that crossed the launch line.
+            let end = std.f32.min(p.turned, stage.TAU)
+            let far = if p.turned > end {
+                stage.mix(st.orbit.far, p.far, (end - before) / (p.turned - before))
+            } else { p.far }
+            st.orbit_path.record(end, sky(far, end), ARC)
+        }
         if p.far <= EARTH + 0.01 {
             p.state = 2
         }
@@ -92,18 +113,13 @@ const GLOBE_Y: f32 = 46.0
 /// A place in the picture, `far` from the Earth's middle and turned `a` from the top.
 fn sky(far: f32, a: f32) -> math.Vec3 { stage.v3(sin(a) * far / EARTH * GLOBE, GLOBE_Y + cos(a) * far / EARTH * GLOBE, 0.0) }
 fn orbit_shot(st: State, g: stage.Gfx) -> stage.Shot { view(11.0, 0.0, GLOBE_Y - 1.5, 0.0, 39.0, 0.0, 0.07, 0.34) }
-fn path(mut s: stage.Space, v: f32, to: f32, color: stage.Color, r: f32) {
-    let n = std.f32.ceil(std.f32.min(to, stage.TAU) * 14.0).to_u32()
-    if n == 0 { return }
-    let a = sky(LAUNCH, 0.0)
-    for i in 1..=n {
-        let q = std.f32.min(to, stage.TAU) * i.to_f32() / n.to_f32()
-        let far = away(v, q)
-        if far < EARTH * 0.995 || far > EARTH * 12.0 { return }
-        let b = sky(far, q)
-        s.rod(a, b, r, stage.Mat { color, rough: 0.7, glow: 0.15, casts: false })
-        a = b
-    }
+// Thumbnails have no physics history. Clip the reference ellipse at impact.
+fn preview_path(v: f32, to: f32) -> stage.Trail {
+    let e = stretch(v)
+    let end = if away(v, stage.TAU * 0.5) < EARTH {
+        std.f32.min(to, std.f32.acos((LAUNCH * (1.0 + e) / EARTH - 1.0) / e))
+    } else { to }
+    stage.trace(end, ARC) { a => sky(away(v, a), a) }
 }
 fn orbit_set(st: State, mut s: stage.Space) {
     let p = st.orbit
@@ -111,8 +127,9 @@ fn orbit_set(st: State, mut s: stage.Space) {
         s.group(y: GLOBE_Y, yaw: 1.5, scale: GLOBE) { mut s => s.model(ICONS, "globe") }
         // A tower to launch from, much too tall to be real.
         s.rod(sky(EARTH * 0.98, 0.0), sky(LAUNCH * 0.99, 0.0), 0.05, stage.Mat { color: stage.WHITE, rough: 0.4 })
-        for i in 0..p.count.to_u64() { path(mut s, p.past[i], stage.TAU, stage.rgb(0x7d7d7d), 0.026) }
-        if p.state > 0 { path(mut s, p.shot, p.turned, CORAL, 0.038) }
+        let earlier = stage.marker(stage.rgb(0x7d7d7d), 0.15, 0.7)
+        for i in 0..p.count.to_u64() { s.trail(st.attempts[i], 0.026, earlier) }
+        s.trail(st.orbit_path, 0.038, stage.marker(CORAL, 0.15, 0.7))
         let at = if p.state == 0 { sky(LAUNCH, 0.0) } else { sky(p.far, p.turned) }
         // The enlarged case is a marker in front of the globe. Central
         // gravity supplies no torque, even while the direction of travel changes.
@@ -121,9 +138,8 @@ fn orbit_set(st: State, mut s: stage.Space) {
         }
         if p.state == 1 {
             let mid = stage.v3(0.0, GLOBE_Y, 0.0)
-            let down = mid.sub(at).normalize_or_zero()
             let pull = LAUNCH * LAUNCH / (p.far * p.far)
-            if pull > 0.12 { arrow(mut s, at.add(stage.v3(0.0, 0.0, 0.4)), down.scale(1.1 * pull + 0.2), CORAL, 0.055) }
+            if pull > 0.12 { s.vector(at.add(stage.v3(0.0, 0.0, 0.4)), mid.sub(at), 0.055, arrow_paint(CORAL), length: 1.1 * pull + 0.2) }
         }
     }
 }
@@ -151,7 +167,7 @@ fn orbit_ui(mut st: State, mut g: stage.Gfx) {
     let r = bar_at(g, 1260.0)
     st.orbit.speed = std.f32.round(g.slider("launch-speed", slot(r, 300.0, 620.0), st.orbit.speed, 5.0, 11.5, "Launch speed", CORAL) * 10.0) / 10.0
     if g.main_button("launch", act(r, 260.0), "Launch", symbol: "paperplane.fill", tint: DEEP) {
-        launch(mut st.orbit)
+        launch(mut st)
         st.launch_pending = true
     }
 }

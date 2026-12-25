@@ -14,11 +14,12 @@ struct Plot {
     h: f32 = 543.0
     rate: bool = false
 }
-fn Plot.x_at(p: Plot, t: f32) -> f32 { p.x + p.w * t / 6.0 }
-fn Plot.y_at(p: Plot, v: f32) -> f32 { p.y + p.h * (1.0 - v / (if p.rate { 12.0 } else { 36.0 })) }
-fn Plot.point(p: Plot, t: f32) -> math.Vec2 {
-    pt(p.x_at(t), p.y_at(if p.rate { speed(t) } else { distance(t) }))
+fn Plot.axes(p: Plot) -> stage.Plot {
+    stage.Plot { x: p.x, y: p.y, w: p.w, h: p.h, end: 6.0, hi: if p.rate { 12.0 } else { 36.0 } }
 }
+fn Plot.x_at(p: Plot, t: f32) -> f32 { p.axes().px(t) }
+fn Plot.y_at(p: Plot, v: f32) -> f32 { p.axes().py(v) }
+fn Plot.point(p: Plot, t: f32) -> math.Vec2 { p.axes().at(t, if p.rate { speed(t) } else { distance(t) }) }
 
 fn axes(mut g: stage.Gfx, p: Plot, label: str, value: str) {
     let bottom = p.y + p.h
@@ -47,11 +48,11 @@ fn trace(mut g: stage.Gfx, a: math.Vec2, b: math.Vec2, c: stage.Color) {
     g.line(a.x,a.y,b.x,b.y,5.0,c)
 }
 fn curve(mut g: stage.Gfx, p: Plot) {
-    if p.rate {
-        trace(mut g,p.point(0.0),p.point(6.0),LIT)
-    } else {
-        for i in 0..72 { trace(mut g,p.point(i.to_f32()/12.0),p.point((i+1).to_f32()/12.0),WHITE) }
-    }
+    let path = p.axes().curve(if p.rate { 1 } else { 72 }) { t => if p.rate { speed(t) } else { distance(t) } }
+    let c = if p.rate { LIT } else { WHITE }
+    g.trail(path, 17.0, c.fade(0.06))
+    g.trail(path, 9.0, c.fade(0.16))
+    g.trail(path, 5.0, c)
 }
 fn mark(mut g: stage.Gfx, a: math.Vec2, c: stage.Color) {
     g.circle(a.x,a.y,48.0,fill: EMBER.fade(0.16),blur: 26.0)
@@ -83,15 +84,10 @@ fn shade(mut g: stage.Gfx, p: Plot, a: f32, b: f32, ink: f32) {
     }
 }
 
-// Drag or click anywhere in a plot, in window coordinates even on a narrower screen.
+// Include the tick labels. Some slides use only the interval after lo.
 fn pick(g: stage.Gfx, p: Plot, lo: f32 = 0.0) -> Option<f32> {
-    if g.in.down == 0 && g.in.pressed == 0 { return .None }
-    let k = fit(g.w)
-    let x = (g.in.px - g.w*0.5) / k + 960.0
-    let y = (g.in.py - 540.0) / k + 540.0
-    if x < p.x - 28.0 || x > p.x + p.w + 28.0 { return .None }
-    if y < p.y - 30.0 || y > p.y + p.h + 50.0 { return .None }
-    .Some(std.f32.clamp((x - p.x) / p.w * 6.0, lo, 6.0))
+    let .Some(t) = p.axes().pick(g, 28.0, 30.0, 50.0) else { return .None }
+    .Some(std.f32.max(lo, t))
 }
 
 test "position, secant, tangent and integral give consistent answers" {

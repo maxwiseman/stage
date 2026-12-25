@@ -1,14 +1,6 @@
 // Run after exporting all decks with ./stage export decks/<name> --web.
 import assert from "node:assert/strict";
-import { player, field } from "./web-test.mjs";
-
-// Match stage.wire.id so tests use stable slide, control and body keys.
-function id(key) {
-  let h = 1469598103934665603n;
-  for (const b of new TextEncoder().encode(key))
-    h = BigInt.asUintN(48, (h ^ BigInt(b)) * 16777n);
-  return Number(BigInt.asUintN(24, (h >> 20n) ^ h)) || 1;
-}
+import { player, field, id, meshes } from "./web-test.mjs";
 
 function near(actual, expected, tolerance = 0.01) {
   assert(Math.abs(actual - expected) < tolerance, `${actual} ≠ ${expected} ± ${tolerance}`);
@@ -32,13 +24,22 @@ async function run(name, hz = 30) {
     input.events.set(id(key), value);
     frame();
   }
+  function drag(x, y, to = x, frames = 1) {
+    input.ptr = [x, y, 1, 1, 0];
+    frame();
+    input.ptr = [to, y, 1, 0, 0];
+    for (let i = 0; i < frames; i++) frame();
+    input.ptr = [to, y, 0, 0, 1];
+    frame();
+    input.ptr = [0, 0, 0, 0, 0];
+  }
   function pose(key) {
     for (let i = 0; i < deck.count * 11; i += 11)
       if (deck.bodies[i] === id(key)) return deck.bodies.slice(i + 1, i + 11);
     assert.fail(`No pose for ${name} / ${key}`);
   }
   frame();
-  return { frame, go, wait, use, pose, val };
+  return { frame, go, wait, use, drag, pose, val };
 }
 
 // Model transforms use column-major basis vectors. Compare the rendered
@@ -91,9 +92,24 @@ async function circular(hz) {
   use("lap", 1.3);
   wait(0.2);
   near(val("turn.angle"), 1.3);
+  assert.equal(meshes(frame(), "trail dot").length, 1, "Scrub joined two runs");
   use("turn-play");
   wait(1);
   near(val("turn.angle"), 2.8);
+  const dots = meshes(frame(), "trail dot");
+  assert.equal(dots.length, 6);
+  for (let i = 1; i < dots.length; i++) {
+    const a = dots[i - 1], b = dots[i];
+    // One fifth of a second along the circle at 6 m/s.
+    near(Math.hypot(a[10] - b[10], a[12] - b[12]), 8 * Math.sin(0.15));
+    assert(a[16] < b[16], "Trail should brighten towards the car");
+  }
+  use("turn-play");
+  wait(0.4);
+  assert.deepEqual(meshes(frame(), "trail dot"), dots, "Trail moved while paused");
+  use("turn-play");
+  wait(2);
+  assert.equal(meshes(frame(), "trail dot").length, 11);
   go("snap");
   const tethered = pose("plane");
   near(Math.hypot(tethered[0], tethered[2]), 3);
@@ -164,6 +180,22 @@ async function circular(hz) {
     if (height === 6.5) near(val("ride.top"), Math.sqrt(2 * 9.8 * 1.5), 0.08);
   }
   go("orbit");
+  use("launch-speed", 7.6);
+  use("launch");
+  wait(1.5);
+  const satellite = pose("orbit/case");
+  const partial = meshes(frame(), "trail line");
+  assert(partial.length > 20 && partial.length < 28);
+  // The newest segment ends at the previous solver sample on the globe.
+  const base = partial[0], tip = partial.at(-1);
+  const dx = tip[10] + tip[4] / 2 - (base[10] - base[4] / 2);
+  const dy = tip[11] + tip[5] / 2 - (base[11] - base[5] / 2);
+  near(dx, satellite[0] * 2 / 6.371, 0.001);
+  near(dy, (satellite[1] - 6.871) * 2 / 6.371, 0.001);
+  use("launch");
+  const previous = meshes(frame(), "trail line").filter(a => a[13] === a[14]);
+  assert(previous.length >= partial.length && previous.length <= partial.length + 1,
+    "Relaunch drew the rest of an unfinished orbit");
   for (const speed of [6, 7.4, 7.5, 7.6, 10.8]) {
     use("launch-speed", speed);
     use("launch");
@@ -172,14 +204,18 @@ async function circular(hz) {
     if (speed === 7.6) {
       assert(val("orbit.turned") > 2 * Math.PI);
       near(val("orbit.far"), 6871, 70);
+      near(val("orbit_path.time"), 2 * Math.PI, 0.00001);
+      assert.equal(val("orbit_path.count"), 97);
+      assert.equal(meshes(frame(), "trail line").filter(a => a[13] !== a[14]).length, 96);
     }
     if (speed === 10.8) assert(val("orbit.far") > 30000);
   }
+  assert.equal(val("orbit.count"), 4);
   console.log("Circular passed at", hz, "fps");
 }
 
 async function kinematics() {
-  const { go, wait, use, pose, val } = await run("kinematics");
+  const { frame, go, wait, use, drag, pose, val } = await run("kinematics");
   go("start");
   near(pose("kinematics/start")[3], 30);
   go("where");
@@ -187,8 +223,18 @@ async function kinematics() {
   wait(7.1);
   near(val("place.x"), 20);
   near(val("place.gone"), 70);
+  drag(686, 780, 960, 15);
+  near(val("place.x"), 30);
+  assert(!val("place.held"));
+  assert(val("place.gone") >= 79.99);
   go("velocity");
   near(pose("kinematics/velocity")[3], 10);
+  drag(1060 + 760 / 2, 300);
+  near(pose("kinematics/velocity")[0], 30);
+  use("speed", 2);
+  drag(1060 + 760 / 4, 300);
+  near(pose("kinematics/velocity")[0], 45);
+  assert(meshes(frame(), "arrowhead")[0][6] < 0, "Velocity arrow failed to reverse");
   go("acceleration");
   use("play");
   wait(2);
@@ -196,6 +242,8 @@ async function kinematics() {
   near(pose("kinematics/acceleration")[3], 8);
   go("area");
   near(pose("kinematics/area")[0], 40);
+  drag(1040 + 720 / 2, 300);
+  near(pose("kinematics/area")[0], 21.25);
   go("brake");
   use("vote-3");
   wait(6);
@@ -208,11 +256,38 @@ async function kinematics() {
   use("time", 2);
   wait(0.1);
   near(pose("kinematics/graphs")[0], 8);
+  use("play");
+  for (const [t, y, x, v] of [[7, 130, 63, 6], [5, 360, 42, 12], [1, 580, 2, 4]]) {
+    drag(830 + 910 * t / 8, y);
+    assert(!val("graphs.on"));
+    near(val("graphs.t"), t);
+    near(pose("kinematics/graphs")[0], x);
+    near(pose("kinematics/graphs")[3], v);
+  }
+  drag(420, 360);
+  near(val("graphs.t"), 1);
   go("fall");
   use("time", 2);
   wait(0.1);
   near(pose("kinematics/fall")[1], 19.6);
   near(pose("kinematics/fall")[4], 0);
+  const peak = frame();
+  assert.equal(meshes(peak, "trail dot").length, 4);
+  const arrows = meshes(peak, "arrowhead");
+  assert.equal(arrows.length, 1, "Zero velocity should leave only gravity");
+  assert(arrows[0][5] < 0);
+  use("time", 1.5);
+  const rising = frame();
+  assert.equal(meshes(rising, "trail dot").length, 3);
+  assert(meshes(rising, "arrowhead")[0][5] > 0);
+  use("time", 2.5);
+  const falling = meshes(frame(), "arrowhead");
+  assert.equal(falling.length, 2);
+  assert(falling.every(a => a[5] < 0));
+  use("time", 3.91);
+  const landing = meshes(frame(), "arrowhead");
+  assert.equal(landing.length, 2);
+  for (const a of landing) near(a[11] + a[5] / 2, pose("kinematics/fall")[1] + 0.55);
   go("drop");
   use("vote-3");
   wait(4.2);
@@ -221,6 +296,20 @@ async function kinematics() {
   use("play");
   wait(5.1);
   near(pose("kinematics/split")[0], 36);
+  use("time", 1.5);
+  const apex = frame();
+  const path = meshes(apex, "trail line");
+  assert.equal(path.length, 19);
+  const last = path.at(-1);
+  near(last[11] + last[5] / 2, pose("kinematics/split")[1] + 0.55);
+  near(last[12] + last[6] / 2 - (path[0][12] - path[0][6] / 2), pose("kinematics/split")[0]);
+  assert.equal(meshes(apex, "arrowhead").length, 1);
+  use("time", 2.94);
+  const downward = meshes(frame(), "arrowhead").find(a => a[5] < 0);
+  assert(downward, "Missing vertical velocity before landing");
+  near(downward[11] + downward[5] / 2, pose("kinematics/split")[1] + 0.55);
+  use("time", 0);
+  assert.equal(meshes(frame(), "trail line").length, 0);
   go("angle");
   use("launch");
   wait(1);
@@ -259,7 +348,7 @@ async function kinematics() {
 }
 
 for (const name of ["calculus", "calculus_forge"]) {
-  const { go, wait, use, pose, val } = await run(name);
+  const { go, wait, use, drag, pose, val } = await run(name);
   if (name === "calculus") {
     go("coast");
     wait(4);
@@ -274,6 +363,21 @@ for (const name of ["calculus", "calculus_forge"]) {
   use("play");
   wait(1);
   near(pose("calculus/car")[0], 9);
+  const [x, w] = name === "calculus" ? [891, 900] : [874, 914];
+  drag(x + 0.75 * w, 350);
+  near(val("time"), 4.5);
+  near(pose("calculus/car")[0], 20.25);
+  use("play");
+  wait(1.6);
+  near(val("time"), 6);
+  assert(!val("running"));
+  use("play");
+  wait(0.5);
+  near(val("time"), 0.5);
+  assert(val("running"));
+  drag(x - 18, 350);
+  near(val("time"), 0);
+  assert(!val("running"));
   go("theorem");
   use("until", 4);
   wait(0.1);
@@ -303,4 +407,19 @@ for (let pour = 0; pour < 2; pour++) {
       `Bead ${i} outside its jar at ${x}, ${y}, ${z}`);
   }
 }
+jars.go("day");
+jars.use("day-play");
+jars.wait(0.5);
+assert(jars.val("day.hour") > 13);
+jars.drag(134, 660, 514);
+near(jars.val("day.hour"), 12);
+assert(!jars.val("day.on"));
+jars.drag(894, 828);
+near(jars.val("day.hour"), 24);
+jars.use("day-play");
+jars.wait(1);
+near(jars.val("day.hour"), 1.5);
+jars.use("hour", 3.5);
+near(jars.val("day.hour"), 3.5);
+assert(!jars.val("day.on"));
 console.log("Respiration passed");

@@ -14,12 +14,12 @@ const RED: stage.Color = stage.Color { r: 0.93, g: 0.22, b: 0.12 }
 const LEFT: f32 = 96.0
 fn face() -> stage.Font { .Named { family: "Avenir Next Condensed" } }
 
-fn fit(g: stage.Gfx) -> f32 { std.f32.min(1.0, g.w / 1920.0) }
 /// The width of the canvas that words are laid out on.
-fn wide(g: stage.Gfx) -> f32 { g.w / fit(g) }
+fn wide(g: stage.Gfx) -> f32 { std.f32.max(g.w, 1920.0) }
 
-fn headline(mut g: stage.Gfx, words: str, size: f32 = 100.0) {
-    g.text(LEFT, 66.0, words, size: size, weight: 800.0, font: face(), leading: 0.98, tracking: -0.012)
+fn headline(mut g: stage.Gfx, words: str, size: f32 = 100.0, room: f32 = 0.0) {
+    let look = stage.Type { size, weight: 800.0, font: face(), leading: 0.98, tracking: -0.012 }
+    g.fit_text(LEFT, 66.0, if room > 0.0 { room } else { wide(g) - 2.0 * LEFT }, words, look)
 }
 fn copy(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32 = 42.0, color: stage.Color = PALE) {
     g.text(x, y, words, size: size, weight: 500.0, color: color, leading: 1.22, tracking: -0.01)
@@ -63,9 +63,7 @@ fn label(mut g: stage.Gfx, at: math.Vec3, dy: f32, words: str, size: f32, color:
 }
 /// Where a point of the scene is on the canvas that words are laid out on.
 fn pin(st: State, g: stage.Gfx, p: math.Vec3) -> math.Vec3 {
-    let q = st.lens.project(p, g.full())
-    let k = fit(g)
-    stage.v3(q.x / k, q.y / k, q.z)
+    g.project(st.lens, p, g.full())
 }
 
 /// `x` to one decimal place, or none when it is whole, with a proper minus sign.
@@ -81,14 +79,15 @@ fn num1(x: f32) -> str {
 }
 fn signed(x: f32) -> str { if x > 0.04 { "+${num(x)}" } else { num(x) } }
 
-/// A graph against time.
-@derive(Copy)
-struct Plot { x: f32, y: f32, w: f32, h: f32, end: f32, lo: f32, hi: f32 }
-fn Plot.px(p: Plot, t: f32) -> f32 { p.x + p.w * t / p.end }
-fn Plot.py(p: Plot, v: f32) -> f32 { p.y + p.h * (p.hi - v) / (p.hi - p.lo) }
-fn Plot.at(p: Plot, t: f32, v: f32) -> math.Vec2 { math.Vec2.new(p.px(t), p.py(v)) }
+// The controls hug the bottom of a narrow screen. The plots hug the top.
+// Use the same origin as the plot while testing a press in the ui pass.
+fn pick_time(g: stage.Gfx, plot: stage.Plot) -> Option<f32> {
+    let top = g.h * (1.0 - 1.0 / g.fit().scale)
+    let hit = stage.Plot { y: plot.y + top, ..plot }
+    hit.pick(g, 16.0, 12.0, 42.0)
+}
 /// Gridlines every `dt` seconds and `dv` units. `seconds` writes the times underneath.
-fn axes(mut g: stage.Gfx, p: Plot, dt: f32, dv: f32, seconds: bool) {
+fn axes(mut g: stage.Gfx, p: stage.Plot, dt: f32, dv: f32, seconds: bool) {
     let faint = stage.WHITE.fade(0.17)
     let n = std.f32.round(p.end / dt).to_u32()
     for i in 0..=n {
@@ -124,9 +123,7 @@ fn value(mut g: stage.Gfx, x: f32, r: stage.Rect, words: str) {
 }
 /// Plays, pauses or replays a clip. `go` is what it says before the start.
 fn play_button(mut g: stage.Gfx, r: stage.Rect, mut c: Clip, end: f32, go: str) {
-    let words = if c.on { "Pause" } else if c.t >= end { "Again" } else { go }
-    let icon = if c.on { "pause.fill" } else if c.t >= end { "arrow.counterclockwise" } else { "play.fill" }
-    if g.main_button("play", r, words, symbol: icon, tint: RED) { c.press(end) }
+    if g.play_button("play", r, c.on, label: go.clone(), at_end: c.t >= end, tint: RED) { c.press(end) }
 }
 /// Three answers to vote on. Returns the one pressed, from 1.
 fn votes(mut g: stage.Gfx, a: str, b: str, c: str) -> u32 {

@@ -5,7 +5,7 @@ pub const NEXT: u32 = 1
 pub const PROPOSAL: u32 = 2
 pub const UI: u32 = 3
 
-/// `native/host.m`.
+/// Implemented by `native/host.m` on macOS and `linux/host.c` on Linux.
 pub extern service Native {
     fn init() -> i32 = "sg_init"
     fn open(title: [u8], presenter: u32, foreground: u32) = "sg_open"

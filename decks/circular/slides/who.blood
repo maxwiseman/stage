@@ -34,7 +34,8 @@ fn who_set(st: State, mut s: stage.Space) {
         for r in [NEAR_R, FAR_R] {
             let sweep = stage.TAU / WHO_T * 2.0
             s.group(yaw: a - sweep) { mut s => s.mesh("band ${(r * 10.0).to_u32()}", stage.v3(0.0, 0.54, 0.0), math.Vec3.ONE, stage.Mat { color: GO, rough: 0.6, glow: 0.2, casts: false }) { mut m => hoop(mut m, r, 0.26, 0.0, sweep) } }
-            arrow(mut s, around(a, r, if r == NEAR_R { 1.75 } else { 1.1 }), along(a).scale(lap_speed(r, WHO_T) * 0.95), GO, 0.075)
+            let velocity = along(a).scale(lap_speed(r, WHO_T))
+            s.vector(around(a, r, if r == NEAR_R { 1.75 } else { 1.1 }), velocity, 0.075, arrow_paint(GO), scale: 0.95)
         }
     }
 }

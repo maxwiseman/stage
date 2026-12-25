@@ -44,13 +44,13 @@ fn where_tick(mut st: State, in: stage.Input, begin: bool) {
         // Pick the car up with the pointer and slide it along the track.
         let full = stage.rect(0.0, 0.0, in.w, in.h)
         let here = st.lens.project(stage.v3(0.0, 0.8, spot(1.0) + p.x), full)
-        if in.pressed != 0 && std.f32.abs(in.px - here.x) < 150.0 && std.f32.abs(in.py - here.y) < 90.0 { p.held = true }
+        if in.pressed != 0 && here.z > 0.0 && std.f32.abs(in.px - here.x) < 150.0 && std.f32.abs(in.py - here.y) < 90.0 { p.held = true }
         if in.down == 0 { p.held = false }
         if p.held {
-            let far = st.lens.eye.x * -1.0
-            let across = 2.0 * far * std.f32.tan(rad(st.lens.fov) * 0.5) * in.w / in.h
-            let to = (in.px / in.w - 0.5) * across + st.lens.eye.z - spot(1.0)
-            stage.chase(mut p.x, to, 0.12, in.dt)
+            // Lock the cursor height to the car and intersect its lane.
+            if st.lens.plane(in.px, here.y, full, math.Vec3.ZERO, math.Vec3.X) is .Some(to) {
+                stage.chase(mut p.x, to.z - spot(1.0), 0.12, in.dt)
+            }
         }
         p.x = std.f32.clamp(p.x, 0.0, 60.0)
     }
@@ -70,8 +70,7 @@ fn where_set(st: State, mut s: stage.Space) {
     flag(mut s, z0 + 10.0)
     car(mut s, 0.0, 0.0, z0 + p.x, 0.0, p.x, "red")
     // The displacement: straight from the start to the car, whatever happened between.
-    let look = stage.Mat { color: POS, rough: 0.6, glow: 0.4, casts: false }
-    s.arrow(stage.v3(0.0, 5.0, z0 + 10.0), stage.v3(0.0, 5.0, z0 + p.x), 0.22, look)
+    s.vector(stage.v3(0.0, 5.0, z0 + 10.0), math.Vec3.Z.scale(p.x - 10.0), 0.22, stage.marker(POS))
 }
 fn where_words(mut st: State, mut g: stage.Gfx) {
     let p = st.place

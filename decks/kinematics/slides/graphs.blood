@@ -3,7 +3,7 @@ namespace kinematics
 
 fn graphs_slide() -> stage.Slide<State> {
     stage.Slide { key: "graphs", title: "One ride, three graphs", draw: graphs_words, ui: .Some(graphs_ui), scene: .Some(stage.Scene { tick: graphs_tick, shot: graphs_shot, set: graphs_set, physics: .Some(graphs_physics) }), notes: """
-        Play the ride once without talking. Then drag the slider and stop in each part.
+        Play the ride once without talking. Then drag across any graph or use the slider to stop in each part.
 
         0 to 3 s: speeding up. The position curve bends upwards, velocity climbs, acceleration is a flat 4.
         3 to 6 s: steady. Position is a straight line, velocity is flat, acceleration is zero.
@@ -41,19 +41,23 @@ fn graphs_set(st: State, mut s: stage.Space) {
     if st.graphs_body.velocity.x > 5.0 && st.graphs.on { dust(mut s, 0.0, z0 + x, st.graphs_body.velocity.x, z0) }
     car(mut s, 0.0, 0.0, z0 + x, 0.0, x, "red")
 }
+priv fn graph_rows(g: stage.Gfx) -> [stage.Plot; 3] {
+    let w = wide(g) - 1010.0
+    [
+        stage.Plot { x: 830.0, y: 58.0, w, h: 176.0, end: RIDE_END, lo: 0.0, hi: 80.0 }
+        stage.Plot { x: 830.0, y: 288.0, w, h: 132.0, end: RIDE_END, lo: 0.0, hi: 15.0 }
+        stage.Plot { x: 830.0, y: 474.0, w, h: 154.0, end: RIDE_END, lo: -8.0, hi: 8.0 }
+    ]
+}
+
 fn graphs_words(mut st: State, mut g: stage.Gfx) {
     let t = st.graphs.t
     let (part, l, _) = ride_part(t)
-    headline(mut g, "One ride,\nthree graphs.")
+    headline(mut g, "One ride,\nthree graphs.", 100.0, 500.0)
     let say = if part == 0 { "Speeding up" } else if part == 1 { "Steady velocity" } else if t < RIDE_END { "Braking" } else { "Stopped" }
     g.text(LEFT, 318.0, say, size: 52.0, weight: 700.0)
     copy(mut g, LEFT, 396.0, "The slope of position\nis velocity.\nThe slope of velocity\nis acceleration.", 38.0)
-    let w = wide(g) - 1010.0
-    let rows = [
-        Plot { x: 830.0, y: 58.0, w, h: 176.0, end: RIDE_END, lo: 0.0, hi: 80.0 }
-        Plot { x: 830.0, y: 288.0, w, h: 132.0, end: RIDE_END, lo: 0.0, hi: 15.0 }
-        Plot { x: 830.0, y: 474.0, w, h: 154.0, end: RIDE_END, lo: -8.0, hi: 8.0 }
-    ]
+    let rows = graph_rows(g)
     axes(mut g, rows[0], 1.0, 40.0, false)
     axes(mut g, rows[1], 1.0, 15.0, false)
     axes(mut g, rows[2], 1.0, 8.0, true)
@@ -62,15 +66,14 @@ fn graphs_words(mut st: State, mut g: stage.Gfx) {
     name_row(mut g, rows[2], "a (m/s²)", ACC)
     let cx = rows[0].px(t)
     g.line(cx, rows[0].y, cx, rows[2].y + rows[2].h, 3.0, stage.WHITE.fade(0.75))
-    // What is still to come is drawn faintly.
-    for i in 0..80 {
-        let a = i.to_f32() * 0.1
-        let b = a + 0.1
-        let (_, m, q) = ride_part(a)
-        let k: f32 = if a < t { 1.0 } else { 0.3 }
-        seg(mut g, rows[0].at(a, m.x(q)), rows[0].at(b, m.x(q + 0.1)), POS.fade(k))
-        seg(mut g, rows[1].at(a, m.v(q)), rows[1].at(b, m.v(q + 0.1)), VEL.fade(k))
-        seg(mut g, rows[2].at(a, m.a), rows[2].at(b, m.a), ACC.fade(k))
+    // Draw the prediction faintly. Clip the solid lines at the exact
+    // cursor time, even when the scrubber falls between two samples.
+    let path = rows[0].curve(80, ride_x)
+    curves(mut g, rows, path, 0.3)
+    if t > 0.0 {
+        g.clip(stage.rect(rows[0].x - 4.0, 0.0, cx - rows[0].x + 4.0, 640.0)) { mut g =>
+            curves(mut g, rows, path, 1.0)
+        }
     }
     dot(mut g, rows[0].at(t, st.graphs_body.at.x), POS)
     dot(mut g, rows[1].at(t, st.graphs_body.velocity.x), VEL)
@@ -80,10 +83,27 @@ fn graphs_words(mut st: State, mut g: stage.Gfx) {
     value_row(mut g, end, rows[1], num1(st.graphs_body.velocity.x), VEL)
     value_row(mut g, end, rows[2], num1(l.a), ACC)
 }
+priv fn curves(mut g: stage.Gfx, rows: [stage.Plot; 3], path: stage.Trail, alpha: f32) {
+    g.trail(path, 6.0, POS.fade(alpha))
+    // Velocity is linear in each part. Acceleration jumps at each join.
+    let times = [0.0f32, 3.0, 6.0, RIDE_END]
+    for i in 0..3 {
+        let a = times[i]
+        let b = times[i + 1]
+        let (_, m, _) = ride_part(a)
+        seg(mut g, rows[1].at(a, m.v0), rows[1].at(b, m.v(b - a)), VEL.fade(alpha))
+        seg(mut g, rows[2].at(a, m.a), rows[2].at(b, m.a), ACC.fade(alpha))
+    }
+}
 priv fn seg(mut g: stage.Gfx, a: math.Vec2, b: math.Vec2, color: stage.Color) { g.line(a.x, a.y, b.x, b.y, 6.0, color) }
-priv fn name_row(mut g: stage.Gfx, p: Plot, words: str, color: stage.Color) { g.text(p.x - 76.0, p.y + p.h * 0.5, words, size: 34.0, weight: 700.0, color: color, align: .Right, anchor: .Middle) }
-priv fn value_row(mut g: stage.Gfx, x: f32, p: Plot, words: str, color: stage.Color) { g.text(x, p.y + p.h * 0.5, words, size: 44.0, weight: 700.0, color: color, anchor: .Middle, tracking: -0.02) }
-fn graphs_ui(mut st: State, mut g: stage.Gfx) { scrubber(mut g, mut st.graphs, RIDE_END, "Play") }
+priv fn name_row(mut g: stage.Gfx, p: stage.Plot, words: str, color: stage.Color) { g.text(p.x - 76.0, p.y + p.h * 0.5, words, size: 34.0, weight: 700.0, color: color, align: .Right, anchor: .Middle) }
+priv fn value_row(mut g: stage.Gfx, x: f32, p: stage.Plot, words: str, color: stage.Color) { g.text(x, p.y + p.h * 0.5, words, size: 44.0, weight: 700.0, color: color, anchor: .Middle, tracking: -0.02) }
+fn graphs_ui(mut st: State, mut g: stage.Gfx) {
+    let rows = graph_rows(g)
+    let all = stage.Plot { h: rows[2].y + rows[2].h - rows[0].y, ..rows[0] }
+    if pick_time(g, all) is .Some(t) { st.graphs = Clip { t } }
+    scrubber(mut g, mut st.graphs, RIDE_END, "Play")
+}
 /// The bar for a clip that can be played or dragged through.
 fn scrubber(mut g: stage.Gfx, mut c: Clip, end: f32, go: str) {
     let t = c.t
@@ -101,4 +121,16 @@ test "the ride has no jumps in position or velocity" {
         assert std.f32.abs(a.x(u) - b.x(w)) < 0.02 && std.f32.abs(a.v(u) - b.v(w)) < 0.02
     }
     assert std.f32.abs(ride_x(RIDE_END) - 66.0) < 0.001
+}
+
+test "a narrow canvas keeps graph picking at the drawing, above the bottom controls" {
+    let g = stage.Gfx.new(stage.Input { w: 1440.0, px: 963.75, py: 100.0, down: 1 })
+    let k = g.fit().scale
+    let t = 0.0f32
+    g.group(y: g.h * (1.0 - k), scale: k) { mut g =>
+        let rows = graph_rows(g)
+        t = pick_time(g, rows[0]) ?? 0.0
+        assert pick_time(g, rows[1]).is_none()
+    }
+    assert std.f32.abs(t - 4.0) < 0.001
 }

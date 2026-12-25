@@ -62,9 +62,8 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
         if all[i].scene is .Some(_) { picture(s, all[i], all[i], shot, mut g) }
         say(mut s, all[i], 1.0, mut g)
     }
-    let k = fit(g)
     let on = ready && !s.nav.waiting
-    g.group(y: lift(g), scale: k) { mut g => stage.show_ui(mut s, all[i], on, mut g) }
+    g.group(g.fit(wide(g))) { mut g => stage.show_ui(mut s, all[i], on, mut g) }
     stage.step_physics(mut s, all, old, i, s.nav.fresh(), mut g)
 }
 fn advance(mut s: State, slide: stage.Slide<State>, in: stage.Input, begin: bool) {
@@ -79,15 +78,14 @@ fn say(mut s: State, slide: stage.Slide<State>, alpha: f32, mut g: stage.Gfx) {
         g.fade(alpha) { mut g => draw(mut s, mut g) }
         return
     }
-    g.group(y: lift(g), scale: fit(g), alpha: alpha) { mut g => draw(mut s, mut g) }
+    g.group(stage.Place { alpha, ..g.fit(wide(g)) }) { mut g => draw(mut s, mut g) }
 }
 /// Where the camera stands for a slide. A narrower screen sees as much of the scene as a wide one.
 fn view_of(s: State, slide: stage.Slide<State>, g: stage.Gfx) -> stage.Shot {
     if slide.scene is .Some(h) {
         let look = h.shot
         let shot = look(s, g)
-        let k = std.f32.tan(rad(shot.cam.fov) * 0.5) / fit(g)
-        shot.cam.fov = std.f32.atan2(k, 1.0) * 2.0 * 360.0 / stage.TAU
+        shot.cam = shot.cam.zoom(g.fit().scale)
         return shot
     }
     let at = board_at(slide.key)

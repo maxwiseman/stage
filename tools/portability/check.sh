@@ -1,5 +1,5 @@
 #!/bin/bash
-# Local macOS comparison. Deck builds use a fresh scratch directory.
+# Local comparison. Deck builds use a fresh scratch directory.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -9,14 +9,28 @@ echo "Scratch workspace $work"
 python3 "$root/tools/gpu/build.py" web
 python3 "$root/tools/gpu/build.py" engine
 cd "$work"
-cp -R "$root/sdk" "$root/decks/inertia" "$root/decks/circular" "$root/decks/lensing" "$root/package.lock" .
-printf 'Workspace { members: ["sdk", "inertia", "circular", "lensing"], toolchain: "0.0.22" }\n' > workspace.blood
-for deck in inertia circular lensing; do
+decks=(inertia circular kinematics calculus calculus_forge respiration lensing coast)
+cp -R "$root/sdk" "$root/package.lock" .
+# Compare command streams. GPU assets, including Coast's pack, stay in place.
+{
+    printf 'Workspace { members: ["sdk"'
+    for deck in "${decks[@]}"; do
+        mkdir "$deck"
+        cp -R "$root/decks/$deck/"*.blood "$root/decks/$deck/slides" "$deck/"
+        printf ', "%s"' "$deck"
+    done
+    printf '], toolchain: "0.0.22" }\n'
+} > workspace.blood
+if [[ $(uname -s) == Darwin ]]; then
+    ext=dylib
+    libs=(-Wl,-rpath,"$root/.stage/gpu" -Wl,-rpath,@loader_path)
+else
+    ext=so
+    libs=(-lm)
+fi
+for deck in "${decks[@]}"; do
     BLOOD_OBJ_CACHE="$work/obj-$deck" blood --no-color build "$deck" --emit cdylib --target wasm32-unknown-unknown -o "$deck.wasm"
-done
-for deck in inertia circular; do
-    BLOOD_OBJ_CACHE="$work/obj-native-$deck" blood --db "$work/db-$deck" --no-color build "$deck" --emit cdylib --emit-header deck-native.h -o "$work/$deck-native.dylib"
-    clang -Wall -O2 -I. -I"$root/.stage/gpu" "-DDeckState=${deck}_State" "$here/compare.c" "$root/.stage/gpu/engine.dylib" -Wl,-rpath,"$root/.stage/gpu" "./$deck-native.dylib" -Wl,-rpath,@loader_path -o compare
+    BLOOD_OBJ_CACHE="$work/obj-native-$deck" blood --db "$work/db-$deck" --no-color build "$deck" --emit cdylib --emit-header deck-native.h -o "$work/$deck-native.$ext"
+    "${CC:-clang}" -Wall -O2 -I. -I"$root/.stage/gpu" "-DDeckState=${deck}_State" "$here/compare.c" "$root/.stage/gpu/engine.$ext" "$work/$deck-native.$ext" "${libs[@]}" -o compare
     node "$here/probe.mjs" "$deck.wasm" --trace | ./compare
 done
-node "$here/probe.mjs" lensing.wasm --lensing

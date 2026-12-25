@@ -15,10 +15,7 @@ fn car_at(mut s: State, in: stage.Input, t: f32) -> f32 {
 }
 
 priv fn drive(mut s: State, mut g: stage.Gfx) {
-    if s.running {
-        s.time = std.f32.min(s.time + g.dt,6.0)
-        if s.time == 6.0 { s.running = false }
-    }
+    stage.play(mut s.time, mut s.running, g.dt, 6.0)
     let t = if s.running { s.time } else { tenth(s.time) }
     let shown = tenth(t)
     let p = Plot { y: 167.0, h: 489.0 }
@@ -53,9 +50,8 @@ fn road(mut g: stage.Gfx, start: f32, t: f32, position: f32, c: stage.Color) {
     g.circle(x,904.0,8.5,fill: c)
 }
 priv fn drive_ui(mut s: State, mut g: stage.Gfx) {
-    if g.main_button("play",stage.rect(LEFT,687.0,220.0,72.0),if s.running { "Pause" } else { "Play" },symbol: if s.running { "pause.fill" } else { "play.fill" },tint: stage.rgb(0xce492f)) || g.in.hit(.Letter('d')) {
-        if !s.running && s.time >= 6.0 { s.time = 0.0 }
-        s.running = !s.running
+    if g.play_button("play",stage.rect(LEFT,687.0,220.0,72.0),s.running,tint: stage.rgb(0xce492f)) || g.in.hit(.Letter('d')) {
+        stage.toggle_play(mut s.time, mut s.running, 6.0)
     }
     if reset(mut g,"restart",354.0,687.0) {
         s.running = false

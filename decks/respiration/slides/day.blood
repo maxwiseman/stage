@@ -18,7 +18,7 @@ fn day_slide() -> stage.Slide<State> {
 pub struct Day { pub hour: f32 = 13.0, pub on: bool = false, pub pad: bool = false }
 fn day_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.day = Day {} }
-    if st.day.on { st.day.hour = std.f32.rem_euclid(st.day.hour + in.dt * 1.5, 24.0) }
+    stage.play(mut st.day.hour, mut st.day.on, in.dt * 1.5, 24.0, .Loop)
 }
 /// How high the sun stands, 1 at noon and negative at night.
 fn sun_height(hour: f32) -> f32 { sin((hour - 6.0) / 12.0 * stage.TAU * 0.5) }
@@ -61,6 +61,9 @@ fn day_set(st: State, mut s: stage.Space) {
 }
 const GROW: stage.Color = stage.Color { r: 0.16, g: 0.60, b: 0.30 }
 const BURN: stage.Color = stage.Color { r: 0.90, g: 0.33, b: 0.22 }
+fn day_plot() -> stage.Plot {
+    stage.Plot { x: LEFT + 30.0, y: 490.0, w: 760.0, h: 310.0, end: 24.0, hi: 8.4 }
+}
 fn day_words(mut st: State, mut g: stage.Gfx) {
     let h = st.day.hour
     let net = making(h) - burning(h)
@@ -69,30 +72,23 @@ fn day_words(mut st: State, mut g: stage.Gfx) {
     copy(st, mut g, LEFT + 4.0, 322.0, if balanced { "Nothing seems to go in or out." } else if net > 0.0 { "The leaf makes far more than it uses." } else { "The plant lives on sugar it stored by day." })
     // The two rates over a whole day.
     let c = ink(st)
-    let r = stage.rect(LEFT + 30.0, 490.0, 760.0, 310.0)
+    let r = day_plot()
     for i in 0..=4u32 {
-        let x = day_x(r, i.to_f32() * 6.0)
+        let x = r.px(i.to_f32() * 6.0)
         g.line(x, r.y, x, r.y + r.h, 2.0, c.fade(0.12))
         words(mut g, x, r.y + r.h + 28.0, clock(i.to_f32() * 6.0), 28.0, 400.0, c.fade(0.8), .Center, .Middle)
     }
     g.line(r.x, r.y + r.h, r.x + r.w, r.y + r.h, 3.0, c.fade(0.5))
     let green = GROW.mix(stage.rgb(0x7fd87a), st.night)
     let coral = BURN.mix(stage.rgb(0xff8f73), st.night)
-    let up: Vec<math.Vec2> = []
-    let flat: Vec<math.Vec2> = []
-    for i in 0..=96u32 {
-        let t = i.to_f32() * 0.25
-        up.push(math.Vec2.new(day_x(r, t), day_y(r, making(t))))
-        flat.push(math.Vec2.new(day_x(r, t), day_y(r, burning(t))))
-    }
-    g.path(up, 7.0, green)
-    g.path(flat, 7.0, coral)
-    let x = day_x(r, h)
+    g.trail(r.curve(96, making), 7.0, green)
+    g.trail(r.curve(96, burning), 7.0, coral)
+    let x = r.px(h)
     g.line(x, r.y - 6.0, x, r.y + r.h, 3.0, c)
-    g.circle(x, day_y(r, making(h)), 12.0, fill: green, border: 4.0, border_color: stage.WHITE)
-    g.circle(x, day_y(r, burning(h)), 12.0, fill: coral, border: 4.0, border_color: stage.WHITE)
+    g.circle(x, r.py(making(h)), 12.0, fill: green, border: 4.0, border_color: stage.WHITE)
+    g.circle(x, r.py(burning(h)), 12.0, fill: coral, border: 4.0, border_color: stage.WHITE)
     words(mut g, r.x, r.y - 34.0, "Photosynthesis", 34.0, 600.0, green, .Left, .Middle)
-    words(mut g, r.x + 276.0, r.y - 34.0, "Respiration", 34.0, 600.0, coral, .Left, .Middle)
+    words(mut g, r.x + r.w * 0.5, r.y - 34.0, "Respiration", 34.0, 600.0, coral, .Left, .Middle)
     if st.nav.from == 0 && std.f32.abs(net) > 0.55 {
         let k = std.f32.min(1.0, std.f32.abs(net) / 6.0)
         let a = pin(st, g, stage.v3(1.95 + 0.7 + k, 2.9, 1.9))
@@ -101,8 +97,6 @@ fn day_words(mut st: State, mut g: stage.Gfx) {
         words(mut g, b.x, b.y, if net > 0.0 { "O₂ out" } else { "O₂ in" }, 38.0, 600.0, c, .Left, .Middle)
     }
 }
-fn day_x(r: stage.Rect, hour: f32) -> f32 { r.x + r.w * hour / 24.0 }
-fn day_y(r: stage.Rect, v: f32) -> f32 { r.y + r.h * (1.0 - v / 8.4) }
 /// 13.5 as 13:30.
 fn clock(hour: f32) -> str {
     let m = std.f32.round(hour * 12.0).to_u32() * 5
@@ -110,10 +104,11 @@ fn clock(hour: f32) -> str {
     "${h / 10}${h % 10}:${(m % 60) / 10}${m % 10}"
 }
 fn day_ui(mut st: State, mut g: stage.Gfx) {
-    let r = console_at(mut g, LEFT, 800.0) { mut g, r => tag(mut g, r.x + 48.0, r, clock(st.day.hour), 42.0) }
+    if day_plot().pick(g, 24.0, 12.0, 48.0) is .Some(hour) { st.day = Day { hour } }
+    let r = console_at(mut g, LEFT, 800.0) { mut g, r => tag(mut g, r.x + 42.0, r, clock(st.day.hour), 126.0, 42.0) }
     let h = g.slider("hour", stage.rect(r.x + 176.0, r.y + 24.0, 370.0, 60.0), st.day.hour, 0.0, 24.0, "Time of day", LEAF)
     if h != st.day.hour { st.day = Day { hour: h } }
-    if g.main_button("day-play", act(r, 230.0), if st.day.on { "Pause" } else { "Play" }, symbol: if st.day.on { "pause.fill" } else { "play.fill" }, tint: LEAF) { st.day.on = !st.day.on }
+    if g.play_button("day-play", act(r, 230.0), st.day.on, tint: LEAF) { st.day.on = !st.day.on }
 }
 test "a leaf gains by day, loses at night, and breaks even twice" {
     assert making(12.0) > burning(12.0) * 3.0 && making(1.0) == 0.0 && burning(1.0) > 1.0

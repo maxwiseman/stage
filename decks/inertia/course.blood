@@ -113,31 +113,16 @@ fn duck_centre(r: Rider) -> math.Vec3 { stage.v3(r.x, r.y + 0.65, r.z) }
 /// Measure travel at the centre of the rendered toy. Keep a fixed-length
 /// direction marker so perspective and height changes cannot shorten it.
 fn travel_arrow(mut g: stage.Gfx, cam: stage.Camera, previous: math.Vec3, r: Rider) {
-    let p = duck_centre(r)
-    let a = cam.project(p, g.full())
-    let b = cam.project(previous, g.full())
-    let dx = a.x - b.x
-    let dy = a.y - b.y
-    // A zero-time reload can repeat the same pose.
-    if std.f32.hypot(dx, dy) < 0.05 {
-        let next = cam.project(p.add(stage.v3(r.vx, r.vy, r.vz)), g.full())
-        dx = next.x - a.x
-        dy = next.y - a.y
-    }
-    let n = std.f32.hypot(dx, dy)
-    if a.z <= 0.0 || n < 0.001 { return }
-    let x = a.x + dx * 44.0 / n
-    let y = a.y + dy * 44.0 / n
-    let k = 132.0 / n
-    g.arrow(x, y + 3.0, x + dx * k, y + dy * k + 3.0, 12.0, INK.fade(0.36))
-    g.arrow(x, y, x + dx * k, y + dy * k, 10.0, stage.WHITE)
+    let speed = stage.v3(r.vx, r.vy, r.vz)
+    let .Some((at, d)) = g.project_direction(cam, duck_centre(r), speed, g.full(), .Some(previous)) else { return }
+    let style = stage.VectorStyle { gap: 44.0, length: 132.0 }
+    g.vector(at.add(math.Vec2.new(0.0, 3.0)), d, 12.0, INK.fade(0.36), style)
+    g.vector(at, d, 10.0, stage.WHITE, style)
 }
 /// A horizontal velocity arrow above Duck, longer when faster.
 fn going(mut s: stage.Space, r: Rider, y: f32) {
-    let v = std.f32.hypot(r.vx, r.vz)
-    if v < 0.6 { return }
     let a = stage.v3(r.x, r.y + y, r.z)
-    s.arrow(a, a.add(stage.v3(r.vx, 0.0, r.vz).scale(0.42)), 0.1, stage.Mat { color: stage.WHITE, rough: 0.6, glow: 0.4, casts: false })
+    s.vector(a, stage.v3(r.vx, 0.0, r.vz), 0.1, stage.marker(stage.WHITE), scale: 0.42, threshold: 0.6)
 }
 /// Big words at the top left of a scene.
 fn headline(mut g: stage.Gfx, words: str, size: f32) { g.text(96.0, 78.0, words, size: size, weight: 900.0, font: .Rounded, color: INK, leading: 1.0, tracking: -0.02) }

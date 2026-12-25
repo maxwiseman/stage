@@ -15,10 +15,7 @@ fn car_at(mut s: State, in: stage.Input, t: f32) -> f32 {
 }
 
 priv fn drive(mut s: State, mut g: stage.Gfx) {
-    if s.running {
-        s.time = std.f32.min(s.time + g.dt,6.0)
-        if s.time == 6.0 { s.running = false }
-    }
+    stage.play(mut s.time, mut s.running, g.dt, 6.0)
     let t = if s.running { s.time } else { tenth(s.time) }
     let shown = tenth(t)
     heading(mut g,115.0,"POSITION","Where is\nthe car?","Square the time in seconds to\nfind the distance in meters.")
@@ -61,9 +58,8 @@ fn track(mut g: stage.Gfx, start: f32, position: f32) {
     g.circle(x,y,6.0,fill: WHITE)
 }
 priv fn drive_ui(mut s: State, mut g: stage.Gfx) {
-    if g.main_button("play",stage.rect(115.0,853.0,212.0,70.0),if s.running { "Pause" } else { "Play" },symbol: if s.running { "pause.fill" } else { "play.fill" },tint: stage.rgb(0xd83425)) || g.in.hit(.Letter('d')) {
-        if !s.running && s.time >= 6.0 { s.time = 0.0 }
-        s.running = !s.running
+    if g.play_button("play",stage.rect(115.0,853.0,212.0,70.0),s.running,tint: stage.rgb(0xd83425)) || g.in.hit(.Letter('d')) {
+        stage.toggle_play(mut s.time, mut s.running, 6.0)
     }
     if reset(mut g,"restart",350.0) {
         s.running = false

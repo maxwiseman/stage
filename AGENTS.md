@@ -22,12 +22,14 @@ The canvas is always 1080 units tall and `g.w` wide (1920 at 16:9). In 3D, `+y` 
 
 | Need | Use |
 | --- | --- |
-| Shapes, text, SF Symbols, images | `g.rect`, `g.circle`, `g.path`, `g.arrow`, `g.text`, `g.symbol`, `g.image` |
-| Liquid Glass and native controls | `g.glass`, `g.button`, `g.main_button`, `g.slider`, `g.segments`, `g.toggle` |
+| Shapes, text, SF Symbols, images | `g.rect`, `g.circle`, `g.path`, `g.arrow`, `g.text`, `g.fit_text`, `g.symbol`, `g.image` |
+| [Motion diagrams](docs/motion.md) | `g.vector`, `s.vector`, `stage.Trail`, `stage.trace`, `g.trail`, `s.trail`, `stage.Plot` |
+| Fitting, annotations and picking | `g.fit`, `cam.zoom`, `g.project`, `g.project_direction`, `g.local`, `cam.plane` |
+| Native controls and panels | `g.glass`, `g.button`, `g.main_button`, `g.play_button`, `g.slider`, `g.segments`, `g.toggle` |
 | 3D with light, shadow and solid type | `g.scene` with `model`, `block`, `ball`, `can`, `arrow`, `text`, `mesh`, `lawn`, `lamp` |
 | A slide as a picture inside 3D | `g.layer`, then `panel` in a scene |
 | Custom effects | `g.shader` with Metal source |
-| Motion | `stage.span`, `ease_*`, `chase`, `Spring`, and the `motion`, `noise` and `math` packages |
+| Motion | `stage.play`, `stage.toggle_play`, `stage.span`, `ease_*`, `chase`, `Spring`, and the `motion`, `noise` and `math` packages |
 
 Use the native control or glass before drawing an imitation.
 
@@ -43,6 +45,7 @@ stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .So
 - `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
 - `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
 - Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` or `g.rail_body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
+- For live trails append `stage.Trail = stage.Trail.EMPTY` to state. Call `record` once per tick with simulation time. Draw in as many cameras as needed. For a scrubber use `stage.trace` or `Trajectory.trail` to rebuild exactly up to the chosen time.
 - A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
 - Give a scene its own spot, away from its neighbours in the running order.
 
@@ -77,7 +80,9 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 blood check && blood test
 ```
 
-`shot` plays the deck off screen and saves a picture. Look at it. After renderer changes, run `./tools/check-renderer.sh` on a Mac and `./tools/portability/check.sh` for native and WebAssembly parity. The browser uses WebGPU for 3D. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the real window, and `tools/controls` is a deck with every control. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
+`shot` plays the deck off screen on macOS and Linux. Look at the saved picture and read the log. A crash can print `slide trapped`, save the last good picture and still exit with 0. After renderer changes, run `./tools/check-renderer.sh` and `./tools/portability/check.sh` for native and WebAssembly parity. The browser uses WebGPU for 3D.
+
+For [Linux](docs/linux.md), `shot` works without a display. Run `python3 tools/check-linux.py` to check headless rendering and GTK on Xvfb. Pictures and previews draw stand-ins for panels and controls, so check those in `./stage present` too. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the audience window, and `tools/controls` is a deck with every control.
 
 `blood check` accepts a few things the build does not, so always run `./stage check` or `shot` too. The launcher rebuilds from a clean workspace, including after a change to the running order.
 

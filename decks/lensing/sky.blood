@@ -2,7 +2,7 @@ namespace lensing
 
 fn sky(v: View, mut g: stage.Gfx, lens: f32, offset: f32) {
     g.shader(stage.rect(0.0, 0.0, g.w, g.h), SKY, [
-        v.x, v.y, v.scale, v.elevation, v.roll, v.disk, v.bend, v.tag, fit(g.w), lens, offset
+        v.x, v.y, v.scale, v.elevation, v.roll, v.disk, v.bend, v.tag, g.fit().scale, lens, offset
     ])
 }
 

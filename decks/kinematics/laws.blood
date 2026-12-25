@@ -36,17 +36,11 @@ pub fn Throw.range(p: Throw) -> f32 { p.along().x(p.time()) }
 pub struct Clip { pub t: f32 = 0.0, pub on: bool = false }
 /// Moves on by `dt` and stops at `end`.
 pub fn Clip.play(mut c: Clip, dt: f32, end: f32) {
-    if !c.on { return }
-    c.t += dt
-    if c.t >= end {
-        c.t = end
-        c.on = false
-    }
+    stage.play(mut c.t, mut c.on, dt, end)
 }
 /// What pressing its button does: play, pause, or start again from the end.
 pub fn Clip.press(mut c: Clip, end: f32) {
-    if c.t >= end { c.t = 0.0 }
-    c.on = !c.on
+    stage.toggle_play(mut c.t, mut c.on, end)
 }
 
 priv fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }

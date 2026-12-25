@@ -81,6 +81,6 @@ fn belt_set(st: State, mut s: stage.Space) {
     }
 }
 fn belt_words(mut st: State, mut g: stage.Gfx) {
-    g.text(96.0, 70.0, "Things keep doing what they're doing\nuntil something pushes them.", size: 88.0, weight: 900.0, font: .Rounded, color: INK, leading: 1.02, tracking: -0.02)
+    g.fit_text(96.0, 70.0, g.w - 192.0, "Things keep doing what they're doing\nuntil something pushes them.", size: 88.0, weight: 900.0, font: .Rounded, color: INK, leading: 1.02, tracking: -0.02)
     g.text(96.0, 268.0, "That's inertia. A seat belt is the push that stops you.", size: 44.0, weight: 700.0, font: .Rounded, color: INK.fade(0.8))
 }

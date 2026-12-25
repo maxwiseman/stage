@@ -31,6 +31,14 @@ pub fn Camera.mix(a: Camera, b: Camera, t: f32) -> Camera {
 }
 /// The distance that is in focus.
 pub fn Camera.focus(c: Camera) -> f32 { if c.sharp > 0.0 { c.sharp } else { c.eye.distance(c.at) } }
+/// Scale the projected image about the lens centre without moving the eye.
+/// For a full-canvas scene use `cam.zoom(g.fit().scale)` to match a fitted
+/// overlay on narrow screens. Camera shift stays in fractions of the view.
+pub fn Camera.zoom(c: Camera, scale: f32) -> Camera {
+    if !(scale > 0.0 && std.f32.is_finite(scale)) || scale == 1.0 { return c }
+    let k = std.f32.tan(c.fov * 0.5 * TAU / 360.0) / scale
+    Camera { fov: std.f32.atan2(k, 1.0) * 2.0 * 360.0 / TAU, ..c }
+}
 /// A camera `dist` away from `at`, `yaw` around it and `pitch` above it (radians).
 pub fn orbit(at: math.Vec3, dist: f32, yaw: f32, pitch: f32, fov: f32) -> Camera {
     let c = std.f32.cos(pitch)
@@ -53,15 +61,61 @@ pub fn Camera.project(c: Camera, p: math.Vec3, r: Rect) -> math.Vec3 {
     let s = 1.0 / std.f32.tan(c.fov * 0.5 * TAU / 360.0) / depth
     v3(r.cx() + (d.dot(b.x) * s * r.h / r.w + c.shift) * r.w * 0.5, r.cy() - d.dot(b.y) * s * r.h * 0.5, depth)
 }
-/// The point on the horizontal plane at height `y` that is under a canvas position.
-pub fn Camera.ground(c: Camera, px: f32, py: f32, r: Rect, y: f32) -> Option<math.Vec3> {
+priv fn sightline(c: Camera, px: f32, py: f32, r: Rect) -> math.Vec3 {
     let b = basis(c)
     let k = std.f32.tan(c.fov * 0.5 * TAU / 360.0)
     let nx = ((px - r.cx()) / (r.w * 0.5) - c.shift) * k * r.w / r.h
     let ny = (r.cy() - py) / (r.h * 0.5) * k
-    let d = b.x.scale(nx).add(b.y.scale(ny)).sub(b.z)
+    b.x.scale(nx).add(b.y.scale(ny)).sub(b.z)
+}
+/// Pick a point on a plane through `at` with the given normal. Use the same
+/// canvas rectangle as project, even for a shifted camera or inset view.
+/// A parallel ray or an intersection outside the depth range gives None.
+pub fn Camera.plane(c: Camera, px: f32, py: f32, r: Rect, at: math.Vec3, normal: math.Vec3) -> Option<math.Vec3> {
+    if !(r.w > 0.0 && r.h > 0.0) { return .None }
+    let .Some(n) = normal.try_normalize() else { return .None }
+    let d = sightline(c, px, py, r)
+    let denom = d.dot(n)
+    if std.f32.abs(denom) < 0.00001 { return .None }
+    let depth = at.sub(c.eye).dot(n) / denom
+    if !(depth >= std.f32.max(c.near, 0.001) && depth <= c.far) { return .None }
+    .Some(c.eye.add(d.scale(depth)))
+}
+/// The point on the horizontal plane at height `y` that is under a canvas position.
+pub fn Camera.ground(c: Camera, px: f32, py: f32, r: Rect, y: f32) -> Option<math.Vec3> {
+    let d = sightline(c, px, py, r)
     if d.y > -0.0001 { return .None }
     .Some(c.eye.add(d.scale((y - c.eye.y) / d.y)))
+}
+
+test "pick a vertical plane in a shifted inset" {
+    let cam = Camera { eye: v3(-8.0, 1.0, 2.0), shift: -0.24 }
+    let frame = rect(110.0, 220.0, 480.0, 300.0)
+    let at = v3(0.0, 0.5, 1.5)
+    let p = cam.project(at, frame)
+    let .Some(hit) = cam.plane(p.x, p.y, frame, math.Vec3.ZERO, math.Vec3.X) else { assert false; return }
+    assert hit.distance(at) < 0.00001
+    assert cam.plane(p.x, p.y, frame, v3(-10.0, 0.0, 0.0), math.Vec3.X).is_none()
+    assert cam.plane(p.x, p.y, frame, at, math.Vec3.ZERO).is_none()
+    let flat = Camera { eye: math.Vec3.Z }
+    assert flat.plane(frame.cx(), frame.cy(), frame, math.Vec3.X, math.Vec3.X).is_none()
+}
+
+test "a fitted group and lens keep world labels aligned at different aspect ratios" {
+    let cam = Camera { eye: v3(0.0, 0.0, 8.0), shift: 0.25 }
+    let at = v3(1.2, 0.5, 1.0)
+    let full = rect(0.0, 0.0, 1920.0, 1080.0)
+    let p = cam.project(at, full)
+    let g = Gfx.new(Input { w: 1440.0 })
+    let place = g.fit()
+    assert place.scale == 0.75 && place.x == 0.0 && place.y == 135.0
+    let lens = cam.zoom(place.scale)
+    let q = lens.project(at, g.full())
+    assert std.f32.abs(q.x - p.x * 0.75) < 0.001
+    assert std.f32.abs(q.y - (p.y * 0.75 + 135.0)) < 0.001
+    let wide = Gfx.new(Input { w: 2400.0 })
+    assert wide.fit().x == 240.0 && wide.fit().scale == 1.0
+    assert wide.fit(wide.w).x == 0.0
 }
 
 /// Light and air.
@@ -313,6 +367,9 @@ pub fn Space.ring(mut s: Space, at: math.Vec3, r: f32, tube: f32, p: Mat) {
 /// A round bar from `a` to `b`. Cheap to move every frame.
 pub fn Space.rod(mut s: Space, a: math.Vec3, b: math.Vec3, r: f32, p: Mat) {
     let id = ensure(mut s, "rod") { mut m => m.cone(1.0, 1.0, 1.0) }
+    put_rod(mut s, id, a, b, r, p)
+}
+priv fn put_rod(mut s: Space, id: u32, a: math.Vec3, b: math.Vec3, r: f32, p: Mat) {
     let d = b.sub(a)
     let up = d.try_normalize() ?? math.Vec3.Y
     let side = (if std.f32.abs(up.y) < 0.95 { up.cross(math.Vec3.Y) } else { up.cross(math.Vec3.X) }).normalize_or_zero()
