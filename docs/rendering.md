@@ -25,6 +25,7 @@ g.scene(g.full(), camera, world) { mut space =>
 | `near_shadows` | A second shadow map around the central third of `reach` |
 | `far_shadows` | A third shadow map six times as wide as `reach`, for trees and buildings around the subject |
 | `canopy` | A world-space grid that estimates sky visibility at four heights and shares it across surfaces, grass and reflections. Enabling it also filters distant tree shadows across gaps in the leaves while keeping contact shadows tight. |
+| `sky_shadows` | With a probe and positive `canopy`, measure the sky overhead and in four side directions independently of the sun. Useful under roofs and in courtyards. |
 | `surroundings` | The scene drawn once more around `focus`, for reflections and shade that match it |
 | `shafts` and `fog` | Quarter-resolution light shafts in mist. With `far_shadows` they are measured through shadow maps and filtered across nearby rays of similar length. Otherwise they are read from the picture |
 | `bloom` | Three downsampled glare levels, with halation when film is enabled |
@@ -39,7 +40,7 @@ Models and meshes cast sun shadows by default. Set `casts: false` on a model or 
 
 The [shadow cache](../engine/shadows.blood) checks each map separately against the last submission to its actual depth texture. It compares the projection, resolution and visible casters in light space, including their transforms, masks and animated wind. Camera movement alone can reuse the maps. A change outside the near map can still require a new wide or far map. Different scenes, reloaded model textures and failed submissions invalidate reuse. Native previews have their own scratch textures.
 
-To diagnose a stale shadow, repeat the same `./stage shot` with `STAGE_SHADOW_CACHE=0`. On native builds `STAGE_SHADOW_STATS=1` prints active and reused masks per view. Bits 1, 2, 4 and 8 represent wide, near, far and canopy. On macOS `STAGE_SHOT_TIMING=1` measures each batch of render samples through readback, excluding PNG encoding. Warm up with a first `snap` before comparing matching poses. The browser adapter exposes the same masks in `gpu.shadowStats` and accepts `gpu.shadowCache = false`.
+To diagnose a stale shadow, repeat the same `./stage shot` with `STAGE_SHADOW_CACHE=0`. On native builds `STAGE_SHADOW_STATS=1` prints active and reused masks per view. Bits 1, 2, 4, 8 and 16 represent wide, near, far, sun-based canopy and directional sky. On macOS `STAGE_SHOT_TIMING=1` measures each batch of render samples through readback, excluding PNG encoding. Warm up with a first `snap` before comparing matching poses. The browser adapter exposes the same masks in `gpu.shadowStats` and accepts `gpu.shadowCache = false`.
 
 [History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. For a stationary floor you reposition under the camera each frame, set `recentered: true` on its material. This excludes horizontal recentering from motion vectors. `Space.lawn` and `Space.meadow` do that automatically. Leave the default on moving platforms. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
@@ -51,7 +52,7 @@ For a photoreal scene use a panorama up to 4096 × 2048. A sky with a visible la
 
 ## Photoreal scenes
 
-A `probe` switches ordinary models and materials to physically based shading. [Inertia in a forest](../decks/inertia_real/README.md) uses everything below without any shader of its own.
+A `probe` switches ordinary models and materials to physically based shading. [Inertia in a forest](../decks/inertia_real/README.md) uses the following settings without any shader of its own.
 
 ```blood
 let air = stage.World {
@@ -69,6 +70,12 @@ let air = stage.World {
 - **Exposure** is yours to set. A camera that turns from the sun towards it needs about twice as much. See `world` in [the forest deck](../decks/inertia_real/world.blood).
 
 Each of `far_shadows` and `surroundings` draws the scene's geometry again, so give distant trees few triangles. The capture shrinks to 256² at Low.
+
+### Directional sky shade
+
+The default `canopy` estimate uses the sun maps. For a low sun shining under a roof, add `sky_shadows: true` to the world above. Stage renders five 512² depth views, including alpha-cutout foliage. It measures the open sky on a 2 m grid over 256 m around `focus`, at four heights 3 m apart. Each cell stores overhead light, average side light and the direction of the brighter side. Faces looking toward an opening receive more ambient light.
+
+The [sky grid](../engine/shaders/sky-shadows.wgsl) uses the resting shape of foliage, so the sun and wind can change without another five draws. Moving a blocker, changing its mask, crossing a grid cell or changing the focus height can rebuild the grid. Use `blocks_sky: false` on a moving model or material that should still cast a sun shadow. `casts: false` excludes a surface from both. Prefer the default estimate in constantly changing scenes. Small gaps and thin roofs are approximated at the grid scale. The [renderer test](../tools/renderer/check.py) uses a white sky to check a roof under two sun directions, then moves the roof away.
 
 ## Procedural geometry
 

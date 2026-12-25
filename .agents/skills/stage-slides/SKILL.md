@@ -54,6 +54,8 @@ Choose extras only where they help. Use `crease: 0.8` for contact with the floor
 
 [Coast](../../../decks/coast/direct.blood) uses the same scene API with optional [procedural geometry](../../../decks/coast/beach.blood), a controllable clock and HDR lighting. Its source is included. Bake the ignored `gpu/assets.stagepack` as described in [Coast’s instructions](../../../decks/coast/README.md). Regular decks need no pack. For a standalone HDR sky use `tools/gpu/probes.py` and `World.probe`.
 
+If the floor under a roof looks as bright as the open ground when the sun is low, try `World.sky_shadows: true` with a probe and `canopy: 0.7`. The default canopy estimates shade from the sun maps. The directional option measures the sky in five directions. Give moving props `blocks_sky: false` when only their sun shadow matters. Keep `focus` steady to reuse the 2 m grid. Check both ends of a sun sweep and move the roof away, as in [the lighting fixture](../../../tools/renderer/deck.blood).
+
 For a blank procedural scene, check the GPU log and the deck’s pack. A Blood build cannot validate WGSL. Run `python3 tools/gpu/bindings.py --write` and test both `./stage shot decks/coast /tmp/coast.png "wait 2"` and `./stage web decks/coast`. Check all three cameras and both skies. A binding type mismatch between vertex and fragment stages occurred when reading the probe texture dimensions from a vertex shader that needed only an index. Read the index from view uniforms and sample the filtered texture in the fragment stage.
 
 When the grass or road shows diagonal stripes, inspect Inertia’s opening slide. A periodic wave in `mottle` used to create visible bands. Keep the grain nonperiodic and compare the surface during motion and in a still.

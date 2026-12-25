@@ -383,7 +383,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     let cavity = sat(pow(nv+m.ao,exp2(-16.*rough-1.))-1.+m.ao);
     let mirrored = mirroredLight(f.p,normalize(mix(r,n,rough*rough*.5)),rough)*horizon*cavity;
     var spec = mirrored*(f0*ab.x+ab.y)*(1.+f0*(1./max(.2,ab.x+ab.y)-1.));
-    let roof = canopy(f.p);
+    let roof = canopy(f.p,n);
     // The captured surroundings already hide the sky behind trees.
     let veil = mix(1.,roof,select(.7,.25,surrounded()));
     spec *= veil;

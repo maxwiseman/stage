@@ -203,10 +203,12 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
         let mist = a[55] > 0.0
         p.target(66,HDR,if mist { (w+3)/4 } else { 1 },if mist { (h+3)/4 } else { 1 })
         let maps = if geometry || grass { WIDE_MAP } else { 0u32 }
+        // The last scene word holds independent surroundings and sky capture flags.
+        let sky = (a[66].to_u32() & 2) != 0
         if maps != 0 {
             if a[60] > 0.0 { maps |= NEAR_MAP }
             if real && a[63] > 0.0 { maps |= FAR_MAP }
-            if real && a[65] > 0.0 { maps |= SHADE_GRID }
+            if real && a[65] > 0.0 { maps |= if sky { SKY_GRID } else { SHADE_GRID } }
         }
         let reuse = reuse_maps(scene,maps,side,real,mut saved)
         if geometry || grass {
@@ -234,12 +236,25 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
         }
         // Four heights of broad tree shade, shared by the scene and its reflection.
         if real {
-            let canopy = if a[65] > 0.0 && (geometry || grass) { 128u32 } else { 1u32 }
-            p.target(97,HDR,canopy,canopy)
-            if canopy > 1 && (reuse & SHADE_GRID) == 0 { p.draw(74,97,0,0,3,1,[0, 31, 80, 82, 88, 89]) }
+            let canopy = if (maps & (SHADE_GRID | SKY_GRID)) != 0 { 128u32 } else { 1u32 }
+            p.target(97,HDR,canopy,if (maps & SKY_GRID) != 0 { 4*canopy } else { canopy })
+            if (maps & SHADE_GRID) != 0 && (reuse & SHADE_GRID) == 0 {
+                p.draw(74,97,0,0,3,1,[0, 31, 80, 82, 88, 89])
+            }
+            if (maps & SKY_GRID) != 0 && (reuse & SKY_GRID) == 0 {
+                // A fixed footprint lets sky lighting survive quality changes.
+                p.target(98,4,512,512)
+                for slot in 99u32..104u32 { p.target(slot,DEPTH,512,512) }
+                p.draw(75,98,99,32,0,0,[80])
+                p.draw(76,98,100,32,0,0,[80])
+                p.draw(77,98,101,32,0,0,[80])
+                p.draw(78,98,102,32,0,0,[80])
+                p.draw(79,98,103,32,0,0,[80])
+                p.draw(80,97,0,0,3,1,[31, 80, 99, 100, 101, 102, 103])
+            }
         }
         // A panorama of what stands around the subject, and two blurred copies for rougher surfaces.
-        let around = if real && geometry && a[66] > 0.0 { if quality < 0.5 { 256u32 } else { 512u32 } } else { 1u32 }
+        let around = if real && geometry && (a[66].to_u32() & 1) != 0 { if quality < 0.5 { 256u32 } else { 512u32 } } else { 1u32 }
         p.target(92,HDR,around,around)
         p.target(94,HDR,(around+3)/4,(around+3)/4)
         p.target(95,HDR,(around+15)/16,(around+15)/16)

@@ -11,7 +11,8 @@ const NO_CAST = 1,
   HILL = 128,
   OUT_WIDE = 256,
   OUT_NEAR = 512,
-  OUT_FAR = 1024;
+  OUT_FAR = 1024,
+  SKY_SKIP = 8192;
 const LINEAR = 32,
   MIPS = 64;
 export class Scene {
@@ -260,6 +261,7 @@ export class Scene {
     if (id === 59) return flags & (NO_CAST | OUT_WIDE) || !masked;
     if (id === 62) return flags & (NO_CAST | OUT_NEAR) || !masked;
     if (id === 63) return flags & (NO_CAST | OUT_FAR) || !masked;
+    if (id >= 75 && id <= 79) return flags & (NO_CAST | SKY_SKIP);
     if (id === 49 || id === 64) return !(flags & BARE);
     if (id === 69) return !(flags & HILL);
     if (id === 70) return !!rows[at + 27];
@@ -296,7 +298,7 @@ export class Scene {
       if (!sets[id]) {
         const entries = [{ binding: 0, resource: { buffer: m.vertices } }];
         // Panels own a single image. Model parts refer to a set of maps.
-        const count = [51, 53, 59, 62, 63, 70].includes(id) ? 3 : id === 57 || id === 58 ? 5 : 1;
+        const count = [51, 53, 59, 62, 63, 70, 75, 76, 77, 78, 79].includes(id) ? 3 : id === 57 || id === 58 ? 5 : 1;
         if (count > 1) {
           const names = image < 0 ? this.skins[-image - 1] : [image, FLAT, 0];
           const maps = names?.map((n) => this.maps.get(n));

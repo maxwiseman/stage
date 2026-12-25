@@ -7,6 +7,7 @@ const WIDE_MAP: u32 = 1
 const NEAR_MAP: u32 = 2
 const FAR_MAP: u32 = 4
 const SHADE_GRID: u32 = 8
+const SKY_GRID: u32 = 16
 priv const CACHE_HEADER: u64 = 32
 
 /// Store exact dependencies in a separate stream for each map, in draw order.
@@ -27,7 +28,7 @@ priv fn same_casters(scene: [f32], outside: u32, mut saved: [f32]) -> bool {
             cursor += 1
         }
         // Mesh key, alpha map and cutoff. Animated casters also depend on wind and time.
-        let sway = scene[at+41]*scene[73]
+        let sway = if outside == SKY_SKIP { 0.0f32 } else { scene[at+41]*scene[73] }
         for v in [scene[at+24],scene[at+25],scene[at+23],(flags & MASKED).to_f32(),sway,if sway > 0.0 { scene[54] } else { 0.0 }] {
             if v != saved[cursor] { same = false }
             saved[cursor] = v
@@ -51,7 +52,7 @@ fn reuse_maps(scene: [f32], active: u32, side: u32, real: bool, mut saved: [f32]
     let light = [side.to_f32(),if real { 1.0 } else { 0.0 },scene[16],scene[17],scene[18],
         scene[36],scene[37],scene[38],scene[39],scene[55],scene[40],scene[41],scene[42],scene[44],scene[45],scene[46]]
     for i in 0..16u64 {
-        if light[i] != saved[2+i] { keep = 0 }
+        if light[i] != saved[2+i] { keep &= SKY_GRID }
         saved[2+i] = light[i]
     }
     let size = (saved.len()-CACHE_HEADER)/4
@@ -64,9 +65,41 @@ fn reuse_maps(scene: [f32], active: u32, side: u32, real: bool, mut saved: [f32]
     }
     // The canopy samples all enabled cascades, including a change to their number.
     if (keep & 7) != (active & 7) || (prior & 7) != (active & 7) { keep &= ~SHADE_GRID }
+    // Sky visibility uses its own projection and the unswayed canopy.
+    if (active & SKY_GRID) != 0 {
+        let center = [scene[76],scene[37],scene[77]]
+        for i in 0..3u64 {
+            if saved[18+i] != center[i] { keep &= ~SKY_GRID }
+            saved[18+i] = center[i]
+        }
+        let start = CACHE_HEADER+3*size
+        if !same_casters(scene,SKY_SKIP,mut saved[start..start+size]) { keep &= ~SKY_GRID }
+    }
     saved[0] = active.to_f32()
     saved[1] = keep.to_f32()
     keep
+}
+
+test "directional sky ignores wind and sun, but follows blockers and the snapped grid" {
+    let scene = [0.0f32;296]
+    let saved = [0.0f32;592]
+    scene[208+41] = 1.0
+    scene[73] = 0.5
+    scene[252+19] = SKY_SKIP.to_f32()
+    let maps = SKY_GRID | WIDE_MAP
+    assert reuse_maps(scene,maps,1024,true,mut saved) == 0
+    scene[54] += 1.0
+    assert reuse_maps(scene,maps,1024,true,mut saved) == SKY_GRID
+    scene[16] = 1.0
+    scene[252+9] = 3.0
+    assert reuse_maps(scene,maps,2048,true,mut saved) == SKY_GRID
+    scene[76] += 2.0
+    assert reuse_maps(scene,maps,2048,true,mut saved) == WIDE_MAP
+    scene[208+9] = 3.0
+    assert reuse_maps(scene,maps,2048,true,mut saved) == 0
+    assert reuse_maps(scene,maps,2048,true,mut saved) == maps
+    assert reuse_maps(scene,SHADE_GRID | WIDE_MAP,2048,true,mut saved) == WIDE_MAP
+    assert reuse_maps(scene,maps,2048,true,mut saved) == WIDE_MAP
 }
 
 test "shadow reuse follows caster membership, lighting, wind and map resolution" {

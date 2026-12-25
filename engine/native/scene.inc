@@ -3,7 +3,8 @@
 enum { HEADER = 208, ROW = 44, PART = 48, BUCKETS = 521, FIRST = 48, FLAT = 1<<24 };
 // Row flags in engine/scene.blood. A mapped image uses bits 5 and 6 of its
 // sampler flags for linear data and a mip chain.
-enum { NO_CAST = 1, BARE = 8, MASKED = 64, HILL = 128, OUT_WIDE = 256, OUT_NEAR = 512, OUT_FAR = 1024, LINEAR = 32, MIPS = 64 };
+enum { NO_CAST = 1, BARE = 8, MASKED = 64, HILL = 128, OUT_WIDE = 256, OUT_NEAR = 512, OUT_FAR = 1024,
+       SKY_SKIP = 8192, LINEAR = 32, MIPS = 64 };
 typedef struct Geometry {
     int32_t key;
     WGPUBuffer vertices, indices;
@@ -254,12 +255,14 @@ fail:
 // Shadow and ground mask passes read positions. Masked shadows also need the
 // base color map, and a physical surface reads all three.
 static unsigned mesh_bindings(unsigned id) {
+    if (id>=75 && id<=79) return 3;
     if (id==51 || id==53 || id==59 || id==62 || id==63 || id==70) return 3;
     return id==57 || id==58 ? 5 : 1;
 }
 static bool skips(StageScene *s, unsigned id, const float *r) {
     unsigned flags=r[19];
     bool masked=s->physical && (flags&MASKED);
+    if (id>=75 && id<=79) return flags&(NO_CAST|SKY_SKIP);
     switch (id) {
         case 48: return (flags&(NO_CAST|OUT_WIDE)) || masked;
         case 54: return (flags&(NO_CAST|OUT_NEAR)) || masked;

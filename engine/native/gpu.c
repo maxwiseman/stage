@@ -14,7 +14,7 @@
 #endif
 #include <zlib.h>
 
-enum { SLOTS = 100, PASSES = 80, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
+enum { SLOTS = 104, PASSES = 81, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61, SCENE_WORDS = 67 };
 typedef struct {
     WGPUTexture texture;
     WGPUTextureView view;

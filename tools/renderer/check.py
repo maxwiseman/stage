@@ -129,6 +129,47 @@ def check_shadows(out):
     print("Shadow cache matched a full redraw through braking and landing.")
 
 
+def white_sky():
+    # A constant white sky with zero direct sunlight isolates ambient light.
+    white = struct.pack("<4e", 1, 1, 1, 1)
+
+    def record(slot, w, h, body):
+        return struct.pack("<6I", slot, 2, w, h, 1, len(body)) + body
+
+    data = record(12, 64, 32, white * 2048)
+    data += record(56, 64, 33, white * 2048 + bytes(64 * 8))
+    return b"SPK1" + struct.pack("<I", len(data)) + zlib.compress(data)
+
+
+def check_sky(deck, out):
+    frames = ["roof", "sun", "moved", "legacy", "excluded"]
+    for cache in ("0", "1"):
+        steps = ", ".join(f"tap {i}, snap {out}/{name}-{cache}.png"
+                          for i, name in enumerate(frames[:-1], 4))
+        run = subprocess.run(
+            ["./stage", "shot", deck, out / f"excluded-{cache}.png", steps + ", tap 8"],
+            env=dict(os.environ, STAGE_SHADOW_CACHE=cache, STAGE_SHADOW_STATS="1", STAGE_SHOT_SAMPLES="3"),
+            capture_output=True, text=True)
+        log = run.stdout + run.stderr
+        if run.returncode or "stage: WebGPU rendered" not in log or "slide trapped" in log:
+            raise SystemExit(log)
+        if cache == "1":
+            masks = re.findall(r"shadows active=(\d+) reused=(\d+)", log)
+            first = [("17", "0"), ("17", "16"), ("17", "0"), ("9", "0"), ("17", "1")]
+            if masks != [pair for active, kept in first
+                         for pair in [(active, kept), (active, active), (active, active)]]:
+                raise SystemExit(f"Unexpected sky invalidation\n{log}")
+    center = []
+    for name in frames:
+        data = pixels(out / f"{name}-1.png")
+        if data != pixels(out / f"{name}-0.png"):
+            raise SystemExit(f"Cached sky changed the {name} picture")
+        center.append(pixel(data, 960, 540)[0])
+    if abs(center[0]-center[1]) > 2 or min(center[2:]) < max(center[:2]) + 50:
+        raise SystemExit(f"Unexpected floor brightness under the roof and open sky: {center}")
+    print("Directional sky matched a full redraw and shaded the floor independently of the sun.", center)
+
+
 def check_motion(deck, out):
     # End on the same green panel after the same camera pan. Only the
     # previous frame differs. A settled shot would hide any trails.
@@ -160,6 +201,7 @@ def render(out):
         shutil.copy(source, deck)
     shutil.copytree(Path(__file__).parent / "gpu", deck / "gpu", dirs_exist_ok=True)
     (deck / "map.glb").write_bytes(swatch())
+    (deck / "gpu/assets.stagepack").write_bytes(white_sky())
     run = subprocess.run(
         ["./stage", "shot", deck, out / "center.png",
          f"snap {out}/first.png, wait 0.65, snap {out}/next.png, wait 0.55, "
@@ -178,6 +220,7 @@ def render(out):
     check_frame(out / "center.png", (0, 255, 0))
     check_motion(deck, out)
     check_shadows(out)
+    check_sky(deck, out)
     print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps, camera shifts and motion history.")
 
 

@@ -243,6 +243,7 @@ fn quickShadow(p:vec3f) -> f32 {
 @group(0) @binding(97) var skyAccess: texture_2d<f32>;
 const CELL = 2.;
 fn canopyCenter() -> vec2f {
+    if scene.padding[3].z>0. {return scene.padding[3].xy;}
     let drift = vec2f(0.,scene.detail.w);
     return round((scene.focus.xz+drift)/CELL)*CELL-drift;
 }
@@ -261,15 +262,20 @@ fn canopyCenter() -> vec2f {
     }
     return open/24.;
 }
-fn canopy(p:vec3f) -> f32 {
+fn canopy(p:vec3f, normal:vec3f) -> f32 {
     let amount = scene.padding[2].z;
     if amount<=0. {return 1.;}
     let uv = (p.xz-canopyCenter())/(128.*CELL);
     let edge = smoothstep(.44,.5,max(abs(uv.x),abs(uv.y)));
-    let open = textureSampleLevel(skyAccess,linearClamp,uv+.5,0.);
     let h = (p.y-scene.focus.y)/3.+1.;
-    let k = clamp(i32(h),0,2);
-    let shade = mix(open[k],open[k+1],sat(h-f32(k)));
+    var shade: f32;
+    if scene.padding[3].z>0. {
+        shade = skyShade(uv,normal,h);
+    } else {
+        let open = textureSampleLevel(skyAccess,linearClamp,uv+.5,0.);
+        let k = clamp(i32(h),0,2);
+        shade = mix(open[k],open[k+1],sat(h-f32(k)));
+    }
     return mix(1.,shade,amount*(1.-edge)*(1.-smoothstep(3.,6.,h)));
 }
 
@@ -306,7 +312,7 @@ fn grass4(f:Blade4) -> Surface {
     // Neighbours hide the roots from both the sun and the sky, where there are any.
     let depth = (1.-t*f.shape.y)*f.shape.z;
     let sunlit = quickShadow(f.p+vec3f(0,.02,0))*mix(1.,.22,smoothstep(.15,.98,depth));
-    let open = mix(1.,.30,smoothstep(.10,1.,depth))*canopy(f.p);
+    let open = mix(1.,.30,smoothstep(.10,1.,depth))*canopy(f.p,n);
     let nl = dot(n,l);
     let beam = sunE()*sunlit;
     let bright = f.albedo;
@@ -371,7 +377,7 @@ struct Round {
     if dot(n,ray)>0. {n = -n;}
     let nl = dot(n,sun());
     let beam = sunE()*quickShadow(f.p+n*.04)*(max(nl,0.)+o.extra.y*.8*max(-nl,0.))/PI;
-    let rgb = base*(beam+irradiance(n)*canopy(f.p)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
+    let rgb = base*(beam+irradiance(n)*canopy(f.p,n)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
     let d = far*scene.horizon.w;
     return vec4f(mix(haze(ray),rgb,exp(-d*sqrt(d))),1.);
 }

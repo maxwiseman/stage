@@ -14,6 +14,7 @@ const OUTSIDE_WIDE: u32 = 256
 priv const OUTSIDE_NEAR: u32 = 512
 priv const OUTSIDE_FAR: u32 = 1024
 priv const RECENTERED: u32 = 4096
+const SKY_SKIP: u32 = 8192
 
 priv struct Draw {
     row: [f32;28] = [0.0f32;28]
@@ -82,6 +83,12 @@ priv fn configure(a: [f32], mut out: [f32]) {
     out[72] = a[63]
     out[73] = a[64]
     out[74] = a[65]
+    // The same snapped centre drives the cache key, depth passes and lookup.
+    if (a[66].to_u32() & 2) != 0 {
+        out[76] = std.f32.floor(a[40]*0.5+0.5)*2.0
+        out[77] = std.f32.floor((a[42]+a[51])*0.5+0.5)*2.0-a[51]
+        out[78] = 1.0
+    }
 }
 
 // SDK colors are sRGB. glTF material factors and vertex colors are linear.

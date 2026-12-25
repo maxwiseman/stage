@@ -194,6 +194,10 @@ export class StageGPU {
     new Float32Array(this.e.memory.buffer, this.input, 1)[0] = value;
     this.render(w,h,1,1,this.input,1);
   }
+  get shadowStats() {
+    const record = this.shadowRecord;
+    return record ? new Float32Array(this.e.memory.buffer, record.ptr, 2) : undefined;
+  }
   render(w, h, quality, density, stream, length, measure = false) {
     const {e, device, resources} = this;
     let size, record;
@@ -302,7 +306,6 @@ export class StageGPU {
     }
     device.queue.submit([encoder.finish()]);
     this.shadowRecord = record;
-    this.shadowStats = record ? new Float32Array(e.memory.buffer, record.ptr, 2) : undefined;
   }
   tune(load) {
     this.e.stage_budget(this.budget, load, (this.width || 0)*(this.height || 0), this.cost ?? 1);

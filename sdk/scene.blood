@@ -150,9 +150,11 @@ pub struct World {
     pub far_shadows: bool = false
     /// How hard the wind blows on a meadow and on models that sway. Needs a probe, and `time` to move.
     pub wind: f32 = 1.0
-    /// How much of the sky is hidden wherever trees or buildings keep the sun out, from 0 to 1. Half suits a
-    /// forest road. Needs a probe.
+    /// Strength of the ambient shade under trees and buildings, from 0 to 1. Needs a probe.
     pub canopy: f32 = 0.0
+    /// Measure the sky overhead and from four sides independently of the sun. With a probe and
+    /// positive `canopy`, Stage caches this extra work until the grid or its blockers change.
+    pub sky_shadows: bool = false
     /// Captures the scene around `focus` in every frame. Paint, chrome, glass and water then reflect the trees and
     /// ground beside them instead of open sky, and the shade there takes on their colour. Needs a probe.
     pub surroundings: bool = false
@@ -184,6 +186,8 @@ pub struct Mat {
     pub metal: f32 = 0.0
     pub glow: f32 = 0.0
     pub casts: bool = true
+    /// Set false to keep a moving prop's sun shadow without rebuilding the sky grid.
+    pub blocks_sky: bool = true
     pub shaded: bool = true
     /// False keeps the fog off it, for things in the sky.
     pub fogged: bool = true
@@ -265,7 +269,8 @@ pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, b
         if w.film { 1.0 } else { 0.0 }, w.shutter, w.shafts, if w.probe is .Some(_) { probe.index.to_f32() } else { -1.0 }, probe.sun_u, w.grain,
         if w.contact_shadows { 1.0 } else { 0.0 }, if w.near_shadows { 1.0 } else { 0.0 },
         probe.sky_gain, probe.reflection_gain,
-        if w.far_shadows { 1.0 } else { 0.0 }, w.wind, w.canopy, if w.surroundings { 1.0 } else { 0.0 },
+        if w.far_shadows { 1.0 } else { 0.0 }, w.wind, w.canopy,
+        (if w.surroundings { 1.0f32 } else { 0.0f32 }) + (if w.sky_shadows { 2.0f32 } else { 0.0f32 }),
     ])
     let s = Space { t: g.t, cam, words: std.mem.take(mut g.words), bytes: std.mem.replace(mut g.bytes, std.bytes.Bytes.new()), sent: std.mem.take(mut g.sent) }
     body(mut s)
@@ -314,6 +319,7 @@ priv fn put(mut s: Space, id: u32, at: math.Vec3, size: math.Vec3, p: Mat) {
 priv fn put_axes(mut s: Space, id: u32, x: math.Vec3, y: math.Vec3, z: math.Vec3, t: math.Vec3, p: Mat) {
     let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 }) + (if p.hill { 128.0f32 } else { 0.0f32 }) + (if p.mirror { 2048.0f32 } else { 0.0f32 })
     if p.recentered { flags += 4096.0 }
+    if !p.blocks_sky { flags += 8192.0 }
     let c = p.color
     let size: f32 = if p.skin is .Some(_) { 28.0 } else { 24.0 }
     let row = [stage.wire.MESH, size, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
@@ -346,6 +352,8 @@ pub struct Look {
     pub soft: f32 = 0.0
     pub glow: f32 = 0.0
     pub casts: bool = true
+    /// Set false for moving props that should cast sun shadows but leave the sky grid alone.
+    pub blocks_sky: bool = true
     pub fogged: bool = true
     /// False shows its colours as they are, without light or reflections, for stars and glows.
     pub shaded: bool = true
@@ -360,6 +368,7 @@ pub fn Space.model(mut s: Space, path: str, part: str, p: Look = Look {}) {
     s.bytes.push_str(part)
     let m = s.m
     let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 })
+    if !p.blocks_sky { flags += 8192.0 }
     let row = [stage.wire.MODEL, 24.0, m.x.x, m.x.y, m.x.z, m.y.x, m.y.y, m.y.z, m.z.x, m.z.y, m.z.z, m.t.x, m.t.y, m.t.z,
         p.tint.r, p.tint.g, p.tint.b, p.tint.a, flags, p.soft, p.glow, at.to_f32(), path.len().to_f32(), name.to_f32(), part.len().to_f32(), 0.0]
     for v in row { s.words.push(v) }
@@ -490,6 +499,7 @@ pub fn Space.text(mut s: Space, at: math.Vec3, words: str, p: Mat, look: Type3 =
     let t = s.m.point(at)
     let c = p.color
     let flags: f32 = if p.casts { 0.0 } else { 1.0 }
+    if !p.blocks_sky { flags += 8192.0 }
     let row = [stage.wire.TEXT3, 27.0, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags,
         look.depth, look.weight, align_num(look.align), off.to_f32(), words.len().to_f32(), foff.to_f32(), font.len().to_f32()]
     for v in row { s.words.push(v) }
