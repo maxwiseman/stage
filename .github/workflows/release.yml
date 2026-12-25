@@ -1,0 +1,141 @@
+name: Release Stage
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  web-engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the shared browser engine
+        run: |
+          rustup target add wasm32-unknown-unknown
+          tool=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$tool.tar.gz" -o bindgen.tar.gz
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  bindgen.tar.gz" | sha256sum -c -
+          tar -xzf bindgen.tar.gz
+          PATH="$PWD/$tool:$PATH" PYTHONPATH=tools python3 -c 'import web; web.engine()'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-engine
+          path: .stage/distribution/engine*
+          if-no-files-found: error
+
+  package:
+    needs: web-engine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            platform: macos-arm64
+            blood_sha: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            blood_sha: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          - os: windows-2025
+            platform: windows-x86_64
+            blood_sha: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-engine
+          path: .stage/distribution
+      - name: Install Blood 0.0.22
+        shell: python
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          SHA256: ${{ matrix.blood_sha }}
+        run: |
+          import hashlib, os, shutil, subprocess
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "blood"
+          suffix = "zip" if os.name == "nt" else "tar.gz"
+          archive = f"blood-0.0.22-{os.environ['PLATFORM']}.{suffix}"
+          url = f"https://github.com/anomalyco/blood/releases/download/v0.0.22/{archive}"
+          subprocess.run(["curl", "-fsSL", "--retry", "3", url, "-o", archive], check=True)
+          with open(archive, "rb") as f:
+              if hashlib.file_digest(f, "sha256").hexdigest() != os.environ["SHA256"]:
+                  raise SystemExit("Unexpected Blood archive checksum")
+          shutil.unpack_archive(archive, root)
+          with open(os.environ["GITHUB_PATH"], "a") as f:
+              print(root / "bin" if os.name == "nt" else root, file=f)
+      - name: Install WebAssembly linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: Install WebAssembly linker
+        if: runner.os == 'macOS'
+        run: command -v wasm-ld || brew install lld
+      - name: Install browser CLI packager
+        if: runner.os != 'macOS'
+        run: python -m pip install pyinstaller==6.22.3
+      - name: Build release
+        run: |
+          blood --version
+          wasm-ld --version
+          bash tools/package.sh "${{ matrix.platform }}"
+      - name: Test the extracted archive
+        run: |
+          mkdir smoke
+          case "$RUNNER_OS" in
+            Windows)
+              python -m zipfile -e .stage/dist/*.zip smoke
+              cli=./stage.exe ;;
+            Linux)
+              tar -xzf .stage/dist/*.tar.gz -C smoke
+              cli=./stage ;;
+            macOS)
+              tar -xzf .stage/dist/*.tar.gz -C smoke
+              cli=./stage-macos-arm64/stage
+              smoke/stage-macos-arm64/stage check decks/inertia
+              python -c 'import ctypes; ctypes.CDLL("smoke/stage-macos-arm64/libexec/libstage_bevy.dylib").stage_simulate' ;;
+          esac
+          cd smoke
+          "$cli" export ../decks/inertia --web --out export
+          node ../tools/check-web.mjs export
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage-${{ matrix.platform }}
+          path: .stage/dist/stage-${{ matrix.platform }}.*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stage-*
+          merge-multiple: true
+          path: dist
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          files=(stage-macos-arm64.tar.gz stage-linux-x86_64.tar.gz stage-windows-x86_64.zip)
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${files[@]}" SHA256SUMS

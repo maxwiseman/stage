@@ -10,11 +10,25 @@ Try the [Inertia deck](decks/inertia). Ask the room what will happen to the duck
 
 A scripted agent offers a follow-up experiment, “What if the truck speeds up?” The presenter accepts and runs it. This clip from an earlier build fast-forwards through the wait.
 
-[Run on macOS](#run-it-on-macos) · [Browse the decks](#example-decks) · [Run in a browser](#run-a-deck-in-a-browser) · [Write a deck](#how-a-deck-works)
+[Download Stage](#download-stage) · [Run on macOS](#run-it-on-macos) · [Browse the decks](#example-decks) · [Run in a browser](#run-a-deck-in-a-browser) · [Write a deck](#how-a-deck-works)
+
+## Download Stage
+
+Choose an archive from [GitHub Releases](https://github.com/maxwiseman/stage/releases). The CLI includes the Stage SDK and a prebuilt renderer. Decks are source programs, so install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and its platform prerequisites. For `web` and `export`, put LLVM’s `wasm-ld` on your PATH.
+
+| Archive | Available commands |
+| --- | --- |
+| `stage-macos-arm64.tar.gz` | Native `present`, `shot`, `check`, `agent`, `propose` and browser `web`, `export` |
+| `stage-linux-x86_64.tar.gz` | `web` and `export --web` |
+| `stage-windows-x86_64.zip` | `web` and `export --web` with [experimental Windows Blood](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) |
+
+Extract the archive. On macOS 26 or later, keep the folder together and run `./stage-macos-arm64/stage present path/to/deck` with Xcode Command Line Tools installed. The Mac browser commands also need Python 3.9+. On Linux run `./stage web path/to/deck` or on Windows run `.\stage.exe web path\to\deck`. Open [the local player](http://127.0.0.1:8764/). The first build fetches the pinned Blood packages.
+
+The [Release Stage workflow](https://github.com/maxwiseman/stage/actions/workflows/release.yml) builds and tests all three archives. Run it manually for downloadable build artifacts. Pushing a version tag such as `v0.1.0` publishes the tested archives and `SHA256SUMS` as a GitHub Release.
 
 ## Run it on macOS
 
-You need an Apple silicon Mac with macOS 26 or later, Xcode Command Line Tools, Blood 0.0.19, and Rust with Cargo. Run this command from the repository root.
+To build from source, use an Apple silicon Mac with macOS 26 or later, Xcode Command Line Tools, Blood 0.0.22, and Rust with Cargo. Run this command from the repository root.
 
 ```sh
 ./stage present decks/inertia
@@ -92,7 +106,7 @@ See the [deck authoring guide](AGENTS.md) for the package layout and [Stage SDK]
 
 The web player runs the audience view locally in a WebGL 2 browser. The two-window presenter, suggestion review and native Liquid Glass controls are available on macOS.
 
-To build the web player, install Blood 0.0.19, `wasm-ld`, Python 3.9+, Rust and Cargo. Fetch the [pinned packages](package.lock) and install the matching WebAssembly tools once.
+To build the web player from source, install Blood 0.0.22, `wasm-ld`, Python 3.9+, Rust and Cargo. Fetch the [pinned packages](package.lock) and install the matching WebAssembly tools once.
 
 ```sh
 blood pkg fetch

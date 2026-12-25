@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 ENGINE = ROOT / "engine"
 OUT = ROOT / ".stage/gpu"
 NATIVE = OUT / "native"

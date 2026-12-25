@@ -9,7 +9,7 @@ echo "Scratch workspace $work"
 python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]+"/tools"); import web; web.engine()' "$root"
 cd "$work"
 cp -R "$root/sdk" "$root/decks/inertia" "$root/decks/lensing" "$root/package.lock" .
-printf 'Workspace { members: ["sdk", "inertia", "lensing"] }\n' > workspace.blood
+printf 'Workspace { members: ["sdk", "inertia", "lensing"], toolchain: "0.0.22" }\n' > workspace.blood
 for deck in inertia lensing; do
     BLOOD_OBJ_CACHE="$work/obj-$deck" blood --no-color build "$deck" --emit cdylib --target wasm32-unknown-unknown -o "$deck.wasm"
 done

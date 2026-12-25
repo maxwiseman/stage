@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,12 +19,16 @@ from typing import ClassVar
 
 from gpu import build as renderer
 
-ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / ".stage"
+ROOT = renderer.ROOT
+RUNTIME = ROOT / "runtime"
+# A single-file release unpacks to a temporary directory. Exports must survive exit.
+CACHE = (Path.cwd() if RUNTIME.is_dir() else ROOT) / ".stage"
 ASSETS = {".glb", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".svg", ".avif"}
 
 
 def engine():
+    if RUNTIME.is_dir():
+        return RUNTIME
     # Keep the large runtime independent of the fast Blood rebuild loop.
     out = CACHE / "distribution"
     tool = CACHE / "toolchain/bin/wasm-bindgen"
@@ -167,7 +172,7 @@ def publish(deck, out, live):
                 shutil.copyfile(p, dest)
         shutil.copyfile(ROOT / "package.lock", root / "package.lock")
         (root / "workspace.blood").write_text(
-            'Workspace { members: ["sdk", "deck"] }\n'
+            'Workspace { members: ["sdk", "deck"], toolchain: "0.0.22" }\n'
         )
         env = dict(os.environ, BLOOD_OBJ_CACHE=str(root / "objs"))
         (root / "objs").mkdir()
@@ -291,6 +296,15 @@ def main():
         parser.error("use ./stage export DECK --web")
     if live and args.out:
         parser.error("--out applies to static exports only")
+    if RUNTIME.is_dir():
+        if not shutil.which("blood") or not shutil.which("wasm-ld"):
+            parser.error("Install Blood 0.0.22 and wasm-ld to compile decks")
+        # Keep the frozen Python runtime's shared libraries out of compiler processes.
+        if getattr(sys, "frozen", False) and sys.platform == "linux":
+            os.environ.pop("LD_LIBRARY_PATH", None)
+            if "LD_LIBRARY_PATH_ORIG" in os.environ:
+                os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+        subprocess.run(["blood", "--no-color", "pkg", "fetch"], cwd=ROOT, check=True)
     CACHE.mkdir(exist_ok=True, parents=True)
     with contextlib.ExitStack() as stack:
         build(args, deck, live, parser, stack)

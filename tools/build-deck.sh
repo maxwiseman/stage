@@ -9,7 +9,7 @@ mkdir -p "$work"
 rsync -a --delete --exclude .blood "$root/sdk/" "$work/sdk/"
 rsync -a --delete --exclude .blood --exclude proposals "$deck/" "$work/deck/"
 cp "$root/package.lock" "$work/package.lock"
-printf 'Workspace { members: ["sdk", "deck"] }\n' > "$work/workspace.blood"
+printf 'Workspace { members: ["sdk", "deck"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
 if [ -n "$proposal" ]; then
     (cd "$proposal/files" && find . -type f) | while IFS= read -r f; do
         mkdir -p "$(dirname "$work/deck/$f")"

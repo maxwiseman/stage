@@ -1,24 +1,34 @@
 #!/bin/sh
-# Builds the app when needed, then runs it. See README.md.
+# Release archives ship the host and renderer. Source checkouts build them on demand.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export STAGE_ROOT="$here"
 case "${1:-}" in
     web|export) exec python3 "$here/tools/web.py" "$@" ;;
     present|shot)
-        cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
-        export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
+        if [ -x "$here/libexec/stage" ]; then
+            export STAGE_BEVY_LIB="$here/libexec/libstage_bevy.dylib"
+        else
+            cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
+            export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
+        fi
         if [ -f "${2:-}/environments" ]; then
             python3 "$here/tools/gpu/build.py" native "$2/environments"
             export STAGE_GPU_DIR="$here/.stage/gpu"
         fi ;;
 esac
+if [ -x "$here/libexec/stage" ]; then
+    case "${1:-}" in
+        check|present|shot) (cd "$here" && blood --no-color pkg fetch >&2) ;;
+    esac
+    exec "$here/libexec/stage" "$@"
+fi
 # Blood loads every workspace member before building host.main. Keep unfinished
 # decks out of the player build. The player builds the selected deck separately.
 work="$here/.stage/.host"
 mkdir -p "$work"
 rsync -ac --delete --exclude .blood "$here/host" "$here/sdk" "$here/package.lock" "$work/"
-printf 'Workspace { members: ["sdk", "host"] }\n' > "$work/workspace.blood"
+printf 'Workspace { members: ["sdk", "host"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
 (
     cd "$work"
     if ! cmp -s package.lock fetched.lock; then
