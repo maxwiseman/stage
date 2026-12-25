@@ -1,17 +1,19 @@
 import { INPUT } from "../../web/deck.js";
-// Execute Inertia or Lensing's Stage wire protocol without any native UI library or renderer.
+// Execute a deck's Stage wire protocol without any native UI library or renderer.
 // Usage: node probe.mjs inertia.wasm [--trace]  OR  node probe.mjs lensing.wasm --lensing
 import fs from "node:fs";
 import assert from "node:assert/strict";
-const inertia = !process.argv.includes("--lensing");
+const physics = !process.argv.includes("--lensing");
+const circular = process.argv[2].endsWith("circular.wasm");
 const motion = new Float32Array(32 * 11);
 let engine, count = 0;
-if (inertia) {
+if (physics) {
   const dir = new URL("../../.stage/gpu/", import.meta.url);
   engine = await import("../../web/engine.js");
   await engine.default({ module_or_path: fs.readFileSync(new URL("engine.wasm", dir)) });
 }
-const keys = (inertia ? "hook stop guess above push space game belt" :
+const keys = (circular ? "start period who turn inward compare snap pulls cost grip loop orbit recap" :
+              physics ? "hook stop guess above push space game belt" :
                         "behind gas ray paths ring euclid disk shadow compare").split(" ");
 const wasm = fs.readFileSync(process.argv[2]);
 const mod = new WebAssembly.Module(wasm);
@@ -47,7 +49,7 @@ function frame({hit=0,ctl=null,value=1,letters=0,preview=false}={}) {
     u.fill(0);
     f.set([total/60,1/60,1920,1080,0,0,0,1]);
     u[12]=hit; u[13]=letters; u[16]=preview;
-    if (inertia && !preview) {
+    if (physics && !preview) {
       u[994] = 1; u[995] = count; f.set(motion, 996);
     }
     if (ctl) {
@@ -91,7 +93,7 @@ function frame({hit=0,ctl=null,value=1,letters=0,preview=false}={}) {
       send(new Uint8Array(e.memory.buffer,text,t));
     }
     if(measure) continue;
-    if (inertia && !preview) count = engine.simulate(1/60, w, motion);
+    if (physics && !preview) count = engine.simulate(1/60, w, motion);
     for(const id of newMeshes) meshes.add(id);
     total++;
     previous=cur;
@@ -104,7 +106,7 @@ console.error(wasm.length,"bytes, no imports,",size,"bytes of deck state");
 for (const [ix,key] of keys.entries()){
   frame({hit: ix ? 2 : 0}); wait(149);
   assert.equal(previous.key,key); assert.equal(previous.index,ix);
-  if (inertia) assert(previous.scenes>=1 && previous.models>0);
+  if (physics) assert(previous.scenes>=1 && previous.models>0);
   console.error(key,previous.scenes,"scene(s),",previous.models,"model calls",previous.controls.map(x=>x.name));
   if(key==="hook") wait(210); // Cross the first road loop and compare the world shift.
   if(key==="stop"){frame({ctl:"Brake"}); wait(600); assert(previous.controls.some(c=>c.name==="Again"));}
@@ -116,6 +118,9 @@ for (const [ix,key] of keys.entries()){
     frame({ctl:"Push"});wait(40);assert(previous.controls.some(c=>c.name==="Again"));
   }
   if(key==="game")wait(30,{letters:8});
+  if(key==="snap"){frame({ctl:"B   Straight on"});wait(200);}
+  if(key==="grip"){frame({ctl:"Laps per minute",value:22});wait(360);}
+  if(key==="loop"){frame({ctl:"Let go"});wait(270);}
 }
 
 console.error("operations",[...ops].sort((a,b)=>a-b).join(","),"assets",[...shapes],"symbols",[...icons]);

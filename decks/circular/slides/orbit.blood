@@ -12,7 +12,7 @@ fn orbit_slide() -> stage.Slide<State> {
 }
 /// `turned` is the angle since launch. `state`: 0 waiting, 1 flying, 2 crashed. `past` holds earlier speeds.
 @derive(Copy) @repr(C)
-pub struct Orbit { pub speed: f32 = 6.0, pub shot: f32 = 0.0, pub turned: f32 = 0.0, pub far: f32 = 0.0, pub state: u32 = 0, pub past: [f32; 4] = [0.0f32; 4], pub count: u32 = 0 }
+pub struct Orbit { pub speed: f32 = 6.0, pub shot: f32 = 0.0, pub turned: f32 = 0.0, pub far: f32 = 0.0, pub state: u32 = 0, pub past: [f32; 4] = [0.0f32; 4], pub count: u32 = 0, pub roll: f32 = 0.0 }
 /// Kilometres and seconds: the Earth's radius, the launch point's distance from its middle, and GM.
 const EARTH: f32 = 6371.0
 const LAUNCH: f32 = 6871.0
@@ -45,6 +45,7 @@ fn launch(mut p: Orbit) {
     }
     p.shot = p.speed
     p.turned = 0.0
+    p.roll = 0.0
     p.far = LAUNCH
     p.state = 1
 }
@@ -66,8 +67,8 @@ fn orbit_tick(mut st: State, in: stage.Input, begin: bool) {
         let angle = std.f32.atan2(at.x, at.y)
         p.turned += std.f32.rem_euclid(angle - p.turned + stage.TAU * 0.5, stage.TAU) - stage.TAU * 0.5
         p.far = at.length() / KM
-        if p.far <= EARTH {
-            p.far = EARTH
+        p.roll = body.angle_xy()
+        if p.far <= EARTH + 0.01 {
             p.state = 2
         }
     }
@@ -79,7 +80,10 @@ fn orbit_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
     let fresh = reset || st.launch_pending
     st.launch_pending = false
     g.simulation("orbit", g.dt, reset: fresh)
-    let _ = g.body(SATELLITE, stage.v3(0.0, LAUNCH * KM, 0.0), radius: 0.02, gravity: 0.0,
+    // The two contact radii sum to the surface radius in the point-mass exercise.
+    let r = 0.02f32
+    let _ = g.body("orbit/earth", math.Vec3.ZERO, kind: .Fixed, radius: EARTH * KM - r, friction: 0.0)
+    let _ = g.body(SATELLITE, stage.v3(0.0, LAUNCH * KM, 0.0), radius: r, gravity: 0.0, friction: 0.0,
         velocity: stage.v3(p.shot * KM * HASTE, 0.0, 0.0), attraction: GM * KM * KM * KM * HASTE * HASTE)
 }
 const GLOBE: f32 = 2.0
@@ -110,7 +114,11 @@ fn orbit_set(st: State, mut s: stage.Space) {
         for i in 0..p.count.to_u64() { path(mut s, p.past[i], stage.TAU, stage.rgb(0x7d7d7d), 0.026) }
         if p.state > 0 { path(mut s, p.shot, p.turned, CORAL, 0.038) }
         let at = if p.state == 0 { sky(LAUNCH, 0.0) } else { sky(p.far, p.turned) }
-        s.group(x: at.x, y: at.y, z: at.z, roll: 0.0 - p.turned, scale: 0.5) { mut s => s.group(y: if p.state == 1 { -0.6 } else { 0.0 }) { mut s => s.model(ICONS, "case-coral") } }
+        // The enlarged case is a marker in front of the globe. Central
+        // gravity supplies no torque, even while the direction of travel changes.
+        s.group(x: at.x, y: at.y, z: at.z + 0.18, roll: p.roll, scale: 0.5) { mut s =>
+            s.group(y: -0.6) { mut s => s.model(ICONS, "case-coral") }
+        }
         if p.state == 1 {
             let mid = stage.v3(0.0, GLOBE_Y, 0.0)
             let down = mid.sub(at).normalize_or_zero()

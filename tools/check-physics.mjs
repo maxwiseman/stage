@@ -38,20 +38,51 @@ async function run(name, hz = 30) {
     assert.fail(`No pose for ${name} / ${key}`);
   }
   frame();
-  return { go, wait, use, pose, val };
+  return { frame, go, wait, use, pose, val };
 }
 
+// Model transforms use column-major basis vectors. Compare the rendered
+// orientation with the *previous* pose, which the script sees this frame.
+function model(result, name) {
+  const match = result.ops.find(([op, a]) => op === 37 && result.str(a, 21) === name);
+  assert(match, "Missing model " + name);
+  return match[1];
+}
+
+const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+const yaw = body => 2 * Math.atan2(body[7], body[9]);
+const angleXY = body => 2 * Math.atan2(body[8], body[9]);
+
 async function circular(hz) {
-  const { go, wait, use, pose, val } = await run("circular", hz);
-  for (const key of ["start", "who", "cost", "compare", "recap"]) {
+  const { frame, go, wait, use, pose, val } = await run("circular", hz);
+  for (const key of ["start", "who", "cost", "recap"]) {
     go(key);
     const shaft = "circular/" + key;
     const rotation = pose(shaft).slice(6);
     wait(0.2);
     assert.notDeepEqual(pose(shaft).slice(6), rotation);
   }
+  go("compare");
+  for (const [i, radius, speed] of [[0, 4, 4], [1, 4, 8], [2, 2, 4]]) {
+    const [x, , z, vx, , vz] = pose("compare/" + i);
+    near(Math.hypot(x, z), radius);
+    near(Math.hypot(vx, vz), speed);
+    near(x * vx + z * vz, 0);
+  }
   go("pulls");
-  near(pose("pulls")[3], 1);
+  let topSpeed = Infinity, bottomSpeed = 0;
+  for (let i = 0; i < 4 * hz; i++) {
+    const [x, y, , vx, vy] = pose("pulls/cart");
+    near(Math.hypot(x, y - 2.5), 2.464);
+    topSpeed = Math.min(topSpeed, Math.hypot(vx, vy));
+    bottomSpeed = Math.max(bottomSpeed, Math.hypot(vx, vy));
+    for (const [key, r] of [["plane", 2.2], ["car", 3], ["moon", 3.2]]) {
+      const [x, , z] = pose("pulls/" + key);
+      near(Math.hypot(x, z), r);
+    }
+    frame();
+  }
+  assert(bottomSpeed > 11 && topSpeed < 7);
   go("period");
   const start = val("period.angle");
   wait(1);
@@ -64,6 +95,9 @@ async function circular(hz) {
   wait(1);
   near(val("turn.angle"), 2.8);
   go("snap");
+  const tethered = pose("plane");
+  near(Math.hypot(tethered[0], tethered[2]), 3);
+  near(Math.hypot(tethered[3], tethered[5]), 5);
   use("vote-2");
   wait(2.5);
   const [x, y, z, vx, vy, vz] = pose("plane");
@@ -73,11 +107,29 @@ async function circular(hz) {
   near(vx, 5);
   near(vy, 0);
   near(vz, 0);
+  use("snap-again");
+  wait(0.25);
+  const restarted = pose("plane");
+  near(Math.hypot(restarted[0], restarted[2]), 3);
   go("grip");
-  for (const [rpm, riding] of [[13, 3], [14, 2], [16, 1], [22, 0]]) {
+  for (const [rpm, riding] of [[13, 3], [14, 2], [15, 2], [16, 1], [21, 1], [22, 0]]) {
     use("reload");
     use("spin", rpm);
-    wait(6);
+    if (rpm === 14) {
+      let sliding = 0, airborne = 0;
+      for (let j = 0; j < 6 * hz; j++) {
+        const bag = pose("grip/2");
+        const transform = model(frame(), "case-coral");
+        near(wrap(Math.atan2(-transform[0], -transform[2]) - yaw(bag)), 0, 0.001);
+        const turn = wrap(yaw(pose("grip/2")) - yaw(bag));
+        if (Math.hypot(bag[0], bag[2]) > 2.62 && bag[1] > 0.76) sliding += turn;
+        if (bag[1] < 0.75 && bag[1] > 0.25) airborne += turn;
+      }
+      assert(sliding > 0.9 && airborne > 0.25, "Bag lost its spin at release");
+      const stopped = yaw(pose("grip/2"));
+      wait(0.25);
+      near(wrap(yaw(pose("grip/2")) - stopped), 0);
+    } else wait(6);
     for (let i = 0; i < 3; i++) {
       const [x, y, z] = pose("grip/" + i);
       near(y, i < riding ? 0.77 : 0.17);
@@ -86,10 +138,28 @@ async function circular(hz) {
     }
   }
   go("loop");
-  for (const height of [5, 6, 6.5, 8]) {
+  for (const height of [4, 5, 6, 6.5, 8]) {
     use("high", height);
     use("release");
-    wait(5.5);
+    if (height === 5) {
+      // Follow the default run through separation, before the next impact.
+      for (let i = 0; i < 4 * hz && val("ride.state") === 1; i++) frame();
+      assert.equal(val("ride.state"), 2);
+      const initial = pose("loop/cart");
+      let spin = 0;
+      for (let i = 0; i < Math.floor(0.4 * hz); i++) {
+        const cart = pose("loop/cart");
+        const transform = model(frame(), "cart");
+        const next = pose("loop/cart");
+        near(wrap(Math.atan2(-transform[3], transform[4]) - angleXY(cart)), 0, 0.001);
+        const rate = wrap(angleXY(next) - angleXY(cart)) * hz;
+        if (i === 0) spin = rate;
+        near(rate, spin, 0.01);
+        near(next[3], initial[3], 0.001);
+        near(next[4] - cart[4], -9.8 / hz, 0.006);
+      }
+      assert(spin < -0.5, "Cart froze in flight");
+    } else wait(5.5);
     assert.equal(val("ride.state"), height < 6.25 ? 2 : 3);
     if (height === 6.5) near(val("ride.top"), Math.sqrt(2 * 9.8 * 1.5), 0.08);
   }
@@ -161,6 +231,19 @@ async function kinematics() {
   const [x, y, , vx] = pose("kinematics/finish");
   assert(x > 0 && y > 0);
   near(vx, 18 / Math.hypot(1, 4.8 / 9));
+  const pitch = angleXY(pose("kinematics/finish"));
+  wait(0.5);
+  const midpoint = angleXY(pose("kinematics/finish"));
+  wait(0.5);
+  const airborne = pose("kinematics/finish");
+  near(airborne[3], vx, 0.001);
+  near(angleXY(airborne) - midpoint, midpoint - pitch, 0.002);
+  assert(midpoint < pitch - 0.1);
+  wait(2);
+  const landed = pose("kinematics/finish");
+  assert(landed[0] > 35 && landed[3] > vx && val("leap.count") >= 5);
+  near(landed[1], 0.64);
+  near(angleXY(landed), 0);
   go("target");
   use("launch");
   wait(3);

@@ -15,10 +15,16 @@ fn ride_at(i: u64) -> (f32, f32) { match i { 0 => (4.0, 4.0), 1 => (8.0, 4.0), _
 fn pull_of(v: f32, r: f32) -> f32 { v * v / r }
 fn compare_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.compare = Vote { pick: if in.preview() { 2 } else { 0 } } }
-    st.compare.angle = axle(in, "circular/compare", st.compare.angle, begin)
+    for i in 0..3 {
+        let (speed, radius) = ride_at(i)
+        st.rides[i] = on_road(in, "compare/$i", 0.7, radius, speed, begin)
+    }
 }
 fn compare_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    motor(mut g, "circular/compare", st.compare.angle, 1.0, reset)
+    for i in 0..3 {
+        let (speed, radius) = ride_at(i)
+        drive(mut g, "compare/$i", 0.7, radius, speed, g.dt, reset)
+    }
 }
 fn compare_shot(st: State, g: stage.Gfx) -> stage.Shot { view(5.0, 0.0, 1.0, 0.0, 30.0, 0.0, 0.5, 0.0) }
 fn compare_set(st: State, mut s: stage.Space) {}
@@ -34,11 +40,12 @@ fn compare_words(mut st: State, mut g: stage.Gfx) {
         let shot = view(0.0, 0.0, 0.3, 0.1, 29.0, 0.0, 0.88, 0.0)
         shot.reach = 9.0
         world(mut g, r, 36.0, shot, stage.rgb(papers[i])) { mut s =>
-            let a = st.compare.angle * v / far + 0.7
+            let ride = st.rides[i]
+            let a = ride.angle
             road(mut s, far, 1.7)
             if far > 3.0 { island(mut s, 1.1) } else { s.group(scale: 0.8) { mut s => s.model(ICONS, "pine") } }
-            car(mut s, a, far)
-            if pick > 0 { arrow(mut s, around(a, far, 1.8), around(a, 0.0 - std.f32.sqrt(pull_of(v, far)) * 0.85, 0.0), CORAL, 0.15) }
+            car_at(mut s, ride.at, a, far)
+            if pick > 0 { arrow(mut s, ride.at.add(stage.v3(0.0, 1.77, 0.0)), around(a, 0.0 - std.f32.sqrt(pull_of(v, far)) * 0.85, 0.0), CORAL, 0.15) }
         }
         let mine = pick == i.to_u32() + 1
         g.symbol(r.x + r.w - 50.0, r.y + 50.0, "heart.fill", 44.0, if mine { CORAL } else { stage.BLACK.fade(0.35) })

@@ -12,7 +12,7 @@ Every frame, the app calls `deck_frame(state, input)` and the deck draws the who
 
 - State is one `@derive(Copy) @repr(C)` struct of plain numbers, bools and fixed arrays. No `str`, `Vec` or pointers.
 - The deck owns its place in the talk (`stage.Nav`) and draws its own transitions, so a change between slides can be anything, including a 3D flight. See `decks/inertia/direct.blood`.
-- Move things with `g.dt`, never by counting frames. Use Stage physics for rigid bodies. Boxes and cylinders stay upright. Spheres can roll. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
+- Move things with `g.dt`, never by counting frames. Use Stage physics for rigid bodies. Boxes and cylinders stay upright. Spheres can roll. For side views, `g.rail_body` lets carts pitch and tumble on a `g.rail` profile. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
 - New state goes at the end of the struct. Then a rebuilt deck carries on where it was; any other change to the struct starts every slide afresh.
 - When `g.in.preview()` is true, the slide is in a presenter thumbnail. Show its most telling moment.
 
@@ -42,7 +42,7 @@ stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .So
 
 - `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
 - `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
-- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
+- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` or `g.rail_body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
 - A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
 - Give a scene its own spot, away from its neighbours in the running order.
 
@@ -95,6 +95,7 @@ blood check && blood test
 - One idea each, and few words. Details go in `notes`, which only the presenter sees.
 - Let people do something: press, drag, predict, play.
 - Simulate honestly. In `decks/inertia/physics.blood` the truck is a driven surface. The solver moves Duck through contact and gravity.
+- Keep a moving body’s key through sliding, takeoff and landing. Use `static_friction` and `friction` for grip and slip, `wheels: true` for lateral grip on a flat road and `stage.Tether` for a rope that can go slack or release. See [Circular](decks/circular/slides/grip.blood) for rotating surfaces and [Kinematics](decks/kinematics/slides/finish.blood) for wheel contacts.
 - Keep a slide's `key` once it has been shown. It is how the app keeps its place.
 
 To suggest slides during a talk, see [docs/agent-protocol.md](docs/agent-protocol.md).

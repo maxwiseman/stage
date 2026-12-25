@@ -12,34 +12,37 @@ fn snap_slide() -> stage.Slide<State> {
 }
 /// `free` is the seconds since the string broke, or negative while it holds.
 @derive(Copy) @repr(C)
-pub struct Snap { pub angle: f32 = 2.2, pub pick: u32 = 0, pub free: f32 = -1.0 }
+pub struct Snap { pub angle: f32 = 2.2, pub pick: u32 = 0, pub free: f32 = -1.0, pub restart: bool = false, pub at: math.Vec3 = math.Vec3.ZERO, pub heading: f32 = 0.0 }
 const FLY_R: f32 = 3.0
 const FLY_V: f32 = 5.0
 const FLY_Y: f32 = 1.6
 fn snap_tick(mut st: State, in: stage.Input, begin: bool) {
     let p = st.snap
-    if begin {
-        p = Snap {}
-        if in.preview() { p = Snap { angle: 0.0, pick: 2, free: 0.75 } }
-    }
-    if p.free < 0.0 {
-        let before = p.angle
-        p.angle = axle(in, "tether", before, begin)
-        if p.pick > 0 && p.angle < before && before > stage.TAU * 0.5 {
-            // Preserve the part of this step after the tether crossed zero.
-            p.free = p.angle * FLY_R / FLY_V
+    if begin { p = Snap {} }
+    if begin || p.restart {
+        p.at = around(p.angle, FLY_R, FLY_Y)
+        p.heading = heading(p.angle)
+        if in.preview() {
+            p = Snap { pick: 2, free: 0.75, at: stage.v3(3.75, FLY_Y, FLY_R), heading: heading(0.0) }
         }
     } else if !in.preview() {
-        p.free = std.f32.min(p.free + in.dt, 30.0)
-    }
-    if p.free >= 0.0 {
-        st.free_plane.sample(in, "plane", p.free, stage.v3(0.0, FLY_Y, FLY_R), stage.v3(FLY_V, 0.0, 0.0), math.Vec3.ZERO)
+        if in.motion("plane") is .Some(m) {
+            p.at = m.at
+            p.heading = std.f32.atan2(m.velocity.x, m.velocity.z)
+            let before = p.angle
+            p.angle = std.f32.rem_euclid(std.f32.atan2(m.at.x, m.at.z), stage.TAU)
+            if p.free >= 0.0 { p.free += in.dt }
+            else if p.pick > 0 && before > stage.TAU * 0.5 && p.angle < before { p.free = 0.0 }
+        }
     }
     st.snap = p
 }
 fn snap_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    if st.snap.free < 0.0 { motor(mut g, "tether", st.snap.angle, FLY_V / FLY_R, reset) }
-    else { st.free_plane.submit(mut g, "plane") }
+    let p = st.snap
+    let cut = if p.pick > 0 { (stage.TAU - p.angle) * FLY_R / FLY_V } else { -1.0 }
+    g.simulation("plane", g.dt, reset: reset || p.restart)
+    tether(mut g, "plane", p.angle, FLY_R, FLY_Y, FLY_V, 1.0, cut, p.free < 0.0)
+    st.snap.restart = false
 }
 fn snap_shot(st: State, g: stage.Gfx) -> stage.Shot { view(6.0, 1.6, 0.0, 1.0, 41.0, 0.0, 0.86, 0.16) }
 /// The three guesses, from the front of the circle. `u` runs from 0 to 1.
@@ -62,14 +65,14 @@ fn snap_set(st: State, mut s: stage.Space) {
         }
         let hub = stage.v3(0.0, FLY_Y, 0.0)
         if p.free < 0.0 {
-            let at = around(p.angle, FLY_R, FLY_Y)
+            let at = p.at
             string(mut s, hub, at)
-            plane(mut s, at, heading(p.angle), 0.22)
+            plane(mut s, at, p.heading, 0.22)
         } else {
-            let at = st.free_plane.at
+            let at = p.at
             string(mut s, hub, stage.v3(0.05, FLY_Y - 1.1, 0.35))
             string(mut s, at, at.sub(stage.v3(1.9, 0.15, 0.15)))
-            plane(mut s, at, stage.TAU * 0.25, 0.22 * (1.0 - stage.span(p.free, 0.0, 0.5)))
+            plane(mut s, at, p.heading, 0.22 * (1.0 - stage.span(p.free, 0.0, 0.5)))
         }
     }
 }
@@ -87,5 +90,5 @@ fn snap_ui(mut st: State, mut g: stage.Gfx) {
     if st.snap.pick == 0 {
         let pick = votes(mut g, "A   Curving on", "B   Straight on", "C   Straight out")
         if pick > 0 { st.snap.pick = pick }
-    } else if st.snap.free > 1.2 && g.button("snap-again", stage.rect(wide(g) - LEFT - 260.0, 932.0, 260.0, 88.0), "New string", symbol: "arrow.counterclockwise") { st.snap = Snap {} }
+    } else if st.snap.free > 1.2 && g.button("snap-again", stage.rect(wide(g) - LEFT - 260.0, 932.0, 260.0, 88.0), "New string", symbol: "arrow.counterclockwise") { st.snap = Snap { restart: true } }
 }

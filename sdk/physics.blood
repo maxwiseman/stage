@@ -13,6 +13,16 @@ pub struct Motion {
 @derive(Copy)
 pub enum Kind { Dynamic, Fixed, Kinematic, Driven, Free }
 
+/// A massless rope to a fixed anchor. It can pull, never push.
+/// Set release_after to a time within the current step to cut the rope
+/// without replacing the body or its velocity. Negative keeps it attached.
+@derive(Copy)
+pub struct Tether {
+    pub anchor: math.Vec3 = math.Vec3.ZERO
+    pub length: f32
+    pub release_after: f32 = -1.0
+}
+
 /// Spheres can roll. Boxes and cylinders stay upright and rotate about +Y.
 pub struct Body {
     pub kind: Kind = .Dynamic
@@ -21,18 +31,26 @@ pub struct Body {
     pub size: math.Vec3 = math.Vec3.ONE
     /// A positive height and radius select a cylinder along +Y.
     pub height: f32 = 0.0
-    /// Kinematic angular velocity about +Y in radians per second.
+    /// Initial angular velocity about +Y in radians per second. A motor
+    /// (.Kinematic) ramps from its previous speed to this one over the step.
     pub spin: f32 = 0.0
     /// Gravitational parameter GM for inverse-square attraction to the origin.
     /// Replaces force. Set gravity to zero to disable uniform gravity.
     pub attraction: f32 = 0.0
+    pub tether: Option<Tether> = .None
     /// Initial velocity. Kinematic bodies read it every frame.
     pub velocity: math.Vec3 = math.Vec3.ZERO
     /// Initial orientation around +Y. Driven bodies read position and yaw as
     /// targets every step, so friction sees the moving surface's true velocity.
     pub yaw: f32 = 0.0
     pub mass: f32 = 1.0
+    /// Sliding coefficient. The solver averages the two materials.
     pub friction: f32 = 0.5
+    /// Maximum grip before sliding. Defaults to the sliding coefficient.
+    pub static_friction: f32 = 0.0
+    /// Ideal wheels on a flat road. Roll freely along local Z. Only
+    /// lateral slip consumes grip. Use an upright box and a fixed floor.
+    pub wheels: bool = false
     pub bounce: f32 = 0.0
     pub gravity: f32 = 1.0
     pub lock_rotation: bool = false
@@ -91,17 +109,66 @@ pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Mo
     let f = p.force
     let kind: f32 = match p.kind { .Dynamic => 0.0, .Fixed => 1.0, .Kinematic => 2.0, .Driven => 3.0, .Free => 4.0 }
     let shape: f32 = (if p.radius > 0.0 { 1.0f32 } else { 0.0f32 }) + (if p.lock_rotation { 2.0f32 } else { 0.0f32 }) + (if p.height > 0.0 && p.radius > 0.0 { 4.0f32 } else { 0.0f32 })
-    let args: [f32; 26] = [id, kind, shape,
+    if p.wheels && p.radius <= 0.0 { shape += 16.0 }
+    let args: [f32; 27] = [id, kind, shape,
         if p.radius > 0.0 { p.radius } else { p.size.x }, if p.height > 0.0 && p.radius > 0.0 { p.height } else { p.size.y }, p.size.z,
         start.x, start.y, start.z, v.x, v.y, v.z, p.mass, p.friction, p.bounce, p.gravity,
-        if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw, p.spin, p.attraction]
-    emit(mut g, stage.wire.BODY, args)
+        if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw, p.spin, p.attraction, p.static_friction]
+    if p.tether is .Some(rope) {
+        g.words.push(stage.wire.BODY)
+        g.words.push((args.len() + 5).to_f32())
+        for a in args { g.words.push(a) }
+        for a in [rope.anchor.x, rope.anchor.y, rope.anchor.z, rope.length, rope.release_after] { g.words.push(a) }
+    } else { emit(mut g, stage.wire.BODY, args) }
     if p.reset { first } else { g.in.motion(key) ?? first }
+}
+
+/// A circular contact patch in the XY plane. The centre is relative to
+/// the body's centre of mass in its unrotated local frame, in metres.
+@derive(Copy)
+pub struct RailPoint { pub x: f32, pub y: f32, pub radius: f32 }
+pub fn rail_point(x: f32, y: f32, radius: f32) -> RailPoint { RailPoint { x, y, radius } }
+
+pub struct RailBody {
+    /// Radius of gyration in metres. Moment of inertia is mass times this squared.
+    pub gyration: f32 = 0.5
+    /// Initial orientation about +Z and angular velocity in radians and radians/s.
+    pub angle: f32 = 0.0
+    pub spin: f32 = 0.0
+    pub velocity: math.Vec2 = math.Vec2.ZERO
+    pub gravity: f32 = 1.0
+    pub bounce: f32 = 0.0
+    pub reset: bool = false
+}
+
+/// Free planar rigid body with one to six independent contacts on the
+/// simulation's rail. It only collides with that profile. Read its centre
+/// and angle with in.motion(key). Use separate worlds for separate rails.
+pub fn Gfx.rail_body(mut g: Gfx, key: str, center: math.Vec2, points: [RailPoint], p: RailBody = RailBody {}) {
+    if g.in.physics == 0 || g.in.preview() || points.len() == 0 || points.len() > 6 { return }
+    let id = stage.wire.id(key).to_f32()
+    let args: [f32;27] = [id, 0.0, 8.0, p.gyration, 0.0, 0.0, center.x, center.y, 0.0,
+        p.velocity.x, p.velocity.y, 0.0, 1.0, 0.0, p.bounce, p.gravity, if p.reset { 1.0 } else { 0.0 },
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, p.angle, p.spin, 0.0, 0.0]
+    g.words.push(stage.wire.BODY)
+    g.words.push((args.len() + 3 * points.len()).to_f32())
+    for a in args { g.words.push(a) }
+    for point in points {
+        g.words.push(point.x)
+        g.words.push(point.y)
+        g.words.push(point.radius)
+    }
+}
+
+/// Signed counterclockwise angle of a planar body, in radians.
+pub fn Motion.angle_xy(p: Motion) -> f32 {
+    let axis = p.rotation.mul_vec3(math.Vec3.X)
+    std.f32.atan2(axis.y, axis.x)
 }
 
 /// One fixed, frictionless surface per simulation. Supply 2 to 2048 edge points
 /// in the XY plane, in order from right to left for a floor. Extends to z = ±1.
-/// Contact uses the body’s X radius, so use a sphere for accurate rolling profiles.
+/// Contact uses the body’s X radius or the individual discs of a rail_body.
 pub fn Gfx.rail(mut g: Gfx, points: [math.Vec2]) {
     if g.in.physics == 0 || g.in.preview() || points.len() < 2 || points.len() > 2048 { return }
     g.words.push(stage.wire.RAIL)

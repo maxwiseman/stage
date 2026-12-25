@@ -25,8 +25,9 @@ pub struct State {
     pub launch_pending: bool = false
     pub reload_bags: bool = false
     pub recap_angle: f32 = 0.35
-    pub free_plane: stage.Trajectory = stage.Trajectory {}
     pub lap_changed: bool = false
+    pub turn_car: OnRoad = OnRoad {}
+    pub rides: [OnRoad; 3] = [OnRoad {}; 3]
 }
 
 /// Something going round: its angle, its seconds per lap, and whether it is moving.

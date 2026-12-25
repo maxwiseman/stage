@@ -13,3 +13,39 @@ fn motor(mut g: stage.Gfx, key: str, angle: f32, spin: f32, reset: bool) {
     g.simulation(key, g.dt, reset: reset)
     let _ = g.body(key, math.Vec3.ZERO, kind: .Kinematic, yaw: angle, spin: spin)
 }
+
+/// Seed a tangential launch. The constraint supplies the centripetal
+/// impulse and the body keeps its velocity when the rope is cut.
+fn tether(mut g: stage.Gfx, key: str, angle: f32, radius: f32, height: f32, speed: f32, mass: f32, cut: f32, attached: bool) {
+    let rope = stage.Tether { anchor: stage.v3(0.0, height, 0.0), length: radius, release_after: cut }
+    let _ = g.body(key, around(angle, radius, height), radius: 0.1, gravity: 0.0, mass: mass,
+        velocity: along(angle).scale(speed), yaw: angle, spin: speed / radius,
+        tether: if attached { .Some(rope) } else { .None })
+}
+
+/// A driver sets the steering rate. Tyre contact supplies the side force.
+/// The comparison uses a high-grip surface for its 16 m/s² bend.
+fn drive(mut g: stage.Gfx, key: str, angle: f32, radius: f32, speed: f32, dt: f32, reset: bool) {
+    g.simulation(key, dt, reset: reset)
+    let _ = g.body("$key/road", stage.v3(0.0, -0.5, 0.0), kind: .Fixed,
+        size: stage.v3(30.0, 1.0, 30.0), friction: 1.8)
+    let _ = g.body(key, around(angle, radius, 0.5), wheels: true, friction: 1.8,
+        velocity: along(angle).scale(speed), yaw: heading(angle), spin: speed / radius)
+}
+
+@derive(Copy) @repr(C)
+pub struct OnRoad {
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub angle: f32 = 0.0
+    pub speed: math.Vec3 = math.Vec3.ZERO
+}
+
+fn on_road(in: stage.Input, key: str, angle: f32, radius: f32, speed: f32, begin: bool) -> OnRoad {
+    if !begin && !in.preview() {
+        if in.motion(key) is .Some(m) {
+            return OnRoad { at: stage.v3(m.at.x, 0.03, m.at.z), speed: m.velocity,
+                angle: std.f32.rem_euclid(m.yaw() - stage.TAU * 0.25, stage.TAU) }
+        }
+    }
+    OnRoad { at: around(angle, radius, 0.03), angle, speed: along(angle).scale(speed) }
+}

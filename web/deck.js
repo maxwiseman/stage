@@ -12,7 +12,8 @@ export function accepts(before, after) {
 }
 export class Deck {
   // Physics commands (60 body, 61 simulation, 62 rail) pass through to
-  // engine.simulate unchanged. Each returned motion is 11 floats.
+  // engine.simulate unchanged. BODY has a variable-length payload for
+  // tethers and rail contacts. Each returned motion is still 11 floats.
   constructor(instance, manifest) {
     this.manifest = manifest;
     const e = (this.e = instance.exports);

@@ -11,14 +11,21 @@ fn cost_slide() -> stage.Slide<State> {
         """ }
 }
 @derive(Copy) @repr(C)
-pub struct Cost { pub mass: f32 = 10.0, pub speed: f32 = 3.0, pub radius: f32 = 2.0, pub angle: f32 = 0.8 }
+pub struct Cost { pub mass: f32 = 10.0, pub speed: f32 = 3.0, pub radius: f32 = 2.0, pub angle: f32 = 0.8, pub changed: bool = false }
 fn cost_of(p: Cost) -> f32 { p.mass * pull_of(p.speed, p.radius) }
 fn cost_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.cost = Cost {} }
-    st.cost.angle = axle(in, "circular/cost", st.cost.angle, begin)
+    if !begin && !in.preview() {
+        if in.motion("circular/cost") is .Some(body) {
+            st.cost.angle = std.f32.atan2(body.at.x, body.at.z)
+        }
+    }
 }
 fn cost_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    motor(mut g, "circular/cost", st.cost.angle, st.cost.speed / st.cost.radius, reset)
+    let p = st.cost
+    g.simulation("circular/cost", g.dt, reset: reset || p.changed)
+    tether(mut g, "circular/cost", p.angle, p.radius, 0.75, p.speed, p.mass, -1.0, true)
+    st.cost.changed = false
 }
 fn cost_shot(st: State, g: stage.Gfx) -> stage.Shot { view(8.0, 0.0, 1.65, 0.0, 28.0, 0.0, 0.55, -0.32) }
 fn cost_set(st: State, mut s: stage.Space) {
@@ -71,6 +78,7 @@ fn cost_ui(mut st: State, mut g: stage.Gfx) {
     p.mass = std.f32.round(g.slider("mass", stage.rect(x, r.y + 197.0, 300.0, 60.0), p.mass, 5.0, 25.0, "Mass", CORAL))
     p.speed = std.f32.round(g.slider("speed", stage.rect(x, r.y + 327.0, 300.0, 60.0), p.speed, 1.0, 6.0, "Speed", CORAL) * 2.0) / 2.0
     p.radius = std.f32.round(g.slider("radius", stage.rect(x, r.y + 457.0, 300.0, 60.0), p.radius, 1.5, 3.5, "Radius", CORAL) * 2.0) / 2.0
+    p.changed = p.speed != st.cost.speed || p.radius != st.cost.radius
     st.cost = p
 }
 test "the bill adds up" {

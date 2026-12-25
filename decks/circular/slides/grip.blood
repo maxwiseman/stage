@@ -5,18 +5,18 @@ fn grip_slide() -> stage.Slide<State> {
     stage.Slide { key: "grip", title: "Which bag slides first?", draw: grip_words, ui: .Some(grip_ui), scene: .Some(stage.Scene { tick: grip_tick, shot: grip_shot, set: grip_set, physics: .Some(grip_physics) }), notes: """
         Take a vote: inner, middle or outer? Then drag slowly to the right.
 
-        All three share a period, so the outer bag moves fastest and needs the most inward pull. Each bar shows the pull a bag needs per kilogram. Friction can give at most 4.9 N on each kilogram here (μ = 0.5). When a bar reaches the line, that bag goes.
+        All three share a period, so the outer bag moves fastest and needs the most inward pull. Each bar shows the pull a bag needs per kilogram. Friction can give at most 4.9 N on each kilogram here (μ = 0.5). At steady speed, the line is the limit. Speeding up also uses a little of the available grip.
 
         The outer bag slides at 14 laps a minute, the middle one at 16 and the inner one at 22. Mass cancels, so a heavier bag does no better.
 
         Watch the way they leave: not straight out, but on past the edge.
         """ }
 }
-/// A bag's middle and velocity, seen from above and above the belt. `state`: 0 riding, 1 sliding, 2 off the belt.
+/// Pose returned by the solver. `state`: 0 riding, 1 sliding, 2 off the belt.
 @derive(Copy) @repr(C)
-pub struct Bag { pub x: f32 = 0.0, pub z: f32 = 0.0, pub y: f32 = 0.6, pub vx: f32 = 0.0, pub vz: f32 = 0.0, pub vy: f32 = 0.0, pub yaw: f32 = 0.0, pub state: u32 = 0 }
+pub struct Bag { pub x: f32 = 0.0, pub z: f32 = 0.0, pub y: f32 = 0.6, pub yaw: f32 = 0.0, pub state: u32 = 0 }
 @derive(Copy) @repr(C)
-pub struct Grip { pub rpm: f32 = 6.0, pub spin: f32 = 0.0, pub angle: f32 = 0.0, pub left: f32 = 0.0, pub bags: [Bag; 3] = [Bag {}; 3] }
+pub struct Grip { pub rpm: f32 = 6.0, pub spin: f32 = 0.0, pub angle: f32 = 0.0, pub bags: [Bag; 3] = [Bag {}; 3] }
 const HOLD: f32 = 0.5
 const SLIDE: f32 = 0.4
 const G: f32 = 9.8
@@ -52,12 +52,10 @@ fn grip_tick(mut st: State, in: stage.Input, begin: bool) {
             b.x = body.at.x
             b.y = body.at.y - BAG_HALF
             b.z = body.at.z
-            b.vx = body.velocity.x
-            b.vy = body.velocity.y
-            b.vz = body.velocity.z
-            let radius = std.f32.hypot(b.x, b.z)
-            if radius > EDGE_R { b.state = 2 }
-            if b.state == 0 { b.yaw = bag_a(i) + p.angle }
+            b.yaw = body.yaw()
+            // Only label the motion. Contact and release are entirely physical.
+            if std.f32.hypot(b.x,b.z) > bag_r(i) + 0.01 { b.state = 1 }
+            if b.y < 0.59 { b.state = 2 }
             p.bags[i] = b
         }
     }
@@ -68,32 +66,22 @@ fn grip_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
     let p = st.grip
     let fresh = reset || st.reload_bags || g.in.motion(HUB).is_none()
     // Keep spin-up gentle enough that the measured limit is primarily radial.
-    let change = std.f32.clamp(omega(p.rpm) - p.spin, -0.45 * g.dt, 0.45 * g.dt)
-    p.spin += change
+    let delta = omega(p.rpm) - p.spin
+    let ramp = std.f32.min(0.45, std.f32.sqrt(2.0 * std.f32.abs(delta))) * g.dt
+    p.spin += std.f32.clamp(delta, 0.0 - ramp, ramp)
     st.reload_bags = false
     g.simulation("grip", if fresh { 0.0 } else { g.dt }, reset: fresh)
     let _ = g.body(HUB, stage.v3(0.0, 0.3, 0.0), kind: .Kinematic, radius: EDGE_R, height: 0.6,
-        yaw: p.angle, spin: p.spin, friction: SLIDE)
+        yaw: p.angle, spin: p.spin, friction: SLIDE, static_friction: HOLD)
     let _ = g.body("grip/floor", stage.v3(0.0, -0.5, 0.0), kind: .Fixed, size: stage.v3(80.0, 1.0, 80.0), friction: HOLD)
     for i in 0..3 {
+        // Start each flat footprint at rest relative to the belt. Position,
+        // velocity and spin are initial conditions, never release commands.
         let b = p.bags[i]
-        // The solver uses the sliding coefficient at contacts. Until static
-        // friction runs out, the no-slip constraint is a point on the motor.
-        // On release, hand its tangent velocity to a free dynamic body.
-        let r = bag_r(i)
-        if b.state == 0 && p.spin * p.spin * r > HOLD * G {
-            b.state = 1
-            b.vx = p.spin * b.z
-            b.vz = 0.0 - p.spin * b.x
-        }
-        if b.state == 0 {
-            let angle = p.angle + bag_a(i) + (if fresh { 0.0 } else { p.spin * g.dt })
-            let _ = g.body("grip/$i", around(angle, r, 0.6 + BAG_HALF), kind: .Driven, radius: BAG_HALF, yaw: angle)
-        } else {
-            let _ = g.body("grip/$i", stage.v3(b.x, b.y + BAG_HALF, b.z), radius: BAG_HALF,
-                velocity: stage.v3(b.vx, b.vy, b.vz), gravity: G / 9.81, lock_rotation: true, friction: SLIDE)
-        }
-        p.bags[i] = b
+        let velocity = stage.v3(p.spin * b.z, 0.0, 0.0 - p.spin * b.x)
+        let _ = g.body("grip/$i", stage.v3(b.x, b.y + BAG_HALF, b.z),
+            radius: 0.24, height: 2.0 * BAG_HALF, yaw: b.yaw, spin: p.spin, velocity: velocity,
+            gravity: G / 9.81, friction: SLIDE, static_friction: HOLD)
     }
     st.grip = p
 }
@@ -128,7 +116,7 @@ fn grip_words(mut st: State, mut g: stage.Gfx) {
         words(mut g, r.x + 40.0, y, names[i].clone(), 34.0, 600.0, SUB, .Left, .Middle)
         g.rect(stage.rect(x, y - 16.0, 470.0, 32.0), fill: SOFT, radius: 16.0)
         g.rect(stage.rect(x, y - 16.0, std.f32.clamp(need * full, 32.0, 470.0), 32.0), fill: paint[i], radius: 16.0)
-        if p.bags[i].state > 0 { words(mut g, x + 20.0, y, "Gone", 28.0, 700.0, if i == 0 { INK } else { stage.WHITE }, .Left, .Middle) }
+        if p.bags[i].state > 0 { words(mut g, x + 20.0, y, if p.bags[i].state == 1 { "Sliding" } else { "Gone" }, 28.0, 700.0, if i == 0 { INK } else { stage.WHITE }, .Left, .Middle) }
     }
     g.line(x + full, r.y + 92.0, x + full, r.y + 336.0, 4.0, INK)
     words(mut g, x + full, r.y + 344.0, "Friction’s limit", 28.0, 700.0, INK, .Center)

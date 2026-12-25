@@ -38,6 +38,11 @@ pub struct Rigid {
     inverse: f64 = 0.0
     inertia: f64 = 0.0
     grip: f64 = 0.0
+    hold: f64 = 0.0
+    alpha: f64 = 0.0
+    anchor: Vector = Vector {}
+    rope: f64 = 0.0
+    remaining: f64 = 0.0
     bounce: f64 = 0.0
     gm: f64 = 0.0
 }
@@ -54,6 +59,7 @@ pub struct Worlds {
     slots: [Simulation; 64]
 }
 
+priv fn Rigid.planar(a: Rigid) -> bool { a.flags == 8 }
 priv fn Rigid.sphere(a: Rigid) -> bool { (a.flags & 5) == 1 }
 priv fn Rigid.cylinder(a: Rigid) -> bool { (a.flags & 4) != 0 }
 priv fn Rigid.upright(mut b: Rigid) {
@@ -67,6 +73,7 @@ priv fn Rigid.advance(mut b: Rigid, h: f64) {
     if b.kind == 1 { return }
     if b.kind == 2 || b.kind == 3 {
         b.pos = b.pos.add(b.vel.mul(h))
+        if b.kind == 2 { b.omega.y += b.alpha*h }
         if b.omega.y != 0.0 {
             b.yaw += b.omega.y*h
             b.upright()
@@ -81,6 +88,12 @@ priv fn Rigid.advance(mut b: Rigid, h: f64) {
     if b.gm > 0.0 { a = b.acc.add(b.pull()) }
     b.vel = b.vel.add(a.mul(0.5*h))
     if b.omega.len2() == 0.0 { return }
+    if b.planar() {
+        b.yaw += b.omega.z*h
+        b.c = std.f64.cos(b.yaw)
+        b.s = std.f64.sin(b.yaw)
+        return
+    }
     if !b.sphere() {
         b.yaw += b.omega.y*h
         b.upright()
@@ -92,6 +105,35 @@ priv fn Rigid.advance(mut b: Rigid, h: f64) {
     let k = 1.0/std.f64.sqrt(v.len2()+r*r)
     b.axis = v.mul(k)
     b.real = r*k
+}
+
+// A taut rope redirects velocity, preserving speed. A slack rope
+// catching an outward-moving mass absorbs its radial velocity. Splitting
+// at the requested instant lets the same body fly free mid-tick.
+priv fn Rigid.tethered(mut b: Rigid, h: f64, anchor: Vector, length: f64, remaining: f64) {
+    let dt = std.num.clamp(remaining,0.0,h)
+    if dt <= 0.0 || length <= 0.0 {
+        b.advance(h)
+        return
+    }
+    let start = b.pos.sub(anchor)
+    b.advance(dt)
+    let d = b.pos.sub(anchor)
+    if d.len2() > length*length {
+        let n = d.mul(1.0/std.f64.sqrt(d.len2()))
+        let shift = anchor.add(n.mul(length)).sub(b.pos)
+        b.pos = b.pos.add(shift)
+        let outward = n.dot(b.vel)
+        if outward > 0.0 {
+            let goal = b.vel.len2()+2.0*b.acc.dot(shift)
+            b.vel = b.vel.sub(n.mul(outward))
+            let after = b.vel.len2()
+            if start.len2() >= length*length*0.999999 && after > 0.000001 && after > goal*0.95 && goal > 0.0 {
+                b.vel = b.vel.mul(std.f64.sqrt(goal/after))
+            }
+        }
+    }
+    if h > dt { b.advance(h-dt) }
 }
 
 priv fn Rigid.pull(b: Rigid) -> Vector {
@@ -192,7 +234,7 @@ priv fn Rigid.response(b: Rigid, axis: Vector) -> f64 {
     b.inertia*(if b.sphere() { axis.len2() } else { axis.y*axis.y })
 }
 
-priv fn contact(mut a: Rigid, mut b: Rigid) {
+priv fn contact(mut a: Rigid, mut b: Rigid, h_step: f64) {
     let h = collision(a,b)
     if h.depth <= 0.0 { return }
     let n = h.normal
@@ -208,6 +250,17 @@ priv fn contact(mut a: Rigid, mut b: Rigid) {
     let restitution = if approach < -0.5 { (a.bounce+b.bounce)*0.5 } else { 0.0 }
     let j = (0.0-approach)*(1.0+restitution)/m
     let t = v.sub(n.mul(approach))
+    // Ideal wheels constrain lateral velocity on a fixed road. Project
+    // onto the previous rolling axis, then turn that component with the
+    // axle. Steering costs grip but does no work in a no-slip turn.
+    let rolling = n.y != 0.0 && (((a.flags & 16) != 0 && b.kind == 1) || ((b.flags & 16) != 0 && a.kind == 1))
+    if rolling {
+        let wheel = if a.kind == 1 { b } else { a }
+        let angle = wheel.yaw-wheel.omega.y*h_step
+        let before = xyz(std.f64.sin(angle),0.0,std.f64.cos(angle))
+        let forward = xyz(wheel.s,0.0,wheel.c)
+        t = t.sub(forward.mul(t.dot(before)))
+    }
     let slide = Vector {}
     if t.len2() > 0.000000000001 {
         let dir = t.mul(1.0/std.f64.sqrt(t.len2()))
@@ -219,11 +272,21 @@ priv fn contact(mut a: Rigid, mut b: Rigid) {
     // pressure is 2R/3. Sliding and twisting share one Coulomb limit.
     let arm = 0.0
     let twist = 0.0
-    if n.y != 0.0 && !a.sphere() && !b.sphere() && a.inertia+b.inertia > 0.0 {
+    if !rolling && n.y != 0.0 && !a.sphere() && !b.sphere() && a.inertia+b.inertia > 0.0 {
         arm = (2.0/3.0)*std.num.min(std.num.min(a.half.x,a.half.z),std.num.min(b.half.x,b.half.z))
         if arm > 0.0 { twist = (b.omega.y-a.omega.y)/((a.inertia+b.inertia)*arm) }
     }
-    let scale = std.num.min(1.0,j*0.5*(a.grip+b.grip)/std.f64.sqrt(slide.len2()+twist*twist+1.0e-24))
+    let required = std.f64.sqrt(slide.len2()+twist*twist+1.0e-24)
+    let sliding = j*0.5*(a.grip+b.grip)
+    let sticking = required <= j*0.5*(a.hold+b.hold)
+    let scale = if sticking { 1.0 } else { std.num.min(1.0,sliding/required) }
+    // A persistent no-slip contact follows the mean of the two endpoint
+    // velocities. Advancing only along the old tangent makes a rider spiral
+    // outward even when the contact impulse is enough to hold it.
+    if sticking && (rolling || arm > 0.0) {
+        a.pos = a.pos.sub(slide.mul(0.5*h_step*a.inverse))
+        b.pos = b.pos.add(slide.mul(0.5*h_step*b.inverse))
+    }
     let impulse = n.mul(j).sub(slide.mul(scale))
     a.omega.y += arm*twist*scale*a.inertia
     b.omega.y -= arm*twist*scale*b.inertia
@@ -233,23 +296,21 @@ priv fn contact(mut a: Rigid, mut b: Rigid) {
 
 /// A continuous, frictionless XY profile. Test the closest point only so
 /// adjacent segments cannot apply two impulses at a shared vertex.
-priv fn rail_contact(mut b: Rigid, rail: [f32]) {
-    if std.f64.abs(b.pos.z) > 1.0+b.half.z { return }
-    let radius = b.half.x
+priv fn rail_hit(pos: Vector, radius: f64, rail: [f32]) -> Hit {
     let best = radius*radius
     let delta = Vector {}
-    let ax = rail[0].to_f64()-b.pos.x
-    let ay = rail[1].to_f64()-b.pos.y
+    let ax = rail[0].to_f64()-pos.x
+    let ay = rail[1].to_f64()-pos.y
     let i = 2u64
     while i < rail.len() {
-        let bx = rail[i].to_f64()-b.pos.x
-        let by = rail[i+1].to_f64()-b.pos.y
+        let bx = rail[i].to_f64()-pos.x
+        let by = rail[i+1].to_f64()-pos.y
         if !(ax > radius && bx > radius || ax < -radius && bx < -radius ||
              ay > radius && by > radius || ay < -radius && by < -radius) {
             let dx = bx-ax
             let dy = by-ay
             let t = std.num.clamp(-(ax*dx+ay*dy)/std.num.max(0.000000000001,dx*dx+dy*dy),0.0,1.0)
-            let q = xyz(-(ax+dx*t),-(ay+dy*t),b.pos.z-limit(b.pos.z,1.0))
+            let q = xyz(-(ax+dx*t),-(ay+dy*t),pos.z-limit(pos.z,1.0))
             if q.len2() < best {
                 best = q.len2()
                 delta = q
@@ -259,10 +320,18 @@ priv fn rail_contact(mut b: Rigid, rail: [f32]) {
         ay = by
         i += 2
     }
-    if best >= radius*radius || best < 0.000000000001 { return }
+    if best >= radius*radius || best < 0.000000000001 { return Hit {} }
     let dist = std.f64.sqrt(best)
     let n = delta.mul(1.0/dist)
-    b.pos = b.pos.add(n.mul(radius-dist))
+    Hit { normal: n, depth: radius-dist }
+}
+
+priv fn rail_contact(mut b: Rigid, rail: [f32]) {
+    if std.f64.abs(b.pos.z) > 1.0+b.half.z { return }
+    let hit = rail_hit(b.pos,b.half.x,rail)
+    if hit.depth <= 0.0 { return }
+    let n = hit.normal
+    b.pos = b.pos.add(n.mul(hit.depth))
     let v = b.vel.dot(n)
     if v < 0.0 {
         if v < -0.5 {
@@ -270,7 +339,7 @@ priv fn rail_contact(mut b: Rigid, rail: [f32]) {
         } else {
             // A resting constraint does no work. Project onto the new
             // tangent without losing kinetic energy at each segment join.
-            let speed2 = b.vel.len2()+2.0*b.acc.dot(n)*(radius-dist)
+            let speed2 = b.vel.len2()+2.0*b.acc.dot(n)*(hit.depth)
             b.vel = b.vel.sub(n.mul(v))
             if b.vel.len2() > 0.00000001 && speed2 > 0.0 {
                 b.vel = b.vel.mul(std.f64.sqrt(speed2/b.vel.len2()))
@@ -279,15 +348,104 @@ priv fn rail_contact(mut b: Rigid, rail: [f32]) {
     }
 }
 
-priv fn solve(mut world: Simulation, h: f64, rail: [f32]) {
-    for i in 0..world.count { world.bodies[i].advance(h) }
+// Resolve all the discs together. A normal impulse changes both the
+// centre velocity and the spin according to its moment arm. Accumulated
+// impulses are nonnegative, so a wheel can lift without pulling the rail.
+@derive(Copy)
+priv struct Support {
+    n: Vector = Vector {}
+    arm: f64 = 0.0
+    mass: f64 = 0.0
+    depth: f64 = 0.0
+    rebound: f64 = 0.0
+    impulse: f64 = 0.0
+    correction: f64 = 0.0
+}
+
+priv fn planar_contact(mut b: Rigid, rail: [f32], points: [f32]) {
+    let contacts = [Support {};6]
+    let impact = false
+    let count = 0u64
+    for i in 0..points.len()/3 {
+        let x = points[i*3].to_f64()
+        let y = points[i*3+1].to_f64()
+        let r = xyz(b.c*x-b.s*y,b.s*x+b.c*y,0.0)
+        let hit = rail_hit(b.pos.add(r),points[i*3+2].to_f64(),rail)
+        if hit.depth <= 0.0 { continue }
+        let arm = r.cross(hit.normal).z
+        let speed = b.vel.dot(hit.normal)+b.omega.z*arm
+        if speed < -0.5 { impact = true }
+        contacts[count] = Support { n: hit.normal, arm, depth: hit.depth,
+            mass: 1.0/(b.inverse+arm*arm*b.inertia),
+            rebound: if speed < -0.5 { -speed*b.bounce } else { 0.0 } }
+        count += 1
+    }
+    if count == 0 { return }
+    // Split penetration correction from the velocity solve. Positions
+    // should separate without injecting energy on the next tick.
+    let inertia = b.inverse/b.inertia
+    let energy = b.vel.len2()+inertia*b.omega.z*b.omega.z
+    let shift = Vector {}
+    let rotation = 0.0
+    for pass in 0..6 {
+        for i in 0..count {
+            let c = contacts[i]
+            let gap = shift.dot(c.n)+rotation*c.arm
+            let dx = std.num.max(0.0-c.correction,(c.depth-gap)*c.mass)
+            shift = shift.add(c.n.mul(dx*b.inverse))
+            rotation += c.arm*dx*b.inertia
+            c.correction += dx
+            let speed = b.vel.dot(c.n)+b.omega.z*c.arm
+            let j = std.num.max(0.0-c.impulse,(c.rebound-speed)*c.mass)
+            b.vel = b.vel.add(c.n.mul(j*b.inverse))
+            b.omega.z += c.arm*j*b.inertia
+            c.impulse += j
+            contacts[i] = c
+        }
+        if count == 1 { break }
+    }
+    // A frictionless resting constraint does no work. As for the single
+    // contact, account for potential energy and preserve tangential energy
+    // across small changes of normal. Never undo an impact or amplify rest.
+    if !impact {
+        let goal = energy+2.0*b.acc.dot(shift)
+        let after = b.vel.len2()+inertia*b.omega.z*b.omega.z
+        if after > 0.000001 && goal > 0.0 && after > 0.95*goal {
+            let scale = std.f64.sqrt(goal/after)
+            b.vel = b.vel.mul(scale)
+            b.omega.z *= scale
+        }
+    }
+    b.pos = b.pos.add(shift)
+    b.yaw += rotation
+    b.c = std.f64.cos(b.yaw)
+    b.s = std.f64.sin(b.yaw)
+}
+
+priv fn solve(mut world: Simulation, h: f64, rail: [f32], words: [f32], offsets: [u64]) {
+    for i in 0..world.count {
+        if world.bodies[i].remaining > 0.0 {
+            let b = world.bodies[i]
+            b.tethered(h,b.anchor,b.rope,b.remaining)
+            b.remaining -= h
+            world.bodies[i] = b
+        } else { world.bodies[i].advance(h) }
+    }
     for i in 0..world.count {
         let a = world.bodies[i]
         if a.kind == 4 { continue }
+        if a.planar() {
+            if rail.len() >= 4 {
+                let first = offsets[i]
+                planar_contact(mut a,rail,words[first+27..first+words[first-1].to_u64()])
+                world.bodies[i] = a
+            }
+            continue
+        }
         if a.kind == 0 && rail.len() >= 4 { rail_contact(mut a,rail) }
         for j in i+1..world.count {
-            if world.bodies[j].kind == 4 || (a.kind != 0 && world.bodies[j].kind != 0) { continue }
-            contact(mut a,mut world.bodies[j])
+            if world.bodies[j].kind == 4 || world.bodies[j].planar() || (a.kind != 0 && world.bodies[j].kind != 0) { continue }
+            contact(mut a,mut world.bodies[j],h)
         }
         world.bodies[i] = a
     }
@@ -307,6 +465,8 @@ priv fn setup(mut b: Rigid, a: [f32], shift: Vector, elapsed: f64, fraction: f64
     if b.id != a[0] || b.kind != kind || b.flags != flags || b.half.sub(half).len2() != 0.0 || a[16] != 0.0 {
         b = Rigid { id: a[0], kind, flags, half, pos: target, vel: read3(a,9), yaw: heading, target, heading }
         b.upright()
+        if b.planar() { b.omega.z = a[24].to_f64() }
+        else if (flags & 2) == 0 { b.omega.y = a[24].to_f64() }
     } else {
         b.pos = b.pos.add(shift)
         b.target = b.target.add(shift)
@@ -316,7 +476,9 @@ priv fn setup(mut b: Rigid, a: [f32], shift: Vector, elapsed: f64, fraction: f64
     b.inertia = if kind != 0 || (flags & 2) != 0 { 0.0 } else if b.sphere() { 2.5*inv/std.num.max(half.x*half.x,0.000001) }
         else if b.cylinder() { 2.0*inv/std.num.max(half.x*half.x,0.000001) }
         else { 3.0*inv/std.num.max(half.x*half.x+half.z*half.z,0.000001) }
+    if b.planar() { b.inertia = inv/std.num.max(0.000001,a[3].to_f64()*a[3].to_f64()) }
     b.grip = std.num.max(a[13].to_f64(),0.0)
+    b.hold = std.num.max(b.grip,a[26].to_f64())
     b.bounce = std.num.clamp(a[14].to_f64(),0.0,1.0)
     b.gm = a[25].to_f64()
     b.acc = if b.gm > 0.0 { Vector {} } else { read3(a,20).mul(inv) }
@@ -325,7 +487,7 @@ priv fn setup(mut b: Rigid, a: [f32], shift: Vector, elapsed: f64, fraction: f64
     if kind == 1 { b.vel = Vector {} }
     if kind == 2 {
         b.vel = read3(a,9)
-        b.omega.y = a[24].to_f64()
+        b.alpha = if elapsed > 0.0 { (a[24].to_f64()-b.omega.y)/elapsed } else { 0.0 }
     }
     if kind == 3 {
         if elapsed > 0.0 {
@@ -353,7 +515,11 @@ priv fn pose(b: Rigid, t: f64, id: f32, mut out: [f32]) {
         p = p.add(b.acc.mul(t*t*0.5))
         v = v.add(b.acc.mul(t))
     }
-    if !b.sphere() || b.kind == 2 || b.kind == 3 {
+    if b.planar() {
+        let half = (b.yaw+t*b.omega.z)*0.5
+        q = xyz(0.0,0.0,std.f64.sin(half))
+        r = std.f64.cos(half)
+    } else if !b.sphere() || b.kind == 2 || b.kind == 3 {
         let half = (b.yaw+t*b.omega.y)*0.5
         q.y = std.f64.sin(half)
         r = std.f64.cos(half)
@@ -366,6 +532,23 @@ priv fn pose(b: Rigid, t: f64, id: f32, mut out: [f32]) {
 priv fn valid_args(a: [f32]) -> bool {
     for v in a { if !std.f32.is_finite(v) { return false } }
     true
+}
+
+// BODY has a 27-word base. A dynamic body can add a five-word
+// tether. Planar bodies append one to six local (x,y,radius) discs.
+priv fn valid_body(a: [f32]) -> bool {
+    let size = a.len()
+    if size < 27 || size > 45 || !valid_args(a) { return false }
+    let flags = a[2]
+    if flags == 8.0 {
+        if size < 30 || size%3 != 0 || a[1] != 0.0 || a[3] <= 0.0 { return false }
+        for i in 0..(size-27)/3 { if a[29+i*3] <= 0.0 { return false } }
+        return true
+    }
+    if size != 27 && !(size == 32 && a[1] == 0.0 && a[30] > 0.0) { return false }
+    let shape = flags == 0.0 || flags == 1.0 || flags == 2.0 || flags == 3.0 ||
+        flags == 5.0 || flags == 7.0 || flags == 16.0 || flags == 18.0
+    shape && a[1] >= 0.0 && a[1] <= 4.0
 }
 
 /// Sort by stable ID, keeping only the first declaration of each body.
@@ -385,7 +568,7 @@ priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, s
             start = i
             end = i+size
         }
-        if op == 60.0 && n < 32 && size == 26 && valid_args(words[i..i+size]) {
+        if op == 60.0 && n < 32 && valid_body(words[i..i+size]) {
             let j = 0u64
             while j < n && words[offsets[j]] < words[i] { j += 1 }
             if j == n || words[offsets[j]] != words[i] {
@@ -407,6 +590,7 @@ priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, s
     let ticks = std.f64.floor((world.remainder+dt)/h).to_u64()
     let elapsed = ticks.to_f64()*h
     let fraction = if dt > 0.0 { std.num.clamp((elapsed-world.remainder)/dt,0.0,1.0) } else { 0.0 }
+    let before = world.remainder
     world.remainder += dt-elapsed
     let previous = world.bodies
     for k in 0..n {
@@ -420,10 +604,19 @@ priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, s
             }
         }
         setup(mut body,row,shift,elapsed,fraction)
+        // An attachment may end inside a fractional display tick. Carry
+        // its outstanding fraction into the next step even if the next
+        // declaration has already omitted the rope.
+        if row.len() == 32 {
+            body.anchor = read3(row,27)
+            body.rope = row[30].to_f64()
+            let cut = row[31].to_f64()
+            body.remaining = before + (if cut < 0.0 { dt } else { std.num.min(dt,cut) })
+        } else if body.remaining > 0.0 { body.anchor = body.anchor.add(shift) }
         world.bodies[k] = body
     }
     world.count = n
-    for tick in 0..ticks { solve(mut world,h,words[start..end]) }
+    for tick in 0..ticks { solve(mut world,h,words[start..end],words,offsets) }
     let used = 0u64
     for k in 0..n {
         if used+11 > out.len() { break }
@@ -500,9 +693,9 @@ pub fn stage_simulate(mut state: Worlds, dt: f32, words: [f32], mut out: [f32]) 
 
 test "free flight includes fractional ticks and seeking discards them" {
     let world = Simulation {}
-    let particle = [0.0f32;28]
+    let particle = [0.0f32;29]
     particle[0] = 60.0
-    particle[1] = 26.0
+    particle[1] = 27.0
     particle[2] = 5.0
     particle[3] = 4.0
     particle[11] = 12.0
@@ -523,12 +716,12 @@ test "free flight includes fractional ticks and seeking discards them" {
 }
 
 // Two BODY commands, platform first. Poses are sorted by key, rider first.
-priv fn platform_test(grip: f32) -> [f32;56] {
+priv fn platform_test(grip: f32) -> [f32;58] {
     [
-        60.0f32,26.0, 2.0,3.0,0.0, 2.0,0.2,2.0, 0.0,0.9,0.0, 0.0,0.0,0.0,
-        1.0,grip,0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0,
-        60.0,26.0, 1.0,0.0,3.0, 0.35,0.0,0.0, 0.0,1.35,0.0, 0.0,0.0,8.0,
-        1.0,grip,0.0,1.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0
+        60.0f32,27.0, 2.0,3.0,0.0, 2.0,0.2,2.0, 0.0,0.9,0.0, 0.0,0.0,0.0,
+        1.0,grip,0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0,0.0,
+        60.0,27.0, 1.0,0.0,3.0, 0.35,0.0,0.0, 0.0,1.35,0.0, 0.0,0.0,8.0,
+        1.0,grip,0.0,1.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0,0.0
     ]
 }
 
@@ -537,7 +730,7 @@ test "wrapping a moving surface preserves contact across partial ticks" {
     let body = platform_test(0.5)
     let out = [0.0f32;22]
     body[10] = 47.6
-    body[38] = body[10]
+    body[39] = body[10]
     let _ = step_world(mut world,0.0,Vector {},0.0,0.0,body,mut out)
     for dt in [0.017f32,0.019,0.05,0.004,0.016] {
         body[10] += dt*8.0
@@ -576,7 +769,7 @@ test "only friction turns a rider with its platform" {
         let body = platform_test(grip)
         body[5] = 20.0
         body[7] = 20.0
-        body[41] = 5.0
+        body[42] = 5.0
         let out = [0.0f32;22]
         for i in 0..121u32 {
             let a = i.to_f32()/120.0
@@ -595,17 +788,17 @@ test "a falling ball settles, resets and takes one impulse" {
     let world = Simulation {}
     let body = platform_test(0.0)
     body[3] = 1.0
-    body[32] = 1.0
-    body[33] = 0.5
-    body[37] = 3.0
-    body[41] = 0.0
-    body[42] = 2.0
+    body[33] = 1.0
+    body[34] = 0.5
+    body[38] = 3.0
+    body[42] = 0.0
+    body[43] = 2.0
     let out = [0.0f32;22]
     for i in 0..120 { let _ = step_world(mut world,1.0/60.0,Vector {},0.0,0.0,body,mut out) }
     assert std.f32.abs(out[2]-1.5) < 0.01
-    body[46] = 1.0
-    body[47] = 6.0
-    assert step_world(mut world,1.0/60.0,Vector {},0.0,0.0,body[28..56],mut out) == 11
+    body[47] = 1.0
+    body[48] = 6.0
+    assert step_world(mut world,1.0/60.0,Vector {},0.0,0.0,body[29..58],mut out) == 11
     assert out[2] > 2.9 && std.f32.abs(out[4]-3.0) < 0.01
 }
 
@@ -616,14 +809,64 @@ test "a flat footprint takes up spin through grip and coasts after separation" {
         for i in 0..12u32 {
             toy.pos.y = 0.449
             toy.vel.y = -0.08175
-            contact(mut toy,mut bed)
+            contact(mut toy,mut bed,1.0/120.0)
             if i == 0 { assert toy.omega.y < 0.5 }
         }
         let rate = toy.omega.y
         if grip == 0.0 { assert rate == 0.0 } else { assert std.f64.abs(rate-1.0)<0.0001 }
         toy.pos.y = 1.0
         bed.omega.y = -1.0
-        contact(mut toy,mut bed)
+        contact(mut toy,mut bed,1.0/120.0)
         assert toy.omega.y == rate
     }
+}
+
+test "static grip holds up to the limit and kinetic friction acts above it" {
+    for speed in [0.045f64,0.055] {
+        let floor = Rigid { kind: 1, pos: xyz(0.0,-0.5,0.0), half: xyz(4.0,0.5,4.0), grip: 0.3, hold: 0.5 }
+        let block = Rigid { pos: xyz(0.0,0.499,0.0), half: xyz(0.5,0.5,0.5),
+            vel: xyz(speed,-0.1,0.0), inverse: 1.0, inertia: 6.0, grip: 0.3, hold: 0.5 }
+        contact(mut block,mut floor,0.01)
+        let expected = if speed < 0.05 { 0.0 } else { speed-0.03 }
+        assert std.f64.abs(block.vel.x-expected) < 0.00001
+    }
+}
+
+test "free rolling wheels steer only with lateral grip" {
+    for mu in [0.0f64,1.0] {
+        let road = Rigid { kind: 1, pos: xyz(0.0,-0.5,0.0), half: xyz(4.0,0.5,4.0), grip: mu, hold: mu }
+        let wheel = Rigid { flags: 16, pos: xyz(0.0,0.5,0.0), half: xyz(0.5,0.5,0.5),
+            vel: xyz(0.0,0.0,4.0), acc: xyz(0.0,-9.81,0.0), omega: xyz(0.0,1.0,0.0),
+            inverse: 1.0, inertia: 6.0, grip: mu, hold: mu }
+        for i in 0..60 {
+            wheel.advance(1.0/120.0)
+            contact(mut wheel,mut road,1.0/120.0)
+        }
+        assert std.f64.abs(wheel.vel.len2()-16.0) < 0.0001
+        if mu == 0.0 { assert wheel.pos.x == 0.0 } else { assert wheel.pos.x > 0.48 }
+    }
+}
+
+test "a single axle impact creates spin and the spin survives separation" {
+    let chassis = Rigid { flags: 8, pos: xyz(0.0,0.099,0.0), vel: xyz(2.0,-1.0,0.0),
+        inverse: 1.0, inertia: 4.0 }
+    // Only the right wheel overlaps this short rail.
+    planar_contact(mut chassis,[0.2f32,0.0,1.0,0.0],[-0.5f32,0.0,0.1,0.5,0.0,0.1])
+    assert std.f64.abs(chassis.omega.z-1.0) < 0.0001
+    assert std.f64.abs(chassis.vel.y+0.5) < 0.0001
+    let angle = chassis.yaw
+    chassis.advance(0.1)
+    assert std.f64.abs(chassis.yaw-angle-0.1) < 0.0001
+    assert chassis.vel.x == 2.0
+}
+
+test "a rope goes slack and a fractional release keeps the tangent" {
+    let b = Rigid { pos: xyz(1.0,0.0,0.0), vel: xyz(-1.0,0.0,0.0) }
+    b.tethered(0.01,Vector {},1.0,0.01)
+    assert b.pos.x == 0.99 && b.vel.x == -1.0
+    b.pos = xyz(1.0,0.0,0.0)
+    b.vel = xyz(0.0,0.0,2.0)
+    b.tethered(0.01,Vector {},1.0,0.004)
+    assert b.pos.len2() > 1.0 && std.f64.abs(b.vel.len2()-4.0) < 0.000001
+    assert std.f64.abs(b.vel.x+0.016) < 0.00001
 }

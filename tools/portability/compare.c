@@ -1,5 +1,5 @@
-// Replay Inertia's inputs through the native Mac C ABI and compare every command.
-#include "inertia-native.h"
+// Replay a deck's inputs through the native Mac C ABI and compare every command.
+#include "deck-native.h"
 #include "engine.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@ enum { N = 6 << 20, T = 1 << 20 };
 static float words[N], expected[N];
 static uint8_t text[T], strings[T];
 int main(void) {
-    inertia_State state={0};
+    DeckState state={0};
     stage_Input in;
     uint32_t header[3], tested=0, lengths=0, textdiff=0, diffs=0, structural=0;
     size_t values=0, changed=0, bytes=0, commands=0;
@@ -25,7 +25,7 @@ int main(void) {
             fprintf(stderr,"Different physics poses on call %u\n", tested+1);
             return 7;
         }
-        inertia_State saved=state;
+        DeckState saved=state;
         stage_Out o={0};
         deck_frame(&state,&in,words,N,text,T,&o);
         if (!o.words || o.words>N || o.text>T || blood_cdylib_last_trap()) return 3;

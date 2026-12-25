@@ -111,7 +111,9 @@ fn hoop(mut m: stage.Mesh, r: f32, width: f32, from: f32, sweep: f32) {
 }
 /// The car on a circle of radius `r`, wheels turning.
 fn car(mut s: stage.Space, angle: f32, r: f32, scale: f32 = 1.0) {
-    let p = around(angle, r, 0.03)
+    car_at(mut s, around(angle, r, 0.03), angle, r, scale)
+}
+fn car_at(mut s: stage.Space, p: math.Vec3, angle: f32, r: f32, scale: f32 = 1.0) {
     s.group(x: p.x, y: p.y, z: p.z, yaw: heading(angle), scale: scale) { mut s =>
         s.model(RIDES, "car")
         for k in 0..4 {

@@ -14,10 +14,11 @@ const ROAD_R: f32 = 4.0
 const CAR_V: f32 = 6.0
 fn turn_tick(mut st: State, in: stage.Input, begin: bool) {
     if begin { st.turn = Lap { angle: if in.preview() { 0.7 } else { 0.0 }, period: stage.TAU * ROAD_R / CAR_V } }
-    if st.turn.on { st.turn.angle = axle(in, "circular/turn", st.turn.angle, begin) }
+    st.turn_car = on_road(in, "circular/turn", st.turn.angle, ROAD_R, CAR_V, begin)
+    if st.turn.on { st.turn.angle = st.turn_car.angle }
 }
 fn turn_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
-    motor(mut g, "circular/turn", st.turn.angle, if st.turn.on { CAR_V / ROAD_R } else { 0.0 }, reset || st.lap_changed)
+    drive(mut g, "circular/turn", st.turn.angle, ROAD_R, CAR_V, if st.turn.on { g.dt } else { 0.0 }, reset || st.lap_changed)
     st.lap_changed = false
 }
 fn turn_shot(st: State, g: stage.Gfx) -> stage.Shot { view(3.0, 0.0, 0.3, 0.3, 37.0, 0.0, 0.80, 0.36) }
@@ -25,14 +26,14 @@ fn turn_set(st: State, mut s: stage.Space) {
     s.group(x: stop(3.0)) { mut s =>
         road(mut s, ROAD_R, 1.9)
         island(mut s, 1.15)
-        car(mut s, st.turn.angle, ROAD_R)
-        arrow(mut s, around(st.turn.angle, ROAD_R, 1.75), along(st.turn.angle).scale(CAR_V * 0.48), GO, 0.12)
+        car_at(mut s, st.turn_car.at, st.turn.angle, ROAD_R)
+        arrow(mut s, st.turn_car.at.add(stage.v3(0.0, 1.72, 0.0)), st.turn_car.speed.scale(0.48), GO, 0.12)
     }
 }
 fn turn_words(mut st: State, mut g: stage.Gfx) {
     headline(mut g, "Same speed.\nNew direction.")
     copy(mut g, LEFT, 284.0, "Velocity is both, so it keeps changing.")
-    let w = along(st.turn.angle)
+    let w = st.turn_car.speed.normalize_or_zero()
     let r = stage.rect(LEFT, 400.0, 660.0, 360.0)
     card(mut g, r)
     words(mut g, r.x + 44.0, r.y + 40.0, "Speed", 32.0, 600.0, SUB)
