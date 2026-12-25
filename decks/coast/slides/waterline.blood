@@ -1,0 +1,12 @@
+namespace coast
+
+fn waterline_slide() -> stage.Slide<State> {
+    stage.Slide { key: "waterline", title: "At the waterline", draw: waterline, ui: .Some(controls)
+        notes: "Best at sunset: press L. Follow the reflection through the wave crests. Pause and scrub to see the reflection break up." }
+}
+
+fn waterline(mut s: State, mut g: stage.Gfx) {
+    view_coast(mut s,mut g,stage.Camera {
+        eye: stage.v3(-6.5,1.2,9.0), at: stage.v3(6.0,0.7,-6.0), fov: 45.0, blur: 0.2
+    },4.71)
+}

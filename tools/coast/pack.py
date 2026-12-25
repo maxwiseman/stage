@@ -3,21 +3,22 @@ import argparse
 import ctypes
 from pathlib import Path
 import shutil
-import struct
 import subprocess
-import zlib
 
 import cv2
 import numpy as np
 
 from beach import froth, trodden
 from floatplane import airframe
-from light import skies
+from light import SKIES
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gpu.probes import Pack, skies
 
 from sources import ROOT, verified
 from scans import headlands, strand
 from terrain import hills
-COAST = ROOT / "engine/assets/coast.stagepack"
+COAST = ROOT / "decks/coast/gpu/assets.stagepack"
 SKY = "kloofendal_48d_partly_cloudy_puresky"
 EVENING = "wasteland_clouds_puresky"
 
@@ -32,36 +33,6 @@ def source(name, channel, ext):
     if channel == "disp" and data.ndim == 3:
         return data[:,:,0]
     return data[..., ::-1] if data.ndim == 3 else data
-
-
-class Pack:
-    def __init__(self):
-        self.data = bytearray()
-
-    def put(self, slot, kind, w, h, levels, payload):
-        self.data += struct.pack("<6I", slot, kind, w, h, levels, len(payload))
-        self.data += payload
-
-    def texture(self, slot, pixels, half=False, mip=True):
-        h, w, channels = pixels.shape
-        assert channels == 4 and np.isfinite(pixels).all()
-        data = bytearray()
-        levels = 0
-        while True:
-            data += pixels.astype("<f2" if half else "u1").tobytes()
-            levels += 1
-            if not mip or min(pixels.shape[:2]) == 1:
-                break
-            # Downsample before upload. Sampling narrow highlights at distance
-            # without a mip chain produces unstable sparkle as the camera moves.
-            pixels = cv2.resize(pixels, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-        self.put(slot, 2 if half else 1, w, h, levels, data)
-
-    def save(self, dest, level=6):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        payload = b"SPK1" + struct.pack("<I",len(self.data)) + zlib.compress(self.data, level)
-        dest.write_bytes(payload)
-        print(f"{dest}  {len(payload)/1048576:.2f} MiB packed, {len(self.data)/1048576:.2f} MiB on device")
 
 
 def fronts(data):
@@ -112,7 +83,7 @@ def surface():
     """Use the actual Blood solver, then keep its periodic samples for seeking."""
     work = ROOT / ".stage/surf"
     work.mkdir(parents=True, exist_ok=True)
-    for path in (ROOT / "engine/surf").glob("*.blood"):
+    for path in (ROOT / "tools/coast/surf").glob("*.blood"):
         shutil.copyfile(path, work / path.name)
     subprocess.run(["blood", "build", "surf", "--emit", "cdylib", "-o", "surf.dylib"], cwd=work, check=True)
     run = ctypes.CDLL(str(work / "surf.dylib")).stage_surf
@@ -200,7 +171,7 @@ def foam(n=1024):
 
 def build(sky, dest, level=6):
     pack = Pack()
-    skies(pack, [("day", source(sky, "", "hdr")), ("dusk", source(EVENING, "", "hdr"))])
+    skies(pack, [(name, source(path, "", "hdr"), SKIES[name]) for name, path in [("day", sky), ("dusk", EVENING)]])
     # Base colour and ambient occlusion, then tangent slopes, roughness
     # and displacement. One texture pair per physically distinct surface.
     for slot, sand in [(13,"sand_03"), (24,"damp_beach_sand_02"), (26,"coast_sand_03")]:

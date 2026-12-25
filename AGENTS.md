@@ -12,7 +12,7 @@ Every frame, the app calls `deck_frame(state, input)` and the deck draws the who
 
 - State is one `@derive(Copy) @repr(C)` struct of plain numbers, bools and fixed arrays. No `str`, `Vec` or pointers.
 - The deck owns its place in the talk (`stage.Nav`) and draws its own transitions, so a change between slides can be anything, including a 3D flight. See `decks/inertia/direct.blood`.
-- Move things with `g.dt`, never by counting frames. Use Avian for rigid bodies. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
+- Move things with `g.dt`, never by counting frames. Use Stage physics for rigid bodies. Boxes and cylinders stay upright. Spheres can roll. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
 - New state goes at the end of the struct. Then a rebuilt deck carries on where it was; any other change to the struct starts every slide afresh.
 - When `g.in.preview()` is true, the slide is in a presenter thumbnail. Show its most telling moment.
 
@@ -42,7 +42,7 @@ stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .So
 
 - `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
 - `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
-- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. All decks use Avian through `./stage` on macOS and the web. Run `./tools/check-physics.sh` to check all six.
+- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
 - A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
 - Give a scene its own spot, away from its neighbours in the running order.
 
@@ -65,7 +65,7 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 - Place real models with `s.model("models/truck.glb", "wheel")` instead of building things from blocks and balls. `decks/inertia/models/make.py` makes this deck's with Blender. Any tool that exports `.glb` works, and a changed file reloads while presenting.
 - Give surfaces a reason to look real: `mottle` for ground and roads, `soft` for leaves and rubber, `coat` for car paint.
 - `s.lawn` grows grass everywhere except through things marked `bare`.
-- `Camera.blur` around 3 separates the subject from what is behind it.
+- Use `g.scene` for every 3D view. Temporal antialiasing and automatic quality are built in. Start with `stage.World {}` and enable [extra effects](docs/rendering.md) selectively. `Camera.blur` around 3 separates a subject from the background. Keep `render_cost` at its default unless a whole deck has an unusual GPU workload.
 - Keep headlines over sky or open ground, not over trees.
 - Prefer one world with a place for each slide, and fly between them.
 
@@ -77,9 +77,9 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 blood check && blood test
 ```
 
-`shot` plays the deck off screen and saves a picture. Look at it. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the real window, and `tools/controls` is a deck with every control. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
+`shot` plays the deck off screen and saves a picture. Look at it. After renderer changes, run `./tools/check-renderer.sh` on a Mac and `./tools/portability/check.sh` for native and WebAssembly parity. The browser uses WebGPU for 3D. Previews and pictures draw simple stand-ins for glass and controls, so check those in `./stage present`. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the real window, and `tools/controls` is a deck with every control. If a slide crashes, `shot` prints `slide trapped`, saves the last good picture and still exits with 0, so read its output.
 
-`blood check` accepts a few things the build does not, so always run `./stage check` or `shot` too. Blood 0.0.19 also reuses old code when only the order of similar calls changed. `stage` always builds decks from nothing, which avoids that.
+`blood check` accepts a few things the build does not, so always run `./stage check` or `shot` too. The launcher rebuilds from a clean workspace, including after a change to the running order.
 
 ## Blood habits that matter here
 
@@ -94,7 +94,7 @@ blood check && blood test
 
 - One idea each, and few words. Details go in `notes`, which only the presenter sees.
 - Let people do something: press, drag, predict, play.
-- Simulate honestly. In `decks/inertia/physics.blood` the truck is a driven surface. Avian controls Duck through contact and gravity.
+- Simulate honestly. In `decks/inertia/physics.blood` the truck is a driven surface. The solver moves Duck through contact and gravity.
 - Keep a slide's `key` once it has been shown. It is how the app keeps its place.
 
 To suggest slides during a talk, see [docs/agent-protocol.md](docs/agent-protocol.md).

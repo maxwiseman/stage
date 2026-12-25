@@ -1,6 +1,6 @@
-/// Stage's shared GPU pass planner. Hosts compile this once, independent of deck edits.
+/// Stage's scene planner and fixed-step physics engine. Hosts compile this once, independent of deck edits.
 Package {
     name: "stage_engine"
     caps: []
-    ffi: Ffi { symbols: ["stage_plan", "stage_indices", "stage_budget_size", "stage_budget", "stage_fixed_scale"] }
+    ffi: Ffi { symbols: ["stage_plan", "stage_history", "stage_indices", "stage_budget_size", "stage_budget", "stage_fixed_scale", "stage_worlds_size", "stage_simulate", "stage_scene"] }
 }

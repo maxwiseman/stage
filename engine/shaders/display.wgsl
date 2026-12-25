@@ -25,14 +25,14 @@ fn oblique(p:vec3f, pixel:vec2i, stepPx:vec2i, size:vec2f) -> vec3f {
     return select(a,b,abs(b.z)<abs(a.z));
 }
 // Sky blocked by nearby surfaces. Turn the pattern each frame and let the
-// temporal pass average it. Only a short physical distance counts, so an
-// aircraft metres above the water leaves no false contact shadow.
+// temporal pass average it. Only a short physical distance counts, so a
+// distant surface leaves no false contact shadow.
 fn contact(pixel:vec2i, z:f32) -> f32 {
     if z>90.0 {return 1.0;}
     let size = scale();
     let p = viewPos(pixel,size);
     let n = normalize(cross(oblique(p,pixel,vec2i(1,0),size),oblique(p,pixel,vec2i(0,1),size))+vec3f(0,0,-1.e-11));
-    let meters = min(1.3,.30+.034*z);
+    let meters = min(view.data[3].x,.30+.034*z);
     let radius = clamp(.5*meters*view.viewport.y/(size.y*z),3.0,64.0);
     let seed = fract(52.9829189*fract(dot(vec2f(pixel)+5.588238*(view.data[10].x%32.0),vec2f(.06711056,.00583715))));
     var blocked = 0.0;
@@ -109,43 +109,39 @@ fn grounded(pixel:vec2i, z:f32) -> f32 {
     return vec4f(select(1.0,open/max(total,.001),total>.01));
 }
 
-// Join opaque surfaces and water. Alpha of the opaque layer marks solids, and
-// above 1 holds the share of light that came straight from the sun. Nearby
-// geometry only hides the sky, so leave that share alone.
+// Opaque geometry and optional premultiplied effects share depth. Lit
+// shaders can encode 1 + their direct share in alpha on opaque backgrounds.
 @fragment fn fs17(@builtin(position) pos:vec4f) -> @location(0) vec4f {
     let pixel = vec2i(pos.xy);
-    let water = textureLoad(sea,pixel,0);
     let depth = textureLoad(depthBuffer,pixel,0);
     let z = viewZ(depth);
-    // Contact darkens solids. Where the sea covers them completely,
-    // neither the opaque colour nor its screen-space shadows contribute.
-    var light = water.rgb;
-    if water.a<1.0 {
-        let base = textureLoad(opaque,pixel,0);
-        // Solids encode 1 + the fraction of their light from the sun.
-        // Exactly 1 is a fully shaded surface. Treating it as wet sand
-        // subtracts sunlight a second time along a curved silhouette.
-        let direct = select(.62,base.a-1.0,base.a>=1.0);
-        var shaded = mix(contact(pixel,z),1.0,direct*.86);
-        if direct>0.0 && water.a<.99 {shaded -= direct*(1.0-grounded(pixel,z));}
-        light += base.rgb*max(shaded,.03)*(1.0-water.a);
+    let base = textureLoad(opaque,pixel,0);
+    var layer = vec4f(0);
+    if view.data[6].x>.5 {layer = textureLoad(translucentLayer,pixel,0);}
+    var shaded = 1.;
+    if depth<1. && layer.a<1. {
+        let direct = select(.45,base.a-1.,base.a>1.);
+        if view.data[3].y>0. && view.data[3].x>0. {
+            shaded -= (1.-contact(pixel,z))*(1.-direct*.86)*view.data[3].y;
+        }
+        if view.data[3].z>.5 {shaded -= direct*(1.-grounded(pixel,z));}
     }
-    // Sun caught by the mist on the way here, less where something shades it.
-    let empty = depth>=1.0;
-    let ray = basis()*(viewRay(pixel,scale())*z);
-    let d = select(ray,normalize(ray)*700.0,empty);
-    let range = length(d);
-    let toward = dot(d/range,sun());
-    let phase = .0383/pow(1.5184-1.44*toward,1.5);
-    // Low sun lights the spray far more than the haze accounts for.
-    let scattered = sunE()*phase*(1.0-exp(-misty(d,range)))*mix(1.0,3.6,dusk());
-    let lit = textureSampleLevel(shafts,linearClamp,pos.xy/view.viewport.xy,0).r;
-    // The captured sky already holds this light, so only take it away there.
-    // Water must meet the sky, or a bright line runs along the horizon.
-    let far = max(select(smoothstep(150.0,900.0,range),1.0,empty),water.a);
-    light = max(light*.7,light+mix(.55,1.3,far)*scattered*(lit-far));
-    // Inverse depth supplies both the nearest-surface test and defocus.
-    return vec4f(min(light,vec3f(48.0)),1.0/z);
+    var light = layer.rgb+base.rgb*max(shaded,.03)*(1.-layer.a);
+    if view.data[2].z>0. {
+        let ray = basis()*(viewRay(pixel,scale())*z);
+        let d = select(ray,normalize(ray)*700.,depth>=1.);
+        let range = max(.001,length(d));
+        let phase = .0383/pow(max(.01,1.5184-1.44*dot(d/range,sun())),1.5);
+        let rise = select(d.y,.01,abs(d.y)<.01)/10.;
+        let haze = exp(-max(eye().y,0.)/10.)*(1.-exp(-rise))/rise;
+        var radiance = vec3f(1.);
+        if view.data[6].y>=0. {radiance = sunE();}
+        let scattered = radiance*phase*(1.-exp(-view.data[3].w*haze*range))*view.data[2].z;
+        let lit = textureSampleLevel(shafts,linearClamp,pos.xy/view.viewport.xy,0).r;
+        let far = max(select(smoothstep(150.,900.,range),1.,depth>=1.),layer.a);
+        light = max(light*.7,light+mix(.55,1.3,far)*scattered*(lit-far));
+    }
+    return vec4f(min(light,vec3f(48)),select(1./z,base.a,view.data[5].y>.5));
 }
 
 // Temporal resolve. Find where this surface was in the last frame, keep what
@@ -156,43 +152,18 @@ fn expand(c:vec3f) -> vec3f {return c/max(.004,1.0-energy(c));}
 fn opponent(c:vec3f) -> vec3f {return vec3f(.25*c.r+.5*c.g+.25*c.b,.5*(c.r-c.b),-.25*c.r+.5*c.g-.25*c.b);}
 fn additive(c:vec3f) -> vec3f {return vec3f(c.x+c.y-c.z,c.x+c.z,c.x-c.y-c.z);}
 
-// Only the aircraft carries motion vectors when the camera is locked.
-// Include a neighbourhood around its bounds so silhouette pixels still
-// follow the nearest surface, even when the aircraft is a few pixels wide.
-fn stationary(at:vec2f) -> bool {
-    if any(view.data[0]!=view.last[1]) || any(view.data[1]!=view.last[2]) ||
-       any(view.data[7]!=view.last[8]) {return false;}
-    if view.data[4].w<.5 || all(view.data[2].xyz==view.last[3].xyz) {return true;}
-    // Reject pixels outside the projected aircraft box. The fuselage
-    // is much thinner than the wingspan. A sphere covers most of the
-    // water as the plane passes, even when the camera is locked.
-    let frame = basis();
-    let halfSize = vec3f(7.31,2.41,7.01);
-    let center = view.data[2].xyz-vec3f(0,.5,0)-eye();
-    let far = dot(frame[2],center)+dot(abs(frame[2]),halfSize);
-    if far<=0.0 {return true;}
-    let uv = (at/view.viewport.xy*2.0-1.0)*vec2f(1,-1);
-    let xy = (uv-view.data[9].zw-vec2f(view.data[1].w,0))*scale();
-    let x = frame[0]-xy.x*frame[2];
-    let y = frame[1]-xy.y*frame[2];
-    let margin = 2.1*scale()*far/view.viewport.xy;
-    return abs(dot(x,center))>dot(abs(x),halfSize)+margin.x ||
-           abs(dot(y,center))>dot(abs(y),halfSize)+margin.y;
-}
-// XY is the previous image position. Z marks motion with the aircraft.
-fn traced(pixel:vec2i, z:f32, flight:f32) -> vec3f {
+// Reconstruct the current point, then project the previous position of
+// this surface through the last unjittered camera.
+fn traced(pixel:vec2i, z:f32) -> vec3f {
     let at = basis()*(viewRay(pixel,scale())*z)+eye();
-    // Distant points turn with the camera but do not move with the plane.
-    let craft = at-view.data[2].xyz;
-    let onPlane = view.data[4].w>.5 && z<view.data[8].x && abs(craft.x)<7.3 && craft.y>-2.9 && craft.y<1.9 && abs(craft.z)<7.0;
-    let point = select(at,at+(view.last[3].xyz-view.data[2].xyz)*flight,onPlane);
+    let point = at+textureLoad(displacement,pixel,0).xyz;
     let delta = view.last[2].xyz-view.last[1].xyz;
     let f = normalize(select(vec3f(0,0,-1),delta,dot(delta,delta)>1.e-9));
     let r = normalize(cross(f,view.last[8].xyz)+vec3f(1.e-9,0,0));
     let v = (point-view.last[1].xyz)*mat3x3f(r,cross(r,f),f);
     let size = vec2f(filmSize().x/filmSize().y,1)*tan(view.last[1].w*PI/360.0);
     let xy = v.xy/(size*max(v.z,.001))+vec2f(view.last[2].w,0);
-    return vec3f(xy*vec2f(.5,-.5)+.5,select(0.0,1.0,onPlane));
+    return vec3f(xy*vec2f(.5,-.5)+.5,1./max(v.z,.001));
 }
 fn sharpHistory(uv:vec2f) -> vec4f {
     let p = uv*filmSize();
@@ -239,18 +210,10 @@ fn sharpHistory(uv:vec2f) -> vec4f {
     var square = vec3f(0);
     var sum = vec4f(0);
     var weight = 0.0;
-    let stillPixel = stationary(at);
     var nearest = 0.0;
     var front = pixel;
-    // At reconstruction scales the outside lobe of the Gaussian carries
-    // little weight. Keep its four nearest taps for stationary pixels and
-    // the full neighbourhood for motion, edges of the aircraft and cuts.
-    // A small footprint underestimates variation around fine geometry.
-    // Keep the full neighbourhood for grass, leaves and the shoreline.
-    let compact = stillPixel && ratio.x<.85 && textureLoad(sea,pixel,0).a>=1.0;
-    let lo = select(vec2i(-1),select(vec2i(-1),vec2i(0),phase>vec2f(0)),compact);
-    let hi = select(vec2i(1),lo+1,compact);
-    for (var y=lo.y; y<=hi.y; y++) { for (var x=lo.x; x<=hi.x; x++) {
+    let clear = view.data[5].y>.5;
+    for (var y=-1; y<=1; y++) { for (var x=-1; x<=1; x++) {
         let q = clamp(pixel+vec2i(x,y),vec2i(0),limit);
         let s = textureLoad(lens,q,0);
         let c = opponent(squash(s.rgb));
@@ -260,41 +223,31 @@ fn sharpHistory(uv:vec2f) -> vec4f {
         sum += vec4f(c,s.a)*w;
         weight += w;
         // The color taps already contain depth. No second 3x3 depth gather.
-        if !stillPixel && s.a>nearest {nearest = s.a; front = q;}
+        if !clear && s.a>nearest {nearest = s.a; front = q;}
     } }
     let fresh = sum/weight;
-    let area = select(9.0,4.0,compact);
+    let area = 9.;
     mean /= area;
     let spread = sqrt(max(vec3f(0),square/area-mean*mean));
-    var motion = 0.0;
-    var old = vec4f(0);
-    var aircraft = false;
-    if stillPixel {
-        // The fresh kernel already undoes jitter. A second sub-pixel
-        // displacement in history softens leaves and sand on a held shot.
-        old = textureLoad(before,vec2i(pos.xy),0);
-    } else {
-        let previous = traced(front,1.0/max(.000001,nearest),1.0);
-        aircraft = previous.z>0.0;
-        let uv = previous.xy+(at-vec2f(front)-.5+offset)/grid;
-        if any(abs(uv-.5)>vec2f(.5)) {return vec4f(expand(additive(fresh.rgb)),fresh.a);}
-        old = max(vec4f(vec3f(0),-8.0),sharpHistory(uv));
-        motion = length(uv*filmSize()-pos.xy);
-    }
+    if clear {nearest = 1./viewZ(textureLoad(depthBuffer,pixel,0));}
+    let previous = traced(front,1./max(.000001,nearest));
+    let uv = previous.xy+(at-vec2f(front)-.5+offset)/grid;
+    let motion = length(uv*filmSize()-pos.xy);
+    if any(abs(uv-.5)>vec2f(.5)) {return vec4f(expand(additive(fresh.rgb)),fresh.a);}
+    var old = textureLoad(before,vec2i(pos.xy),0);
+    if motion>.015 {old = max(vec4f(0),sharpHistory(uv));}
     let kept = opponent(squash(old.rgb));
     // Hold a still picture tightly. Trust history less as the scene moves.
     let still = 1.0-smoothstep(.0,1.5,motion+60.0*abs(view.viewport.z-view.last[0].z));
-    let room = spread*mix(1.15,2.6,still)+select(.0015,.003,compact);
+    let room = spread*mix(1.15,2.6,still)+.0015;
     let clipped = clamp(kept,mean-room,mean+room);
     let frames = min(view.data[10].x+1.0,mix(13.0,48.0,still));
-    // A strut moves several pixels a frame. Remember every pixel whose
-    // history followed the aircraft, including the edges of its footprint.
-    // Immediately replace it with the revealed sea when the plane leaves.
-    let revealed = old.a<0.0 && !aircraft;
-    let color = mix(clipped,fresh.rgb,select(1.0/frames,1.0,revealed));
-    return vec4f(max(vec3f(0),expand(additive(color))),select(fresh.a,-fresh.a,aircraft));
+    let revealed = !clear && motion>.1 && abs(old.a-previous.z)>.12*previous.z+.0005;
+    let weightNow = select(1./frames,1.,revealed);
+    let color = mix(clipped,fresh.rgb,weightNow);
+    let alpha = select(fresh.a,mix(clamp(old.a,fresh.a-.3,fresh.a+.3),fresh.a,weightNow),clear);
+    return vec4f(max(vec3f(0),expand(additive(color))),alpha);
 }
-
 fn sampleFilm(uv:vec2f) -> vec4f {return textureSampleLevel(film,linearClamp,uv,0);}
 // Light scattered in the lens. Keep every pixel's contribution, so bright
 // cloud and foam bloom a little and the sun blooms a lot.
@@ -348,14 +301,17 @@ fn develop(rgb:vec3f) -> vec3f {
     return saturate(outset*(luma+vivid*(c-luma))*tone*1.04);
 }
 
-// The sign of inverse depth records the moving footprint in history.
+// A transparent view stores coverage in the fourth channel.
 fn blurRadius(depth:f32) -> f32 {
     return min(5.5,abs((1.0-view.data[8].z*abs(depth))*view.data[8].y)*filmSize().y/2160.0);
 }
 // Integrate an aperture around defocused points.
 fn focus(uv:vec2f, texel:vec2f) -> vec3f {
     let center = sampleFilm(uv);
-    let radius = blurRadius(center.w);
+    if view.data[8].y<=0. {return center.rgb;}
+    var z = center.w;
+    if view.data[5].y>.5 {z = 1./viewZ(textureLoad(depthBuffer,vec2i(uv*view.viewport.xy),0));}
+    let radius = blurRadius(z);
     if radius>.8 && view.viewport.w>.5 {
         var sum = vec4f(center.rgb,1.0);
         for (var j=0u;j<16u;j++) {
@@ -374,16 +330,15 @@ fn focus(uv:vec2f, texel:vec2f) -> vec3f {
     return expand(clamp(c+(c-around*.25)*.55*(1.0-radius),c*.6,c*1.5));
 }
 
-// The shutter stays open for a fiftieth of a second, as in film. Follow the
-// camera's own movement in full. The aircraft is panned, so it blurs less.
+// Velocity is converted into an exposure using the measured frame interval.
 fn exposed(at:vec2f, uv:vec2f, texel:vec2f) -> vec3f {
     let sharp = focus(uv,texel);
-    if view.data[9].y<.5 || view.viewport.w<.5 || stationary(at) {return sharp;}
+    if view.data[9].y<.5 || view.data[2].y<=0. {return sharp;}
     let pixel = vec2i(at);
     let depth = textureLoad(depthBuffer,pixel,0);
-    let open = min(2.5,.020/max(.004,view.data[10].y));
+    let open = min(2.5,view.data[2].y/max(.004,view.data[10].y));
     let jitter = view.data[9].zw*vec2f(.5,-.5);
-    var path = (uv-(traced(pixel,viewZ(depth),.12).xy+jitter))*open;
+    var path = ((vec2f(pixel)+.5)/view.viewport.xy-(traced(pixel,viewZ(depth)).xy+jitter))*open;
     let length2 = length(path*view.viewport.xy);
     if length2<1.2 {return sharp;}
     path *= min(1.0,.055*view.viewport.x/length2);
@@ -402,22 +357,39 @@ fn exposed(at:vec2f, uv:vec2f, texel:vec2f) -> vec3f {
     return sum.rgb/sum.w;
 }
 
+fn finishColor(pos:vec4f, scatter:vec3f) -> vec4f {
+    let texel = 1./filmSize();
+    let uv = pos.xy*texel;
+    var alpha = 1.;
+    if view.data[5].y>.5 {alpha = sat(sampleFilm(uv).a);}
+    let sharp = exposed(uv*view.viewport.xy,uv,texel)/max(.001,alpha);
+    let r = (uv-.5)*vec2f(filmSize().x/filmSize().y,1);
+    let falloff = 1./sq(1.+view.data[5].x*dot(r,r));
+    let halo = scatter*mix(vec3f(1),vec3f(1.18,1.,.86),.6*view.data[2].x);
+    var color:vec3f;
+    if view.data[2].x>.5 {
+        color = develop(mix(sharp,halo,view.data[4].w)*falloff);
+    } else {
+        let rgb = (sharp+halo*view.data[4].w)*falloff;
+        let mapped = min(rgb,vec3f(.8))+.2*(1.-exp(-max(rgb-.8,vec3f(0.))*5.));
+        color = select(1.055*pow(max(mapped,vec3f(0)),vec3f(1./2.4))-.055,12.92*mapped,mapped<vec3f(.0031308));
+    }
+    if view.data[2].w>0. {
+        let seed = pos.xy+vec2f(17.13,9.71)*(view.data[10].x%61.);
+        let grain = hash(seed)+hash(seed+71.7)-1.;
+        color += view.data[2].w*grain*(.0045+.011*energy(color)*(1.-energy(color)));
+    }
+    return vec4f(color*alpha,alpha);
+}
+@vertex fn vs55(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
+@fragment fn fs55(@builtin(position) pos:vec4f) -> @location(0) vec4f {
+    return finishColor(pos,vec3f(0));
+}
 @vertex fn vs8(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
 @fragment fn fs8(@builtin(position) pos:vec4f) -> @location(0) vec4f {
-    let texel = 1.0/filmSize();
-    let uv = pos.xy*texel;
-    let sharp = exposed(pos.xy*(view.viewport.xy/filmSize()),uv,texel);
+    let uv = pos.xy/filmSize();
     let scatter = .42*textureSampleLevel(glare,linearClamp,uv,0).rgb+
                   .33*textureSampleLevel(glareWide,linearClamp,uv,0).rgb+
                   .25*textureSampleLevel(glareFar,linearClamp,uv,0).rgb;
-    let r = (uv-.5)*vec2f(filmSize().x/filmSize().y,1);
-    let falloff = 1.0/sq(1.0+.17*dot(r,r));
-    // Film halation: the brightest light scatters back through the red layer.
-    let halo = scatter*mix(vec3f(1),vec3f(1.18,1.0,.86),.6);
-    let color = develop(mix(sharp,halo,.075)*falloff);
-    // Sensor noise, strongest in the midtones and smaller than a code value
-    // in the highlights. It also dithers the sky.
-    let seed = pos.xy+vec2f(17.13,9.71)*(view.data[10].x%61.0);
-    let grain = hash(seed)+hash(seed+71.7)-1.0;
-    return vec4f(color+grain*(.0045+.011*energy(color)*(1.0-energy(color))),1.0);
+    return finishColor(pos,scatter);
 }

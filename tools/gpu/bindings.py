@@ -1,4 +1,4 @@
-"""Keep each pass's resource list in coast.blood in step with its WGSL.
+"""Keep each pass's resource list in step with its WGSL.
 
 WebGPU derives a pass layout from the resources its entry points reach. Walk
 the same call graph here, so a helper that starts reading a texture cannot
@@ -9,15 +9,18 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN = ROOT / "engine/coast.blood"
+PLANS = [ROOT / "engine/plan.blood"]
 SHADERS = ROOT / "engine/shaders"
 
 
-def reachable():
+def reachable(extra):
     source = "\n".join(p.read_text() for p in sorted(SHADERS.glob("*.wgsl")) if p.name != "probe.wgsl")
+    source += "\n" + (ROOT / "engine/scene.wgsl").read_text()
+    source += "\n" + extra
+    # Group 1 is bound per mesh, independently of the pass plan.
     source = re.sub(r"//[^\n]*", "", source)
     resources = {name: int(slot) for slot, name in
-                 re.findall(r"@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)", source)}
+                 re.findall(r"@group\(0\)\s*@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)", source)}
     bodies = {}
     for match in re.finditer(r"\bfn\s+(\w+)\s*\(", source):
         # A return type can hold attributes but never a brace.
@@ -49,11 +52,13 @@ def reachable():
     return bodies, visit
 
 
-def update(text):
-    bodies, visit = reachable()
+def update(text, extra):
+    bodies, visit = reachable(extra)
 
     def entries(match):
         kind, ident = match[1], match[2]
+        if int(ident) <= 3:
+            return match[0]
         stages = ["cs"] if kind == "compute" else ["vs", "fs"]
         slots = set()
         for stage in stages:
@@ -66,17 +71,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    before = PLAN.read_text()
-    after = update(before)
-    if before == after:
-        return
-    if args.write:
-        PLAN.write_text(after)
-        return
-    for a, b in zip(before.splitlines(), after.splitlines()):
-        if a != b:
-            print("-", a.strip(), "\n+", b.strip())
-    raise SystemExit("Pass bindings are out of date. Run tools/gpu/bindings.py --write.")
+    plans = [(p, "") for p in PLANS]
+    for gpu in [*(ROOT / "decks").glob("*/gpu"), ROOT / "tools/renderer/gpu"]:
+        extra = "\n".join(p.read_text() for p in gpu.glob("*.wgsl"))
+        plans.extend((p, extra) for p in gpu.parent.rglob("*.blood") if p.is_file() and ".blood" not in p.parts)
+    for plan, extra in plans:
+        before = plan.read_text()
+        if "p.draw(" not in before and "p.mesh(" not in before and "p.compute(" not in before:
+            continue
+        after = update(before, extra)
+        if before == after:
+            continue
+        if args.write:
+            plan.write_text(after)
+            continue
+        for a, b in zip(before.splitlines(), after.splitlines()):
+            if a != b:
+                print("-", a.strip(), "\n+", b.strip())
+        raise SystemExit(f"{plan.name} bindings are out of date. Run tools/gpu/bindings.py --write.")
 
 
 if __name__ == "__main__":

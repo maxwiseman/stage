@@ -77,7 +77,7 @@ fn grip_physics(mut st: State, mut g: stage.Gfx, reset: bool) {
     let _ = g.body("grip/floor", stage.v3(0.0, -0.5, 0.0), kind: .Fixed, size: stage.v3(80.0, 1.0, 80.0), friction: HOLD)
     for i in 0..3 {
         let b = p.bags[i]
-        // Avian 0.6 uses the sliding coefficient at contacts. Until static
+        // The solver uses the sliding coefficient at contacts. Until static
         // friction runs out, the no-slip constraint is a point on the motor.
         // On release, hand its tangent velocity to a free dynamic body.
         let r = bag_r(i)

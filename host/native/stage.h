@@ -12,7 +12,7 @@ enum {
     OP_RECT = 10, OP_ARC = 11, OP_LINE = 12, OP_TRI = 13, OP_TEXT = 14, OP_SYMBOL = 15, OP_IMAGE = 16,
     OP_LAYER = 17, OP_SHADER = 18, OP_MASK = 19, OP_CLIP = 20, OP_UNCLIP = 21, OP_VIEW = 22,
     OP_SCENE = 30, OP_MESH = 31, OP_LIGHT = 32, OP_MESHDATA = 33, OP_TEXT3 = 34, OP_PANEL = 35, OP_SCENE_END = 36,
-    OP_MODEL = 37, OP_GRASS = 38, OP_ENVIRONMENT = 39,
+    OP_MODEL = 37, OP_GRASS = 38, OP_PROCEDURAL = 39,
     OP_LAYER_BEGIN = 40, OP_LAYER_END = 41,
     OP_CONTROL = 50, OP_GLASS = 51, OP_GLASS_END = 52, OP_BODY = 60, // 24 fields, optional spin, attraction
     OP_RAIL = 62, // XY profile, extruded across Z

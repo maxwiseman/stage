@@ -15,7 +15,7 @@ const canvas = document.querySelector("#art"),
   main = document.querySelector("main"),
   ui = document.querySelector("#ui"),
   notice = document.querySelector("output");
-const art = renderer(engine, showControls);
+const art = renderer(showControls);
 mount(ui, document.querySelector("#glass"), input.events, (by) => {
   input.hits |= by < 0 ? 1 : 2;
 });
@@ -27,8 +27,7 @@ let current,
   nextScene = 0,
   lastPlace = "",
   timer,
-  running = false,
-  worldStarted = false;
+  running = false;
 const keys = {
   ArrowLeft: 1,
   ArrowRight: 2,
@@ -106,18 +105,11 @@ function ensureEngine() {
 function show(active, result, dt, resetPhysics = false) {
   const { deck, images } = active,
     { index, total, title } = result;
-  if (!worldStarted && result.hasScene) {
-    try {
-      engine.start();
-    } catch (e) {
-      if (!String(e).includes("control flow")) throw e;
-    }
-    worldStarted = true;
-  }
   art.draw(deck, result, images, active.gpu);
   if (resetPhysics && ready)
     engine.simulate(0, new Float32Array(), deck.bodies);
-  if ((ready && result.physics.length) || deck.count) {
+  // Empty frames retire even a recording that returned no samples.
+  if (ready) {
     deck.count = engine.simulate(dt, result.physics, deck.bodies);
   }
   const spot = index + " / " + total;
@@ -133,14 +125,15 @@ function show(active, result, dt, resetPhysics = false) {
 async function tick(now) {
   const active = current;
   // A fast display can ask for 120+ full scenes a second. Limit GPU
-  // environments to 60, preserving elapsed time and pending input.
+  // 3D scenes to 60, preserving elapsed time and pending input.
   // Other slides continue to follow the browser's refresh rate.
   if (active?.gpu?.index) {
     if (now + 1 < nextScene) {
       requestAnimationFrame(tick);
       return;
     }
-    nextScene = Math.max(now - 1000/120, Math.min(now,nextScene || now)) + 1000/60;
+    nextScene =
+      Math.max(now - 1000 / 120, Math.min(now, nextScene || now)) + 1000 / 60;
   } else nextScene = 0;
   const dt = Math.min(0.05, Math.max(0, (now - last) * 0.001));
   last = now;
@@ -149,10 +142,12 @@ async function tick(now) {
     input.events.clear();
     input.hits = input.letters = input.wheel = input.ptr[3] = input.ptr[4] = 0;
     if (!ready && result.needsEngine) {
-      notice.textContent = "Loading 3D…";
+      notice.textContent = "Loading Stage…";
       await ensureEngine();
       notice.textContent = "";
     }
+    if (result.hasScene && !active.gpu)
+      active.gpu = await sceneDevice(active.deck.manifest, true);
     if (current === active) show(active, result, dt);
   } catch (error) {
     running = false;
@@ -166,44 +161,51 @@ async function download(url) {
   if (!r.ok) throw Error(url + " returned " + r.status);
   return r;
 }
-function installAssets(active) {
-  if (ready) engine.reset_assets();
-  art.reset();
-  active.deck.meshes.clear();
-  for (const [path, bytes] of active.models) engine.model(path, bytes);
-}
-async function environment(files) {
-  if (!files) return null;
-  if (current?.gpu && !current.gpu.lost &&
-      Object.keys(files).every(key => files[key] === current.deck.manifest.gpu?.[key]))
+async function sceneDevice(manifest, force = false) {
+  const models = Object.values(manifest.assets).find((path) =>
+    path.endsWith(".sgm"),
+  );
+  const packURL = manifest.pack;
+  if (!models && !packURL && !force) return null;
+  const key = JSON.stringify([models, packURL, manifest.shader]);
+  if (current?.gpu && !current.gpu.lost && current.gpu.key === key)
     return current.gpu;
   if (!navigator.gpu)
-    throw Error("This scene needs WebGPU. Open it on HTTPS or localhost in a hardware-accelerated browser.");
+    throw Error(
+      "3D needs WebGPU on HTTPS or localhost in a hardware-accelerated browser.",
+    );
   const surface = document.createElement("canvas");
   surface.id = "environment";
-  const [{StageGPU}, wasm, code, pack] = await Promise.all([
-    import("./gpu.js"),
-    download(files.planner).then(r => r.arrayBuffer()),
-    download(files.shader).then(r => r.text()),
-    download(files.coast).then(r => r.arrayBuffer()),
-  ]);
+  const [{ StageGPU }, { Scene }, wasm, code, pack, assets] = await Promise.all(
+    [
+      import("./gpu.js"),
+      import("./scene.js"),
+      engine.engineBytes(),
+      download(manifest.shader).then((r) => r.text()),
+      packURL && download(packURL).then((r) => r.arrayBuffer()),
+      models && download(models).then((r) => r.arrayBuffer()),
+    ],
+  );
   const gpu = await StageGPU.create(surface, wasm, code, report);
   try {
-    await gpu.load(pack);
-    gpu.device.lost.then(info => {
+    gpu.key = key;
+    if (pack) await gpu.load(pack);
+    gpu.scene = new Scene(gpu);
+    if (assets) await gpu.scene.load(assets);
+    gpu.device.lost.then((info) => {
       gpu.lost = true;
       if (info.reason !== "destroyed" && current?.gpu === gpu)
         load(current.deck.manifest).catch(report);
     });
     return gpu;
-  } catch (e) {
+  } catch (err) {
     gpu.destroy();
-    throw e;
+    throw err;
   }
 }
 async function load(manifest) {
   const images = Object.create(null),
-    models = new Map();
+    models = new Set();
   const previous = current?.deck.manifest.assets;
   const changed =
     !previous ||
@@ -216,26 +218,24 @@ async function load(manifest) {
       .then((r) => r.arrayBuffer())
       .then((bytes) => WebAssembly.instantiate(bytes, {})),
     ...Object.entries(manifest.assets).map(async ([path, url]) => {
-      if (previous?.[path] === url) {
-        if (current.models.has(path))
-          models.set(path, current.models.get(path));
-        else images[path] = current.images[path];
+      if (url.endsWith(".sgm")) {
+        models.add(path);
         return;
       }
-      if (url.endsWith(".glb"))
-        models.set(
-          path,
-          new Uint8Array(await (await download(url)).arrayBuffer()),
-        );
-      else {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        images[path] = img;
+      if (previous?.[path] === url) {
+        images[path] = current.images[path];
+        return;
       }
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      images[path] = img;
     }),
   ]);
-  const gpu = await environment(manifest.gpu);
+  const gpu = await sceneDevice(
+    manifest,
+    !!current?.gpu && !current.deck.manifest.pack,
+  );
   try {
     await adopt(manifest, instance, module, images, models, changed, gpu);
   } catch (error) {
@@ -268,7 +268,7 @@ async function adopt(manifest, instance, module, images, models, changed, gpu) {
   const deck = new Deck(instance, manifest),
     candidate = { deck, images, models, gpu };
   const keep = current && deck.adopt(current.deck);
-  if (!changed) deck.meshes = new Set(current.deck.meshes);
+  if (gpu && gpu === current?.gpu) deck.meshes = new Set(current.deck.meshes);
   const preview = {
     ...input,
     ptr: [0, 0, 0, 0, 0],
@@ -284,12 +284,14 @@ async function adopt(manifest, instance, module, images, models, changed, gpu) {
     if (keep) deck.adopt(current.deck);
     first = deck.frame(0, preview, measure);
   }
+  if (first.hasScene && !gpu)
+    candidate.gpu = gpu = await sceneDevice(manifest, true);
   art.validate(first, images, models, gpu);
   try {
-    if (changed) installAssets(candidate);
+    if (changed || current?.gpu !== gpu) art.reset();
     show(candidate, first, 0, !keep);
   } catch (error) {
-    if (current && changed) installAssets(current);
+    art.reset();
     throw error;
   }
   if (current?.gpu && current.gpu !== gpu) current.gpu.destroy();

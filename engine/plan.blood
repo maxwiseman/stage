@@ -2,6 +2,7 @@
 /// adapters know about native handles. The same plan drives Metal and WebGPU.
 namespace stage_engine
 
+const SCENE_WORDS: u64 = 63
 const UNIFORMS: u64 = 64
 const OUTPUT: u32 = 3
 const DISPLAY: u32 = 1
@@ -46,12 +47,6 @@ fn Plan.draw(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, vertic
     p.bind(entries)
 }
 
-/// Indexed draws use the index buffer's actual length, so replacing an
-/// asset never requires hardcoding its triangle count in a presentation.
-fn Plan.mesh(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, indices: u32, instances: u32, entries: [u32]) {
-    p.draw(shader, color, depth, load + 8, indices, instances, entries)
-}
-
 // A compute -> sampled HDR texture -> depth-tested instances -> display chain.
 // Overlapping instances make the check sensitive to missing depth and load ops.
 priv fn probe(mut p: Plan, w: u32, h: u32) {
@@ -63,52 +58,199 @@ priv fn probe(mut p: Plan, w: u32, h: u32) {
     p.draw(3, OUTPUT, 0, 0, 3, 1, [0, 1, 5])
 }
 
-/// The first two uniforms are the actual render size. The remaining inputs are
-/// portable scalars. An invalid plan never partially overwrites the caller.
+/// Deck layers contribute geometry, never their own camera or final image.
+/// Private targets are confined to the scratch slots. Zero sizes request
+/// a half-resolution buffer, resolved after adaptive scaling.
+priv fn layer(mut p: Plan, words: [f32], w: u32, h: u32, translucent: bool) -> bool {
+    let i = 0u64
+    while i < words.len() {
+        if words.len()-i < 5 { return false }
+        let a = words[i..words.len()]
+        for j in 0..5u64 { if !(a[j] >= 0.0 && a[j] <= 8192.0) { return false } }
+        let op = a[0].to_u32()
+        let id = a[1].to_u32()
+        let n = 5u64
+        let target = if op == 1 || op == 4 { id } else { a[2].to_u32() }
+        if target < 4 || target >= 80 || target == 6 || target == 12 || target == 19 || target == 23 ||
+            target == 30 || target == 31 || target == 33 || target == 56 || target == 57 || target == 58 ||
+            target == 60 || target == 61 || target == 66 { return false }
+        if target == 5 || target == 9 {
+            if op != 3 || (target == 9) != translucent || a[3] != 6.0 { return false }
+        }
+        if op == 1 {
+            if a[2] < 1.0 || a[2] > 4.0 { return false }
+            p.target(id,a[2].to_u32(),if a[3] == 0.0 { (w+1)/2 } else { a[3].to_u32() },if a[4] == 0.0 { (h+1)/2 } else { a[4].to_u32() })
+            i += n
+            continue
+        } else if op == 2 || op == 3 {
+            if id < 4 || id >= 48 || id == 8 || id == 17 || id == 20 || id == 34 || id == 35 || id == 36 || id == 40 { return false }
+            let head = if op == 2 { 6u64 } else { 8u64 }
+            if a.len() < head || !(a[head-1] >= 0.0 && a[head-1] <= 96.0) { return false }
+            n = head+a[head-1].to_u64()
+            if n > a.len() { return false }
+            if op == 3 && (a[3] >= 96.0 || a[4] >= 32.0 || !(a[5] >= 0.0 && a[5] <= 16777216.0 && a[6] >= 0.0 && a[6] <= 16777216.0)) { return false }
+            for j in head..n { if !(a[j] >= 0.0 && a[j] < 96.0) { return false } }
+        } else if op != 4 { return false }
+        for j in 0..n { p.words.push(a[j]) }
+        i += n
+    }
+    true
+}
+
+/// SCENE contains the camera, world settings and nested draw commands.
+/// The host selects only a quality tier and a pixel budget. Both stills
+/// and continuous views run this same plan, including temporal resolve.
 @export("stage_plan")
-pub fn stage_plan(kind: u32, width: u32, height: u32, args: [f32], mut out: [f32]) -> u32 {
-    if width == 0 || height == 0 || width > 8192 || height > 8192 || args.len() > UNIFORMS - 2 { return 0 }
-    // A live view can shade at a lower density while history, optics and
-    // output stay at display resolution. The 22 deck words stay unchanged.
-    // Standalone captures (including the five-word sun override) use 1:1.
-    let density = if kind == 1 && args.len() == 23 { args[22] } else { 1.0 }
+pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32], mut out: [f32]) -> u32 {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || out.len() < UNIFORMS { return 0 }
     if !(density >= 0.5 && density <= 1.0) { return 0 }
-    let w = (width.to_f32()*density+0.5).to_u32()
-    let h = (height.to_f32()*density+0.5).to_u32()
+    let w = std.num.max(1u32,(width.to_f32()*density+0.5).to_u32())
+    let h = std.num.max(1u32,(height.to_f32()*density+0.5).to_u32())
     let p = Plan { words: Vec.with_capacity<f32>(1024) }
     p.target(OUTPUT, DISPLAY, width, height)
-    if kind == 0 { probe(mut p, width, height) }
-    else if kind == 1 && args.len() >= 14 && out.len() >= UNIFORMS {
-        coast(mut p, w, h, width, height, args, mut out)
-    } else { return 0 }
-    let n = UNIFORMS + p.words.len()
-    if n > out.len() { return 0 }
+    for i in 0..UNIFORMS { out[i] = 0.0 }
     out[0] = w.to_f32()
     out[1] = h.to_f32()
-    for i in 2..UNIFORMS {
-        if kind == 0 || i < 12 { out[i] = if i - 2 < args.len() { args[i - 2] } else { 0.0 } }
+    out[46] = width.to_f32()
+    out[47] = height.to_f32()
+    if a.len() == 1 {
+        out[2] = a[0]
+        probe(mut p,w,h)
+    } else {
+        if a.len() < SCENE_WORDS || !(quality >= 0.0 && quality <= 2.0) { return 0 }
+        out[2] = a[50]
+        out[3] = quality
+        for i in 0..3u64 {
+            out[4+i] = a[6+i]
+            out[8+i] = a[9+i]
+            out[32+i] = a[12+i]
+        }
+        out[7] = a[15]*57.29577951
+        out[11] = 0.0-a[16]
+        let sun = read3(a,17).unit()
+        out[20] = sun.x.to_f32()
+        out[21] = sun.y.to_f32()
+        out[22] = sun.z.to_f32()
+        out[26] = std.f32.atan2(out[20],0.0-out[22])
+        out[29] = a[56]
+        out[30] = if quality < 0.5 { 2.0 } else if quality < 1.5 { 4.0 } else { 8.0 }
+        out[35] = std.num.max(a[38],0.001)
+        out[36] = std.num.max(a[39],out[35]+0.001)
+        out[37] = a[48]
+        out[38] = a[49]
+        out[40] = a[57]
+        out[12] = a[53]
+        out[13] = a[54]
+        out[14] = a[55]
+        out[15] = a[58]
+        out[16] = a[45]
+        out[17] = a[46]
+        out[18] = a[59]
+        out[19] = a[34]
+        out[23] = a[36]
+        out[24] = a[47]
+        out[25] = a[37]
+        out[27] = a[60]
+        out[31] = a[61]
+        out[39] = a[62]
+        let grass = false
+        let geometry = false
+        let start = 0u64
+        let split = 0u64
+        let end = 0u64
+        let i = SCENE_WORDS
+        while i < a.len() {
+            if a.len()-i < 2 || !(a[i+1] >= 0.0 && a[i+1] <= (a.len()-i-2).to_f32()) { return 0 }
+            let op = a[i]
+            let n = a[i+1].to_u64()
+            i += 2
+            if op == 38.0 { grass = true }
+            if op == 31.0 || op == 34.0 || op == 35.0 || op == 37.0 { geometry = true }
+            if op == 39.0 && n >= 18 && a[i] == quality {
+                if start != 0 || !(a[i+17] >= 0.0 && a[i+17] <= (n-18).to_f32()) { return 0 }
+                for j in 0..16u64 { out[48+j] = a[i+1+j] }
+                start = i+18
+                split = start+a[i+17].to_u64()
+                end = i+n
+            }
+            i += n
+        }
+        out[28] = if end > split { 1.0 } else { 0.0 }
+        let side = if h <= 360 { 512u32 } else if quality < 0.5 { 1024u32 } else if quality < 1.5 { 1536u32 } else { 2048u32 }
+        p.target(5,HDR,w,h)
+        p.target(86,HDR,w,h)
+        p.target(6,DEPTH,w,h)
+        p.target(23,HDR,w,h)
+        p.target(61,HDR,width,height)
+        // A one-pixel binding keeps layouts stable without scheduling work.
+        let overlay = end > split
+        p.target(9,HDR,if overlay { w } else { 1 },if overlay { h } else { 1 })
+        let mist = a[55] > 0.0
+        p.target(66,HDR,if mist { (w+3)/4 } else { 1 },if mist { (h+3)/4 } else { 1 })
+        if geometry || grass {
+            p.target(81,4,side,side)
+            p.target(82,DEPTH,side,side)
+            p.draw(48,81,82,32,0,0,[80])
+            let near = if a[60] > 0.0 { side } else { 1u32 }
+            p.target(88,DEPTH,near,near)
+            if near > 1 {
+                p.target(87,4,near,near)
+                p.draw(54,87,88,32,0,0,[80])
+            }
+        }
+        if grass {
+            p.target(85,4,1024,1024)
+            p.draw(49,85,0,32,0,0,[80])
+        }
+        p.draw(50,5,6,2,3,1,[0, 12, 19, 56, 80])
+        if !layer(mut p,a[start..split],w,h,false) { return 0 }
+        if geometry { p.draw(51,5,6,33,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if grass { p.draw(52,5,6,1,3,if h <= 360 { 16000 } else { 98000 },[0, 31, 80, 82, 85, 88]) }
+        if geometry { p.draw(53,5,6,49,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if !layer(mut p,a[split..end],w,h,true) { return 0 }
+        if mist { p.draw(40,66,0,0,3,1,[0, 6]) }
+        p.draw(17,23,0,0,3,1,[0, 1, 5, 6, 9, 56, 66])
+        p.draw(34,61,0,0,3,1,[0, 1, 6, 23, 60, 86])
+        if a[36] > 0.0 {
+            p.target(33,HDR,(w+3)/4,(h+3)/4)
+            p.target(57,HDR,(w+15)/16,(h+15)/16)
+            p.target(58,HDR,(w+63)/64,(h+63)/64)
+            p.draw(20,33,0,0,3,1,[0, 1, 61])
+            p.draw(35,57,0,0,3,1,[0, 1, 33])
+            p.draw(36,58,0,0,3,1,[0, 1, 57])
+            p.draw(8,OUTPUT,0,0,3,1,[0, 1, 6, 33, 57, 58, 61, 86])
+        } else { p.draw(55,OUTPUT,0,0,3,1,[0, 1, 6, 61, 86]) }
     }
-    for i in 0..p.words.len() { out[UNIFORMS + i] = p.words[i] }
+    let n = UNIFORMS+p.words.len()
+    if n > out.len() { return 0 }
+    for i in 0..p.words.len() { out[UNIFORMS+i] = p.words[i] }
     n.to_u32()
 }
 
-test "temporal reconstruction keeps both the film and output at display size" {
-    let args = [0.0f32; 23]
-    args[22] = 0.76
-    let words = [0.0f32; 2048]
-    assert stage_plan(1,3024,1728,args,mut words) > 0
+test "a plain scene reconstructs at display size without scheduling the optical effects" {
+    let a = [0.0f32;63]
+    let words = [0.0f32;2048]
+    let n = stage_plan(3024,1728,1.0,0.76,a,mut words)
+    assert n > 0
     assert words[0] == 2298.0 && words[1] == 1313.0
     assert words[46] == 3024.0 && words[47] == 1728.0
     let i = UNIFORMS
-    let found = 0u32
-    while i < words.len()-4 && words[i] == 1.0 {
-        if words[i+1] == OUTPUT.to_f32() || words[i+1] == 61.0 {
-            assert words[i+3] == 3024.0 && words[i+4] == 1728.0
-            found += 1
+    let draws = 0u32
+    while i < n.to_u64() {
+        if words[i] == 1.0 {
+            if words[i+1] == OUTPUT.to_f32() || words[i+1] == 61.0 {
+                assert words[i+3] == 3024.0 && words[i+4] == 1728.0
+            }
+            i += 5
+        } else {
+            assert words[i+1] != 40.0 && words[i+1] != 20.0
+            draws += 1
+            i += 8+words[i+7].to_u64()
         }
-        i += 5
     }
-    assert found == 2
-    args[22] = 0.0
-    assert stage_plan(1,3024,1728,args,mut words) == 0
+    assert draws == 4
+    a[36] = 0.1
+    a[55] = 1.0
+    assert stage_plan(3024,1728,1.0,0.76,a,mut words) > n
+    assert stage_plan(3024,1728,1.0,0.0,a,mut words) == 0
 }

@@ -106,5 +106,5 @@ fn weathered(f:Scanned, mirror:bool) -> vec4f {
     let rgb = (share+irradiance(n)*cavity)*albedo+env+sunE()*spec;
     return vec4f(haze(rgb,p),1.0+sat(energy(share)/max(.001,energy(share+irradiance(n)))));
 }
-@fragment fn fs22(f:Scanned) -> @location(0) vec4f {return weathered(f,false);}
+@fragment fn fs22(f:Scanned) -> Surface {return stationarySurface(weathered(f,false));}
 @fragment fn fs23(f:Scanned) -> @location(0) vec4f {return vec4f(weathered(f,true).rgb,travelled(f.p,f.pool));}

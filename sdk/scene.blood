@@ -80,7 +80,22 @@ pub struct World {
     pub ambient: f32 = 0.95
     pub fog: f32 = 0.0
     pub exposure: f32 = 1.0
-    pub bloom: f32 = 0.08
+    /// Temporal antialiasing and a single shadow map are standard. Enable
+    /// the additional passes only where their contribution will be visible.
+    pub quality: Quality = .Auto
+    pub film: bool = false
+    pub grain: f32 = 0.0
+    /// Exposure time in seconds for camera and object motion blur.
+    pub shutter: f32 = 0.0
+    /// Amount of light caught by mist, including screen-space shafts.
+    pub shafts: f32 = 0.0
+    pub contact_shadows: bool = false
+    pub near_shadows: bool = false
+    pub bloom: f32 = 0.0
+    /// Optional HDR sky, diffuse lighting and rough reflections.
+    pub probe: Option<Probe> = .None
+    /// Time for procedural materials. Leave at zero on static scenes.
+    pub time: f32 = 0.0
     pub vignette: f32 = 0.0
     /// Leaves the background see-through, to lay a model over a 2D slide.
     pub clear: bool = false
@@ -88,7 +103,7 @@ pub struct World {
     pub focus: math.Vec3 = math.Vec3.ZERO
     pub reach: f32 = 14.0
     /// Darkening in creases and where things touch; radius in scene units.
-    pub crease: f32 = 0.9
+    pub crease: f32 = 0.0
     pub crease_radius: f32 = 0.5
     /// Slides the pattern of grass and mottle along z. A slide that drives forever by jumping back should add
     /// each jump here, so that the ground does not change under it.
@@ -156,13 +171,18 @@ pub fn Gfx.scene(mut g: Gfx, r: Rect, cam: Camera, w: World, body: (mut Space) -
 pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, body: (mut Space) -> ()) {
     if g.sent.len() == 0 { for i in 0..g.in.n_mesh.to_u64() { g.sent.push(g.in.mesh[i]) } }
     let m = origin(g, r.x, r.y)
+    let probe = w.probe ?? Probe {}
     emit(mut g, stage.wire.SCENE, [
         m.tx, m.ty, r.w * m.a, r.h * m.d, radius, m.alpha,
         cam.eye.x, cam.eye.y, cam.eye.z, cam.at.x, cam.at.y, cam.at.z, cam.up.x, cam.up.y, cam.up.z, cam.fov * TAU / 360.0, 0.0 - cam.shift,
         w.sun.x, w.sun.y, w.sun.z, w.sun_color.r, w.sun_color.g, w.sun_color.b, w.sun_power,
         w.sky.r, w.sky.g, w.sky.b, w.horizon.r, w.horizon.g, w.horizon.b, w.ground.r, w.ground.g, w.ground.b, w.ambient,
         w.fog, w.exposure, w.bloom, if w.clear { 1.0 } else { 0.0 }, cam.near, cam.far, w.focus.x, w.focus.y, w.focus.z, w.reach,
-        w.sun_soft, w.crease_radius, w.crease, w.vignette, cam.blur, cam.focus(), g.t, w.drift,
+        w.sun_soft, w.crease_radius, w.crease, w.vignette, cam.blur, cam.focus(), w.time, w.drift,
+        match w.quality { .Auto => -1.0, .Low => 0.0, .Medium => 1.0, .High => 2.0 },
+        if w.film { 1.0 } else { 0.0 }, w.shutter, w.shafts, if w.probe is .Some(_) { probe.index.to_f32() } else { -1.0 }, probe.sun_u, w.grain,
+        if w.contact_shadows { 1.0 } else { 0.0 }, if w.near_shadows { 1.0 } else { 0.0 },
+        probe.sky_gain, probe.reflection_gain,
     ])
     let s = Space { t: g.t, cam, words: std.mem.take(mut g.words), bytes: std.mem.replace(mut g.bytes, std.bytes.Bytes.new()), sent: std.mem.take(mut g.sent) }
     body(mut s)
@@ -172,6 +192,17 @@ pub fn Gfx.scene_card(mut g: Gfx, r: Rect, radius: f32, cam: Camera, w: World, b
     g.sent = move sent
     emit(mut g, stage.wire.SCENE_END, [])
 }
+/// Submit procedural geometry for one detail level. Stage picks the active
+/// tier after measuring load. User vectors appear in view.data[11..14].
+pub fn Space.procedural(mut s: Space, tier: u32, uniforms: [f32;16], p: GpuLayer) {
+    s.words.push(stage.wire.PROCEDURAL)
+    s.words.push((18+p.words.len()).to_f32())
+    s.words.push(tier.to_f32())
+    for v in uniforms { s.words.push(v) }
+    s.words.push((p.split ?? p.words.len()).to_f32())
+    for v in p.words { s.words.push(v) }
+}
+
 /// The whole canvas.
 pub fn Gfx.full(g: Gfx) -> Rect { Rect { w: g.w, h: g.h } }
 

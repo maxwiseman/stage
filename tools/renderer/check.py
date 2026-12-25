@@ -69,6 +69,8 @@ def check_frame(path, top, shift=0):
         if any(abs(actual - target) > 45 for actual, target in zip(rgb, expected)):
             raise SystemExit(f"{path}: pixel ({x}, {y}) expected near {expected}, got {rgb}")
 
+    expect(960 + shift, 540, (255, 0, 255))  # The procedural triangle
+    expect(1180 + shift, 510, (210, 30, 30))  # The GLB occludes it
     expect(630 + shift, 430, top)
     expect(630 + shift, 650, (0, 0, 188))  # 50% blue over black in linear light
     expect(1180 + shift, 430, (210, 30, 30))
@@ -84,6 +86,7 @@ def render(out):
     deck.mkdir(exist_ok=True)
     for source in Path(__file__).parent.glob("*.blood"):
         shutil.copy(source, deck)
+    shutil.copytree(Path(__file__).parent / "gpu", deck / "gpu", dirs_exist_ok=True)
     (deck / "map.glb").write_bytes(swatch())
     run = subprocess.run(
         ["./stage", "shot", deck, out / "center.png",
@@ -93,7 +96,7 @@ def render(out):
     )
     log = run.stdout + run.stderr
     print(log, end="")
-    if run.returncode or "slide trapped" in log or "stage: Bevy rendered" not in log:
+    if run.returncode or any(msg in log for msg in ("slide trapped","scene render failed","GPU error")) or "stage: WebGPU rendered" not in log:
         raise SystemExit("Stage did not render the probe")
     check_frame(out / "first.png", (255, 0, 0))
     check_frame(out / "next.png", (0, 255, 0))
@@ -101,7 +104,7 @@ def render(out):
     check_frame(out / "left.png", (255, 0, 0), 240)
     check_frame(out / "right.png", (0, 255, 0), -240)
     check_frame(out / "center.png", (0, 255, 0))
-    print("Bevy passed panel updates, alpha, resize, GLB base color maps and shifted camera edges.")
+    print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps and shifted camera edges.")
 
 
 if __name__ == "__main__":

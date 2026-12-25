@@ -37,7 +37,8 @@ def changed(target, sources):
 
 
 def compile_blood(wasm):
-    result = OUT / ("engine.wasm" if wasm else "engine.dylib")
+    suffix = "dll" if os.name == "nt" else "dylib" if sys.platform == "darwin" else "so"
+    result = OUT / ("engine.wasm" if wasm else f"engine.{suffix}")
     sources = [p for p in ENGINE.glob("*.blood") if p.is_file()]  # not the .blood cache
     if changed(result, [*sources, Path(__file__)]) or (not wasm and not (OUT/"engine.h").exists()):
         with tempfile.TemporaryDirectory(dir=OUT) as t:
@@ -54,13 +55,15 @@ def compile_blood(wasm):
     return result
 
 
-def shader(probe):
+def shader(probe=False):
     src = ENGINE / "shaders"
     paths = [src/"common.wgsl"]
     if probe:
         paths.append(src/"probe.wgsl")
     else:
         paths += sorted(p for p in src.glob("*.wgsl") if p.name not in ("probe.wgsl","common.wgsl"))
+    if not probe:
+        paths.append(ENGINE/"scene.wgsl")
     out = OUT / ("probe.wgsl" if probe else "stage.wgsl")
     text = "\n".join(p.read_text() for p in paths)
     if not out.exists() or text!=out.read_text():
@@ -74,7 +77,7 @@ def native(name):
     gpu = ENGINE / "native"
     source = gpu/"bridge.c" if name=="renderer.dylib" else Path(__file__).parent/(name+".m")
     target = OUT/name
-    if changed(target,[source, gpu/"gpu.c", gpu/"gpu.h", lib, Path(__file__)]):
+    if changed(target,[source, gpu/"gpu.c", gpu/"gpu.h", gpu/"scene.inc", lib, Path(__file__)]):
         opts = ["-dynamiclib"] if name=="renderer.dylib" else ["-fobjc-arc","-framework","Metal","-framework","Foundation"]
         subprocess.run(["clang","-Wall","-O3","-std=gnu11","-I",OUT,"-I",NATIVE/"include","-I",gpu,*opts,
                         gpu/"gpu.c",source,"-L",NATIVE/"lib","-lwgpu_native","-lz",lib,
@@ -82,25 +85,17 @@ def native(name):
     return target
 
 
-def environments(manifest):
-    if not manifest.is_file():
-        return []
-    names = manifest.read_text().split()
-    if names != ["coast"]:
-        raise ValueError(f"{manifest} must contain just 'coast'")
-    return names
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["probe","frame","web","native"])
-    parser.add_argument("manifest", nargs="?", type=Path)
+    parser.add_argument("mode", choices=["probe","web","native","engine"])
     args = parser.parse_args()
     mode = args.mode
-    if args.manifest:
-        environments(args.manifest)
+    if mode in ( "native", "probe") and sys.platform != "darwin":
+        parser.error("Use engine to build the shared library and shaders for a native host, or web for the browser")
     OUT.mkdir(parents=True,exist_ok=True)
     source = shader(mode=="probe")
+    if mode == "engine":
+        compile_blood(False)
     if mode in ("probe","web"):
         compile_blood(True)
     if mode=="probe":
@@ -108,8 +103,6 @@ def main():
         shutil.copyfile(Path(__file__).with_name("probe.html"),OUT/"probe.html")
         subprocess.run([native("probe"),source,OUT/"native-"],check=True)
         print("Serve .stage/gpu on localhost and open probe.html to compare the browser pixels.")
-    if mode=="frame":
-        native("frame")
     if mode=="native":
         native("renderer.dylib")
 

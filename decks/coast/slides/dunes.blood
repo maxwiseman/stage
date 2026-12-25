@@ -1,0 +1,12 @@
+namespace coast
+
+fn dunes_slide() -> stage.Slide<State> {
+    stage.Slide { key: "dunes", title: "Dune overlook", draw: dunes, ui: .Some(controls)
+        notes: "Watch the shadow cross the breakers. Click the scene or press C for controls. R replays, P pauses, and L changes the light." }
+}
+
+fn dunes(mut s: State, mut g: stage.Gfx) {
+    view_coast(mut s,mut g,stage.Camera {
+        eye: stage.v3(-8.5,2.7,7.0), at: stage.v3(4.0,1.0,-20.0), fov: 43.0, blur: 0.2
+    },4.4)
+}

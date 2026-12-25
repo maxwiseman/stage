@@ -22,19 +22,19 @@ Choose an archive from [GitHub Releases](https://github.com/maxwiseman/stage/rel
 | `stage-linux-x86_64.tar.gz` | `web` and `export --web` |
 | `stage-windows-x86_64.zip` | `web` and `export --web` with [experimental Windows Blood](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) |
 
-Extract the archive. On macOS 26 or later, keep the folder together and run `./stage-macos-arm64/stage present path/to/deck` with Xcode Command Line Tools installed. The Mac browser commands also need Python 3.9+. On Linux run `./stage web path/to/deck` or on Windows run `.\stage.exe web path\to\deck`. Open [the local player](http://127.0.0.1:8764/). The first build fetches the pinned Blood packages.
+Extract the archive. On macOS 26 or later, keep the folder together and run `./stage-macos-arm64/stage present path/to/deck` with Xcode Command Line Tools installed. Mac deck builds also need Python 3.9+. On Linux run `./stage web path/to/deck` or on Windows run `.\stage.exe web path\to\deck`. Open [the local player](http://127.0.0.1:8764/). The first build fetches the pinned Blood packages.
 
 The [Release Stage workflow](https://github.com/maxwiseman/stage/actions/workflows/release.yml) builds and tests all three archives. Run it manually for downloadable build artifacts. Pushing a version tag such as `v0.1.0` publishes the tested archives and `SHA256SUMS` as a GitHub Release.
 
 ## Run it on macOS
 
-To build from source, use an Apple silicon Mac with macOS 26 or later, Xcode Command Line Tools, Blood 0.0.22, and Rust with Cargo. Run this command from the repository root.
+To build from source, use an Apple silicon Mac with macOS 26 or later, Xcode Command Line Tools, Blood 0.0.22 and Python 3.9+. Run this command from the repository root.
 
 ```sh
 ./stage present decks/inertia
 ```
 
-The first launch builds the Bevy renderer and Avian physics engine. Later launches reuse the build. Press **Space** to reach the braking experiment on slide 2. On slide 4, drag the time slider to watch the same turn from two cameras.
+The first launch downloads the pinned wgpu-native library, verifies its SHA-256 digest and builds the [Blood engine](docs/rendering.md). Later launches reuse the build. Press **Space** to reach the braking experiment on slide 2. On slide 4, drag the time slider to watch the same turn from two cameras.
 
 Press **⌘P** for the presenter window shown above. With a second display, Stage puts the audience view there full screen and keeps your notes, timer, previews and suggestions on your Mac.
 
@@ -104,23 +104,21 @@ See the [deck authoring guide](AGENTS.md) for the package layout and [Stage SDK]
 
 ## Run a deck in a browser
 
-The web player runs the audience view locally in a WebGL 2 browser. The two-window presenter, suggestion review and native Liquid Glass controls are available on macOS.
+The web player runs the audience view locally. 3D scenes require hardware WebGPU over HTTPS or localhost. Custom 2D effects use WebGL 2. The two-window presenter, suggestion review and native Liquid Glass controls are available on macOS.
 
-To build the web player from source, install Blood 0.0.22, `wasm-ld`, Python 3.9+, Rust and Cargo. Fetch the [pinned packages](package.lock) and install the matching WebAssembly tools once.
+To build the web player from source, install Blood 0.0.22, `wasm-ld`, and Python 3.9+. Fetch the [pinned packages](package.lock) once.
 
 ```sh
 blood pkg fetch
-rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-bindgen-cli --version 0.2.130 --bin wasm-bindgen
 ```
 
-Start the server from the repository root. The first build compiles Bevy and can take several minutes.
+Start the server from the repository root.
 
 ```sh
 ./stage web decks/inertia
 ```
 
-Open [the local player](http://127.0.0.1:8764/) in a WebGL 2 browser. Use the arrow keys, Space or the on-screen arrows. Press Ctrl-C in the terminal to stop the server. Use `--port 8766` for another talk.
+Open [the local player](http://127.0.0.1:8764/) in a browser. Use the arrow keys, Space or the on-screen arrows. Press Ctrl-C in the terminal to stop the server. Use `--port 8766` for another talk.
 
 The server watches the deck, SDK and assets. It builds each change in a clean directory and the browser applies successful updates without reloading the page. Check the terminal for build errors and the browser console for rejected updates. Restart the server and refresh the page after changing the engine or player itself.
 
@@ -135,15 +133,15 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory .stage/web-inertia
 
 **Review the export before sharing.** It includes presenter notes and supported assets from the deck directory, even unused ones. Use `--out path` to choose another output folder. TIFF conversion requires macOS `sips` or ImageMagick.
 
-Serve the directory over HTTP or HTTPS with the MIME type `application/wasm` for `.wasm` files. Enable compression for the engine. The browser skips the engine binary for ordinary 2D decks.
+Serve the directory over HTTPS or on localhost with the MIME type `application/wasm` for `.wasm` files. Enable compression for the engine. The browser skips the engine binary for 2D decks without physics.
 
 <details>
 <summary>What the players share and how rendering differs</summary>
 
-- **macOS.** AppKit handles windows and native controls. Stage composites text, 2D graphics and custom shaders on the same Metal queue as Bevy. Bevy samples slide panels directly on the GPU. Stage can lower 3D resolution to keep up with the display while keeping text and controls sharp.
-- **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D over a Bevy canvas, with frosted panels and [shadcn controls](web/controls) that match the Mac ones. Text in 3D is flat, symbols are simplified, and depth of field and bloom are disabled. Font metrics can vary.
-- **3D scenes.** Both players share Bevy cameras, entities, lighting, materials, procedural scenery and the GLB loader. The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB.
-- **Physics.** All six decks use [Avian](bevy/src/physics.rs) through the [Stage physics API](sdk/physics.blood). Worlds step at 120 Hz, or 1920 Hz for the coaster rail. Inertia records contact and motion for its two-camera replay. Circular uses motors, collisions and orbital gravity. Kinematics and both Calculus decks use seekable trajectories. Lensing uses Avian to advance markers along the light paths calculated by the deck. Presenter thumbnails use still poses.
+- **macOS.** AppKit handles windows and native controls. Stage composites text, 2D graphics and custom shaders on the same Metal queue as wgpu-native. Stage samples slide panels directly on the GPU. Stage can lower 3D resolution to keep up with the display while keeping text and controls sharp.
+- **Browser.** The same Blood deck runs as WebAssembly. Stage uses Canvas 2D and WebGPU, with frosted panels and [shadcn controls](web/controls) that match the Mac ones. Text in 3D is flat, and symbols are simplified. Font metrics can vary.
+- **3D scenes.** Both players share the [Blood scene planner](engine/scene.blood), [WGSL lighting and materials](engine/scene.wgsl) and [GLB loader](tools/gpu/models.py). The loader supports triangle geometry, named root parts, vertex colors, clearcoat and embedded PNG or JPEG base color maps. Include the matching UV set in the GLB. Every camera gets temporal antialiasing. Choose extra effects per [scene](docs/rendering.md). [Coast](decks/coast/README.md) demonstrates procedural geometry, HDR skies and film effects with the same API.
+- **Physics.** The seven physics examples use the [Blood solver](engine/physics.blood) through the [Stage physics API](sdk/physics.blood). Worlds step at 120 Hz, or 1920 Hz with a rail. Spheres roll and boxes and cylinders stay upright. Inertia records contact and motion for its two-camera replay. Circular uses motors, collisions and orbital gravity. Kinematics and both Calculus decks use seekable trajectories. Respiration pours beads into three jars. Lensing advances markers along the light paths calculated by the deck. Presenter thumbnails use still poses.
 - **Simulation state.** Give each experiment a clock and stable keys with [`g.simulation` and `g.body`](sdk/physics.blood). Read the previous pose via `g.in.motion`. Run each active scene’s optional `physics` callback after controls, outside camera passes. Omitted worlds and bodies retire. The host returns up to 32 poses per frame.
 - **Shaders.** Use the SDK’s `shade` signature and common scalar and vector math. The [web adapter](web/shader.js) translates this subset to GLSL ES 3.0, including frame parameters and two layer samplers. Use explicit vector constructors and cast loop counters to float in mixed expressions. Other Metal code may need a port. Test effects in both players.
 
@@ -194,11 +192,11 @@ Use `check` to compile a deck and `shot` to render a specific moment without ope
 ./stage shot decks/inertia /tmp/brake.png "go stop, wait 2, use brake, wait 1"
 ```
 
-Open the PNG and check the log for `slide trapped`. A trapped slide can still save the last good frame and exit successfully. Screenshots use the same Bevy renderer as the live player, with simplified controls and glass. Check native controls in `./stage present`.
+Open the PNG and check the log for `slide trapped`. A trapped slide can still save the last good frame and exit successfully. Screenshots use the same WebGPU renderer as the live player, with simplified controls and glass. Check native controls in `./stage present`.
 
-- **macOS.** Run `./tools/check-bevy.sh` to capture all eight Inertia slides, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`.
-- **Frame pacing.** Run `STAGE_BEVY_STATS=1 ./stage present decks/inertia` with both windows visible. Compare the opening drive with the split on slide 4. The log reports displayed fps, 3D resolution scale, the 95th percentile and longest gap between displayed frames, dropped drawables and main loop timings. At 120 Hz a refresh takes 8.33 ms. At 60 Hz it takes 16.67 ms. Main loop timings include waiting for drawables and presenter work.
-- **Web and physics.** Run `./tools/check-physics.sh` to export all six decks and exercise the compiled WebAssembly modules. It checks Inertia’s eight slides, including arrow alignment and a reload mid-push, plus the other decks’ trajectories, controls, loop crossings and orbits. See the [native and web comparison](tools/portability/README.md) for the command parity check.
+- **macOS.** Run `./tools/check-renderer.sh` to capture all eight Inertia slides, check Circular’s five views, test a changing panel beside a textured model and check visibility at both edges of a shifted camera view. It saves frames under `.stage/`.
+- **Frame pacing.** Run `STAGE_FRAME_STATS=1 ./stage present decks/inertia` with both windows visible. Compare the opening drive with the split on slide 4. The log reports displayed fps, 3D resolution scale, the 95th percentile and longest gap between displayed frames, dropped drawables and main loop timings. At 120 Hz a refresh takes 8.33 ms. At 60 Hz it takes 16.67 ms. Main loop timings include waiting for drawables and presenter work.
+- **Web and physics.** Run `./tools/check-physics.sh` to export the seven physics examples and exercise the compiled WebAssembly modules. It checks Inertia’s eight slides, including arrow alignment and a reload mid-push, plus the other decks’ trajectories, controls, loop crossings and orbits. See the [native and web comparison](tools/portability/README.md) for the command parity check.
 
 ## Where things are
 
@@ -207,8 +205,8 @@ Open the PNG and check the log for `slide trapped`. A trapped slide can still sa
 | [`decks/`](decks) | Example presentations, including [Inertia’s models and Blender script](decks/inertia/models) |
 | [`sdk/`](sdk) | Drawing, motion, input, controls and physics for [deck authors](AGENTS.md) |
 | [`host/`](host) | macOS player, presenter view and [agent protocol](docs/agent-protocol.md) |
-| [`host/native/`](host/native) | AppKit windows, 2D compositing and the Bevy bridge |
-| [`bevy/src/`](bevy/src) | Shared Rust renderer, simulation and platform adapters |
+| [`host/native/`](host/native) | AppKit windows, 2D compositing and Metal queue sharing |
+| [`engine/`](engine) | Blood physics and scene planning, shared WGSL and the native WebGPU adapter |
 | [`web/controls/`](web/controls) | The browser's controls: shadcn preset `b1aIcEagM`. `npm install && npm run build` there updates `web/controls.js` and `web/controls.css` |
 | [`tools/controls/`](tools/controls) | A deck with every control, for checking them in both players |
 | [`web/`](web) and [`tools/web.py`](tools/web.py) | Browser player, static export and live rebuild server |

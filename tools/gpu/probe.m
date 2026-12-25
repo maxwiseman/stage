@@ -16,7 +16,7 @@ int main(int argc, const char **argv) {
         for (int k=0; k<3; k++) {
             unsigned w = k == 1 ? 320 : 256, h = k == 1 ? 192 : 144;
             float value = k == 1 ? 0.25f : 0.75f;
-            WGPUTexture raw = stage_gpu_render(gpu, 0, 0, w,h,&value,1);
+            WGPUTexture raw = stage_gpu_probe(gpu, w,h,value);
             if (!raw) return 6;
             id<MTLTexture> t = (__bridge id<MTLTexture>)wgpuTextureGetNativeMetalTexture(raw);
             if (!t || queue.device != t.device || t.width != w || t.height != h) return 7;

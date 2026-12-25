@@ -1,6 +1,5 @@
 #import "render.h"
 #import "glyphs.h"
-#import "bevy.h"
 #import <dlfcn.h>
 #import <CoreText/CoreText.h>
 #import <simd/simd.h>
@@ -14,7 +13,7 @@ typedef struct { simd_float4 m, place, c0, c1, edge, p, q; } Quad2;
 typedef struct { float x, y, r, g, b, a; } Tri2;
 
 // CPU geometry for the deck's cached shapes and extruded Core Text outlines.
-// Bevy uploads each unique mesh once, then reuses it across views.
+// Stage uploads each unique mesh once, then reuses it across views.
 @interface Mesh : NSObject {
   @public
     NSData *vertices, *indices;
@@ -24,10 +23,34 @@ typedef struct { float x, y, r, g, b, a; } Tri2;
 @implementation Mesh
 @end
 
+// The shared WebGPU driver owns the scene and lends Metal the textures.
+static void (*freeScene)(void *);
+static void *(*sceneImage)(void *, int32_t, unsigned, unsigned, const void *, unsigned);
+static void *(*metalTexture)(void *);
+
+static bool decodeImage(void *scene, int32_t key, const void *bytes, size_t n, unsigned flags) {
+    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[NSData dataWithBytes:bytes length:n]];
+    NSUInteger w=rep.pixelsWide, h=rep.pixelsHigh;
+    if (!w || !h || w>8192 || h>8192) return false;
+    NSMutableData *pixels = [NSMutableData dataWithLength:w*h*4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(pixels.mutableBytes,w,h,8,w*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return false;
+    CGContextDrawImage(ctx,CGRectMake(0,0,w,h),rep.CGImage);
+    CGContextRelease(ctx);
+    uint8_t *p = pixels.mutableBytes;
+    for (NSUInteger i=0;i<w*h;i++,p+=4)
+        if (p[3] && p[3]<255) for (int j=0;j<3;j++) p[j]=MIN(255,p[j]*255/p[3]);
+    return sceneImage(scene,key,w,h,pixels.bytes,flags) != NULL;
+}
+
 @implementation ViewResources {
   @public
-    float lastEnvironment[23];
-    uint32_t lastKind, sameFrames;
+    void *scene;
+    NSData *lastScene, *lastText;
+    float lastQuality, lastDensity;
+    uint32_t sameFrames;
     id<MTLTexture> still;
 }
 - (instancetype)init {
@@ -38,6 +61,7 @@ typedef struct { float x, y, r, g, b, a; } Tri2;
     _scenes = [NSMutableDictionary new];
     return self;
 }
+- (void)dealloc { if (scene) freeScene(scene); }
 @end
 
 @implementation GlassGhost
@@ -112,13 +136,8 @@ NSArray<NSValue *> *StageBare(const Commands *c, float width) {
     return found;
 }
 
-static float linear1(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
-static simd_float4 linear4(const float *c, float a) { return simd_make_float4(linear1(c[0]), linear1(c[1]), linear1(c[2]), a); }
-
 typedef void *(*OpenGPU)(const char *, const void *, size_t, void **);
-typedef void *(*DrawGPU)(void *, uint32_t, uint32_t, uint32_t, uint32_t, const float *, uint32_t);
 typedef void (*FreeGPU)(void *);
-typedef bool (*PrepareGPU)(void *, unsigned, unsigned);
 typedef float (*FixedScaleGPU)(unsigned, unsigned, float);
 typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
 
@@ -132,20 +151,16 @@ typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
     NSMutableDictionary<NSNumber *, id<MTLTexture>> *_msaa;
     id<MTLLibrary> _library;
     uint64_t _frame, _meshSerial;
-    BevyDraw _bevy;
-    BevyQueue _legacyQueue;
-    id<MTLCommandQueue> _legacy;
-    id<MTLEvent> _ordering;
-    uint64_t _timeline;
+    BOOL _announced;
+    void *(*_createScene)(void *, const void *, size_t, bool (*)(void *,int32_t,const void *,size_t,unsigned));
+    bool (*_meshGPU)(void *, int32_t, const float *, size_t, const uint32_t *, size_t);
+    void *(*_sceneGPU)(void *, unsigned, unsigned, unsigned, float, float, const float *, size_t, const uint8_t *, size_t, const float *, size_t);
     void *_gpu;
-    DrawGPU _drawGPU;
     FreeGPU _freeGPU;
     BudgetGPU _budgetGPU;
     FixedScaleGPU _fixedScaleGPU;
-    PrepareGPU _prepareGPU;
     float _autoQuality, _autoScale, _renderCost;
     uint32_t _autoPixels;
-    BOOL _warned;
 }
 
 - (id<MTLRenderPipelineState>)pipe:(NSString *)v fragment:(NSString *)f layer:(BOOL)layer {
@@ -180,17 +195,31 @@ typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
         fprintf(stderr, "stage: unable to load Stage renderer: %s\n", dlerror());
         return NO;
     }
+    _createScene = dlsym(lib, "stage_scene_create");
+    freeScene = dlsym(lib, "stage_scene_free");
+    _meshGPU = dlsym(lib, "stage_scene_mesh");
+    _sceneGPU = dlsym(lib, "stage_scene_draw");
+    sceneImage = dlsym(lib, "stage_scene_image");
+    metalTexture = dlsym(lib, "stage_metal_texture");
+    if (!_createScene || !freeScene || !_meshGPU || !_sceneGPU || !sceneImage || !metalTexture) return NO;
     OpenGPU openGPU = dlsym(lib, "stage_metal_open");
-    _drawGPU = dlsym(lib, "stage_metal_draw");
     _freeGPU = dlsym(lib, "stage_gpu_free");
     _budgetGPU = dlsym(lib, "stage_gpu_budget");
     _fixedScaleGPU = dlsym(lib, "stage_gpu_fixed_scale");
-    _prepareGPU = dlsym(lib, "stage_gpu_prepare");
-    NSString *code = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"stage.wgsl"]
-                                              encoding:NSUTF8StringEncoding error:nil];
-    NSString *pack = [@(getenv("STAGE_ROOT")) stringByAppendingPathComponent:@"engine/assets/coast.stagepack"];
+    NSString *base = [folder stringByAppendingPathComponent:@"stage.wgsl"];
+    NSMutableString *code = [[NSString stringWithContentsOfFile:base encoding:NSUTF8StringEncoding error:nil] mutableCopy];
+    NSString *dir = @(getenv("STAGE_DECK_GPU") ?: "");
+    NSFileManager *fs = NSFileManager.defaultManager;
+    NSArray *files = [[fs contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(compare:)];
+    for (NSString *file in files) {
+        if (![file.pathExtension isEqualToString:@"wgsl"]) continue;
+        NSString *layer = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:file] encoding:NSUTF8StringEncoding error:nil];
+        if (!layer) return NO;
+        [code appendFormat:@"\n%@", layer];
+    }
+    NSString *pack = [dir stringByAppendingPathComponent:@"assets.stagepack"];
     NSData *assets = [NSData dataWithContentsOfFile:pack options:NSDataReadingMappedIfSafe error:nil];
-    if (!openGPU || !_drawGPU || !_freeGPU || !_budgetGPU || !_fixedScaleGPU || !_prepareGPU || !code || !assets) return NO;
+    if (!openGPU || !_freeGPU || !_budgetGPU || !_fixedScaleGPU || !code || ([fs fileExistsAtPath:pack] && !assets)) return NO;
     void *queue = NULL;
     _gpu = openGPU(code.UTF8String, assets.bytes, assets.length, &queue);
     _queue = (__bridge id<MTLCommandQueue>)queue;
@@ -198,14 +227,7 @@ typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
     return YES;
 }
 
-- (void)prepareEnvironment:(CGSize)pixels {
-    if (_gpu && !_prepareGPU(_gpu, MIN(8192, round(pixels.width)), MIN(8192, round(pixels.height))))
-        fprintf(stderr, "stage: could not prepare the audience render targets\n");
-}
-
-- (BOOL)hasEnvironments { return _gpu != NULL; }
-
-- (void)sampleEnvironmentLoad:(float)load {
+- (void)sampleSceneLoad:(float)load {
     if (_gpu) _budgetGPU(_gpu, load, _autoPixels, _renderCost, &_autoQuality, &_autoScale);
 }
 
@@ -213,37 +235,15 @@ typedef void (*BudgetGPU)(void *, float, unsigned, float, float *, float *);
     if (_gpu) _freeGPU(_gpu);
 }
 
-// A mixed deck can still draw a legacy scene or a panel. Hand off ownership
-// on the GPU in both directions. Neither queue blocks the main thread.
-- (void)handoffFrom:(id<MTLCommandQueue>)src to:(id<MTLCommandQueue>)dst {
-    if (src == dst) return;
-    id<MTLCommandBuffer> give = [src commandBuffer], take = [dst commandBuffer];
-    [give encodeSignalEvent:_ordering value:++_timeline];
-    [give commit];
-    [take encodeWaitForEvent:_ordering value:_timeline];
-    [take commit];
-}
-
-- (instancetype)initWithEngine:(void *)engine {
+- (instancetype)init {
     self = [super init];
-    _legacyQueue = dlsym(engine, "stage_bevy_queue");
-    _bevy = dlsym(engine, "stage_bevy_draw");
-    if (!_legacyQueue || !_bevy) {
-        fprintf(stderr, "stage: missing Bevy renderer symbols\n");
-        return nil;
-    }
     const char *folder = getenv("STAGE_GPU_DIR");
-    if (folder) {
-        if (![self openGPU:@(folder)]) {
-            fprintf(stderr, "stage: could not initialize the Stage GPU renderer\n");
-            return nil;
-        }
-    } else {
-        _legacy = _queue = (__bridge id<MTLCommandQueue>)_legacyQueue();
+    if (!folder || ![self openGPU:@(folder)]) {
+        fprintf(stderr, "stage: could not initialize the Stage GPU renderer\n");
+        return nil;
     }
     _device = _queue.device;
     if (!_queue) return nil;
-    _detail = 1;
     NSError *err = nil;
     id<MTLLibrary> lib = [_device newLibraryWithSource:@(kShaders) options:nil error:&err];
     if (!lib) {
@@ -603,14 +603,14 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 - (void)draw:(Commands)cmds resources:(ViewResources *)res base:(id<MTLTexture>)base overlay:(id<MTLTexture>)overlay
       buffer:(id<MTLCommandBuffer>)cb usedOverlay:(BOOL *)used {
     res.nextTarget = 0;
-    res.environment = (EnvironmentFrame){0};
-    if (_gpu && res.live) {
+    res.sceneFrame = (SceneFrame){0};
+    if (res.live) {
         uint32_t pixels = (uint32_t)(base.width * base.height);
         float cost = renderCost(cmds);
         if (_autoPixels != pixels || _renderCost != cost) {
             _autoPixels = pixels;
             _renderCost = cost;
-            [self sampleEnvironmentLoad:-1];
+            [self sampleSceneLoad:-1];
         }
     }
     [res.scenes removeAllObjects];
@@ -618,7 +618,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     Sheet *top = overlay ? [self sheet:cw h:CANVAS_H pw:overlay.width ph:overlay.height] : nil;
     Sheet *s = [self sheet:cw h:CANVAS_H pw:base.width ph:base.height];
     [self walk:&cmds from:0 to:cmds.count sheet:s overlay:top resources:res replay:NO];
-    if (!res.live || !res.environment.width) res->still = nil;
+    if (!res.live || !res.sceneFrame.width) res->still = nil;
     [self flush:s to:base clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
     if (top)
         for (GlassGhost *g in _ghosts) {
@@ -793,72 +793,14 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             case OP_MESHDATA:
                 if (!replay && n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
                 break;
-            case OP_ENVIRONMENT: {
-                if (n != 29 || a[2] <= 0 || a[3] <= 0 || a[5] <= 0) break;
-                id<MTLTexture> t = replay ? res.scenes[@(i)] : nil;
-                if (!replay && _gpu) {
-                    float params[23];
-                    memcpy(params, a + 7, 22 * sizeof(float));
-                    float factor = 1;
-                    BOOL automatic = params[1] < 0;
-                    if (automatic) {
-                        // Stills and thumbnails never inherit live presentation load.
-                        params[1] = res.live ? _autoQuality : 2;
-                        if (res.live) factor = _autoScale;
-                    } else if (res.live) {
-                        factor = _fixedScaleGPU(roundf(a[2]*s->view.z),roundf(a[3]*s->view.z),params[1]);
-                    }
-                    // Reconstruct directly into display pixels. Shrink the
-                    // history buffers only at the emergency scale levels.
-                    float outputScale = fminf(1, factor / 0.76f);
-                    params[22] = factor / outputScale;
-                    float px = s->view.z * outputScale;
-                    if (!res.live && a[3] * px < 540) params[1] = 0;
-                    uint32_t w = (uint32_t)fminf(8192, fmaxf(1, roundf(a[2] * px)));
-                    uint32_t h = (uint32_t)fminf(8192, fmaxf(1, roundf(a[3] * px)));
-                    uint32_t kind = (uint32_t)a[6];
-                    uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
-                    // Only the first live target owns this cached picture. Wait
-                    // four jitter cycles for a paused shot to converge. Glass,
-                    // text and the presenter mirror keep updating independently.
-                    BOOL first = res.live && slot == res.viewID;
-                    if (first) {
-                        if (res->still.width != w || res->still.height != h || res->lastKind != kind ||
-                            memcmp(res->lastEnvironment, params, sizeof params)) {
-                            memcpy(res->lastEnvironment, params, sizeof params);
-                            res->lastKind = kind;
-                            res->sameFrames = 0;
-                        }
-                        if (res->sameFrames >= 64) t = res->still;
-                        else res->sameFrames++;
-                    }
-                    BOOL held = t != nil;
-                    if (!t) t = (__bridge id<MTLTexture>)_drawGPU(_gpu, slot, kind, w, h, params, 23);
-                    if (first) res->still = t;
-                    if (res.live && (!res.environment.width || (automatic && !res.environment.automatic)))
-                        res.environment = (EnvironmentFrame){w, h, (uint32_t)params[1], factor, params[0], automatic, held};
-                    if (top && t) res.scenes[@(i)] = t;
-                }
-                if (!t) {
-                    if (!_warned) fprintf(stderr, "stage: environment unavailable, check the deck's environments file and GPU logs\n");
-                    _warned = YES;
-                    break;
-                }
-                float m[6] = {1, 0, 0, 1, a[0]+a[2]/2, a[1]+a[3]/2};
-                Quad2 q = quad(m, 0, 0, a[2], a[3]);
-                q.c0 = simd_make_float4(1, 1, 1, a[5]);
-                q.p = simd_make_float4(4, a[4], 0, 0);
-                push(s, q, t);
-                break;
-            }
             case OP_SCENE: {
-                if (n != 52) break;
+                if (n != 63) break;
                 size_t stop = skipTo(c, i, OP_SCENE, OP_SCENE_END);
                 float w = a[2], h = a[3];
                 // The mirror runs on the same queue before the next audience
                 // frame. Each camera still has its own texture, even in a split.
                 id<MTLTexture> t = replay ? res.scenes[@(i)] :
-                    [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z * _detail) ph:lroundf(h * s->view.z * _detail) resources:res];
+                    [self scene:c args:a from:next to:stop pw:lroundf(w * s->view.z) ph:lroundf(h * s->view.z) resources:res];
                 if (!replay && t) res.scenes[@(i)] = t;
                 float m[6] = {1, 0, 0, 1, a[0] + w / 2, a[1] + h / 2};
                 Quad2 q = quad(m, 0, 0, w, h);
@@ -879,7 +821,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                     t = res.layers[key] = [self texture:MTLPixelFormatBGRA8Unorm w:pw h:ph samples:1 mips:YES transient:NO];
                 Sheet *sub = [self sheet:a[1] h:a[2] pw:t.width ph:t.height];
                 [self walk:c from:i + 2 + n to:stop sheet:sub overlay:nil resources:res replay:NO];
-                // Submit the layer before a subsequent Bevy scene can sample it.
+                // Submit the layer before a subsequent scene can sample it.
                 // The window composite is submitted last, on the same queue.
                 id<MTLCommandBuffer> layer = [_queue commandBuffer];
                 [self flush:sub to:t clear:MTLClearColorMake(0, 0, 0, 0) buffer:layer];
@@ -982,7 +924,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     say(label, x + w / 2, w - 24 * zoom, h * 0.40f, 600, words);
 }
 
-#pragma mark Bevy bridge
+#pragma mark Stage scenes
 
 - (Mesh *)mesh:(const float *)a count:(size_t)n {
     if (n < 3) return nil;
@@ -1024,7 +966,8 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     id<MTLTexture> layer = res.layers[key], t = res.panels[key];
     if (!layer) return nil;
     if (!t || t.width != layer.width || t.height != layer.height)
-        t = res.panels[key] = [self texture:MTLPixelFormatBGRA8Unorm_sRGB w:layer.width h:layer.height samples:1 mips:YES transient:NO];
+        t = res.panels[key] = (__bridge id<MTLTexture>)metalTexture(sceneImage(res->scene,key.intValue,layer.width,layer.height,NULL,10));
+    if (!t) return nil;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
     pass.colorAttachments[0].texture = t;
     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -1045,65 +988,80 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 - (id<MTLTexture>)scene:(const Commands *)c args:(const float *)a from:(size_t)i to:(size_t)end pw:(NSUInteger)pw ph:(NSUInteger)ph
               resources:(ViewResources *)res {
     if (pw < 8 || ph < 8) return nil;
-    BevyStream stream = {c->words + i, end - i, c->text, c->textCount, res.directory.fileSystemRepresentation};
-    NSMutableData *items = [NSMutableData new], *panels = [NSMutableData new];
-    id<MTLCommandBuffer> convert = nil;
-    // A text cache eviction must not invalidate a buffer during the call.
-    __attribute__((objc_precise_lifetime)) NSMutableArray *keep = [NSMutableArray new];
-    while (i + 1 < end) {
-        int op = (int)c->words[i];
-        size_t n = (size_t)c->words[i + 1];
-        const float *b = c->words + i + 2;
-        if (n > end - i - 2) break;
-        i += 2 + n;
-        Mesh *m = nil;
-        if (op == OP_MESHDATA && n >= 3) {
-            res.meshes[@((uint32_t)b[0])] = [self mesh:b count:n];
-        } else if (op == OP_PANEL && n == 15) {
-            uint32_t key = (uint32_t)b[12];
-            if (!convert) convert = [_queue commandBuffer];
-            id<MTLTexture> t = [self panel:@(key) resources:res buffer:convert];
-            if (t) {
-                BevyPanel panel = {key, (__bridge void *)t};
-                [panels appendBytes:&panel length:sizeof panel];
-            }
-        } else if (op == OP_MESH && n == 24) {
-            m = res.meshes[@((uint32_t)b[0])];
-            b++; // Skip the mesh id. The remaining fields match OP_TEXT3.
-        } else if (op == OP_TEXT3 && n == 27) {
-            m = [self text3:StageString(c, b[23], b[24]) font:StageString(c, b[25], b[26]) weight:b[21] depth:b[20] align:(int)b[22]];
+    if (!res->scene) {
+        NSData *data = res.models.length ? [NSData dataWithContentsOfFile:res.models options:NSDataReadingMappedIfSafe error:nil] : nil;
+        res->scene = _createScene(_gpu,data.bytes,data.length,decodeImage);
+        if (!res->scene) {
+            fprintf(stderr,"stage: could not load scene assets\n");
+            return nil;
         }
-        if (!m) continue;
-        [keep addObject:m];
-        BevyItem item = {
-            .id = m->serial, .vertices = m->vertices.bytes, .indices = m->indices.bytes,
-            .vertexCount = m->vertices.length / 24, .indexCount = m->indices.length / 4,
-        };
-        for (int row = 0; row < 3; row++)
-            for (int col = 0; col < 4; col++) item.rows[row][col] = b[col * 3 + row];
-        simd_float4 color = linear4(b + 12, b[15]);
-        memcpy(item.color, &color, sizeof color);
-        memcpy(item.material, b + 16, sizeof item.material);
-        if (op == OP_MESH) memcpy(item.extra, b + 20, 3 * sizeof(float));
-        [items appendBytes:&item length:sizeof item];
+    }
+    BOOL automatic = a[52] < 0;
+    float quality = automatic ? (res.live ? _autoQuality : 2) : a[52];
+    if (!res.live && ph < 540) quality = 0;
+    float scale = res.live ? (automatic ? _autoScale : _fixedScaleGPU(pw,ph,quality)) : 1;
+    float outputScale = fminf(1,scale/.76f);
+    float density = scale/outputScale;
+    pw = MIN(8192,lroundf(pw*outputScale));
+    ph = MIN(8192,lroundf(ph*outputScale));
+    uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
+    NSMutableData *glyphs = [NSMutableData data];
+    id<MTLCommandBuffer> convert = nil;
+    while (i+1<end) {
+        int op = (int)c->words[i];
+        size_t n = (size_t)c->words[i+1];
+        const float *b = c->words+i+2;
+        if (n>end-i-2) return nil;
+        i += 2+n;
+        Mesh *m = nil;
+        int32_t key = 0;
+        if (op==OP_MESHDATA && n>=3) {
+            key = (int32_t)b[0];
+            m = [self mesh:b count:n];
+            res.meshes[@(key)] = m;
+        } else if (op==OP_PANEL && n==15) {
+            if (!convert) convert = [_queue commandBuffer];
+            [self panel:@((uint32_t)b[12]) resources:res buffer:convert];
+        } else if (op==OP_TEXT3 && n==27) {
+            m = [self text3:StageString(c,b[23],b[24]) font:StageString(c,b[25],b[26]) weight:b[21] depth:b[20] align:(int)b[22]];
+            key = m ? -1000000-(int32_t)m->serial : 0;
+            float idWord = key;
+            [glyphs appendBytes:&idWord length:sizeof idWord];
+        }
+        if (m && !_meshGPU(res->scene,key,m->vertices.bytes,m->vertices.length/24,m->indices.bytes,m->indices.length/4))
+            return nil;
     }
     [convert commit];
-    stream.panels = panels.bytes;
-    stream.panelCount = panels.length / sizeof(BevyPanel);
-    stream.live = res.live;
-    uint32_t slot = (uint32_t)res.nextTarget++ * 8 + res.viewID;
-    if (!_legacy) {
-        _legacy = (__bridge id<MTLCommandQueue>)_legacyQueue();
-        _ordering = [_device newEvent];
+    // A panel can change independently of its placement. Only reuse an
+    // unchanged first view without panels after four full jitter cycles.
+    BOOL first = res.live && slot == res.viewID;
+    BOOL held = NO;
+    size_t bytes = (c->words+end-a)*sizeof(float);
+    if (first && !convert && bytes+c->textCount < (1<<20)) {
+        if (res->still.width != pw || res->still.height != ph || res->lastQuality != quality ||
+            res->lastDensity != density || res->lastScene.length != bytes || res->lastText.length != c->textCount ||
+            memcmp(res->lastScene.bytes,a,bytes) || (c->textCount && memcmp(res->lastText.bytes,c->text,c->textCount))) {
+            res->lastScene = [NSData dataWithBytes:a length:bytes];
+            res->lastText = [NSData dataWithBytes:c->text length:c->textCount];
+            res->lastQuality = quality;
+            res->lastDensity = density;
+            res->sameFrames = 0;
+        }
+        held = res->sameFrames >= 64;
+        if (!held) res->sameFrames++;
+    } else if (first) res->sameFrames = 0;
+    if (res.live && (!res.sceneFrame.width || (automatic && !res.sceneFrame.automatic)))
+        res.sceneFrame = (SceneFrame){(uint32_t)pw,(uint32_t)ph,(uint32_t)quality,scale,a[50],automatic,held};
+    if (held) return res->still;
+    void *result = _sceneGPU(res->scene,slot,pw,ph,quality,density,a,c->words+end-a,
+                             c->text,c->textCount,glyphs.bytes,glyphs.length/4);
+    if (!result) fprintf(stderr,"stage: scene render failed\n");
+    else if (!_announced) {
+        _announced = YES;
+        fprintf(stderr,"stage: WebGPU rendered %lux%lu\n",pw,ph);
     }
-    if (!_legacy || _legacy.device != _device || (_legacy != _queue && !_ordering)) {
-        fprintf(stderr, "stage: legacy scene requires the same Metal device\n");
-        return nil;
-    }
-    [self handoffFrom:_queue to:_legacy];
-    id<MTLTexture> result = (__bridge id<MTLTexture>)_bevy(slot, MIN(pw, 8192), MIN(ph, 8192), a,
-        items.bytes, items.length / sizeof(BevyItem), &stream);
-    [self handoffFrom:_legacy to:_queue];
-    return result;
+    id<MTLTexture> texture = (__bridge id<MTLTexture>)metalTexture(result);
+    if (first) res->still = texture;
+    return texture;
 }
 @end

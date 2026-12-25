@@ -1,0 +1,203 @@
+/// A portable display list. Platforms supply resource handles, never camera
+/// matrices or materials. A row is ten vec4s, directly usable as WGSL storage.
+namespace stage_engine
+
+priv const HEADER: u64 = 208
+priv const STRIDE: u64 = 40
+priv const PART: u64 = 44
+
+priv struct Draw {
+    row: [f32;28] = [0.0f32;28]
+    source: u64 = 0
+    order: f64 = 0.0
+}
+
+priv fn resource(text: [u8], start: f32, size: f32) -> f32 {
+    if !(start >= 0.0 && size > 0.0 && start+size <= text.len().to_f32()) { return 0.0 }
+    let h: u64 = 1469598103934665603
+    for i in start.to_u64()..(start+size).to_u64() { h = ((h ^ text[i].to_u64()) & 0xffff_ffff_ffff) * 16777 % 0x1_0000_0000_0000 }
+    let v = ((h >> 20) ^ h) & 0xff_ffff
+    if v == 0 { 1.0 } else { v.to_f32() }
+}
+
+priv fn compose(a: [f32], b: [f32]) -> [f32;12] {
+    let m = [0.0f32;12]
+    for j in 0..4u64 {
+        for i in 0..3u64 {
+            m[j*3+i] = a[i]*b[j*3]+a[3+i]*b[j*3+1]+a[6+i]*b[j*3+2]
+            if j == 3 { m[j*3+i] += a[9+i] }
+        }
+    }
+    m
+}
+
+fn Vector.unit(v: Vector) -> Vector { v.mul(1.0/std.f64.sqrt(std.num.max(v.len2(),0.000000000001))) }
+priv fn put3(mut out: [f32], i: u64, v: Vector, k: f32) {
+    out[i] = v.x.to_f32()
+    out[i+1] = v.y.to_f32()
+    out[i+2] = v.z.to_f32()
+    out[i+3] = k
+}
+
+priv fn configure(a: [f32], mut out: [f32]) {
+    let eye = read3(a,6)
+    let f = read3(a,9).sub(eye).unit()
+    let right = f.cross(read3(a,12)).unit()
+    let sun = read3(a,17).unit()
+    let ref = if std.f64.abs(sun.y) > 0.99 { xyz(0.0,0.0,1.0) } else { xyz(0.0,1.0,0.0) }
+    let sx = ref.cross(sun).unit()
+    for i in 0..HEADER { out[i] = 0.0 }
+    put3(mut out,0,eye,a[16])
+    put3(mut out,4,right,a[2]/std.num.max(a[3],0.001))
+    put3(mut out,8,right.cross(f),std.f32.tan(a[15]*0.5))
+    put3(mut out,12,f,std.num.max(0.001,a[38]))
+    put3(mut out,16,sun,a[39])
+    put3(mut out,20,read3(a,20),a[23])
+    put3(mut out,24,read3(a,24),a[33])
+    put3(mut out,28,read3(a,27),a[34])
+    put3(mut out,32,read3(a,30),a[35])
+    put3(mut out,36,read3(a,40),std.num.max(a[43],0.1))
+    put3(mut out,40,sx,a[44])
+    put3(mut out,44,sun.cross(sx),a[37])
+    out[48] = a[36]
+    out[49] = a[47]
+    out[50] = a[48]
+    out[51] = a[49]
+    out[52] = a[45]
+    out[53] = a[46]
+    out[54] = a[50]
+    out[55] = a[51]
+}
+
+// SDK colors are sRGB. glTF material factors and vertex colors are linear.
+priv fn linear_color(v: f32) -> f32 {
+    if v <= 0.04045 { v/12.92 } else { std.f32.pow((v+0.055)/1.055,2.4) }
+}
+
+priv fn item(m: [f32], paint: [f32], geo: f32, image: f32) -> Draw {
+    let d = Draw {}
+    for i in 0..12u64 { d.row[i] = m[i] }
+    for i in 0..std.num.min(12u64,paint.len()) { d.row[12+i] = paint[i] }
+    if geo >= 0.0 || geo <= -1000000.0 {
+        for k in 12..15u64 { d.row[k] = linear_color(d.row[k]) }
+    }
+    d.row[24] = geo
+    d.row[25] = image
+    d
+}
+
+priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
+    let obj = Draw { row: d.row, source: draws.len() }
+    let eye = read3(view,0)
+    let p = read3(d.row,9)
+    if bounds.len() == 4 {
+        let x = read3(d.row,0)
+        let y = read3(d.row,3)
+        let z = read3(d.row,6)
+        p = p.add(x.mul(bounds[0].to_f64())).add(y.mul(bounds[1].to_f64())).add(z.mul(bounds[2].to_f64()))
+        let r = bounds[3].to_f64()*std.f64.sqrt(x.len2()+y.len2()+z.len2())
+        let offset = p.sub(eye)
+        let depth = offset.dot(read3(view,12))
+        let h = std.num.max(0.0,depth+r)*view[11].to_f64()
+        let width = h*view[7].to_f64()
+        let across = offset.dot(read3(view,4))-depth*(view[3]*view[11]*view[7]).to_f64()
+        let outside = depth+r < view[15].to_f64() || depth-r > view[19].to_f64() ||
+            std.f64.abs(offset.dot(read3(view,8))) > h+r || std.f64.abs(across) > width+r*(1.0+std.f32.abs(view[3]*view[11]*view[7]).to_f64())
+        let delta = p.sub(read3(view,36))
+        let span = view[39].to_f64()+r
+        if std.f64.abs(delta.dot(read3(view,40))) > span || std.f64.abs(delta.dot(read3(view,44))) > span {
+            obj.row[19] = (obj.row[19].to_u32() | 1).to_f32()
+        }
+        if outside {
+            obj.row[26] = 1.0
+        }
+    }
+    // Sort solid instances by mesh and state for one indexed draw per run.
+    // Transparent surfaces are drawn back to front after the opaque pass.
+    if d.row[15] < 0.999 || d.row[23] < 0.0 {
+        obj.row[27] = 1.0
+        obj.order = 10000000000.0-std.num.min(1000000000.0,p.sub(eye).len2())
+    } else {
+        obj.order = d.row[24].to_f64()*256.0+obj.row[19].to_f64()+obj.row[26].to_f64()*128.0
+    }
+    draws.push(move obj)
+}
+
+/// 'words' starts at the camera and world arguments of SCENE, ending before SCENE_END.
+/// Native solid text supplies mesh keys in order. The browser emits panels.
+@export("stage_scene")
+pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut previous: [f32], mut out: [f32]) -> u32 {
+    if words.len() < SCENE_WORDS || out.len() < HEADER || models.len()%PART != 0 { return 0 }
+    configure(words,mut out)
+    let draws: Vec<Draw> = []
+    let i = SCENE_WORDS
+    let labels = 0u64
+    let lamps = 0u64
+    while i+1 < words.len() {
+        let op = words[i]
+        let n = words[i+1]
+        i += 2
+        if !(n >= 0.0 && n <= (words.len()-i).to_f32()) { return 0 }
+        let a = words[i..i+n.to_u64()]
+        i += n.to_u64()
+        if op == 36.0 { break }
+        if op == 31.0 && n == 24.0 {
+            place(mut draws,out,item(a[1..13],a[13..24],a[0],0.0),[])
+        } else if op == 34.0 && n == 27.0 && labels < glyphs.len() {
+            if glyphs[labels] != 0.0 { place(mut draws,out,item(a,a[12..20],glyphs[labels],0.0),[]) }
+            labels += 1
+        } else if op == 35.0 && n == 15.0 {
+            let paint = [1.0f32,1.0,1.0,a[13],1.0,0.0,a[14],39.0,0.0,0.0,0.0,-1.0]
+            place(mut draws,out,item(a,paint,0.0,a[12]),[])
+        } else if op == 32.0 && n == 8.0 && lamps < 16 {
+            for j in 0..8u64 { out[80+lamps*8+j] = a[j] }
+            lamps += 1
+        } else if op == 38.0 && n == 5.0 {
+            for j in 0..5u64 { out[56+j] = a[j] }
+        } else if op == 37.0 && n == 24.0 {
+            let path = resource(text,a[19],a[20])
+            let name = resource(text,a[21],a[22])
+            let found = false
+            for part in 0..models.len()/PART {
+                let m = models[part*PART..(part+1)*PART]
+                if m[0] != path || (name != 0.0 && m[1] != name) { continue }
+                found = true
+                let base = if name == 0.0 { compose(a,m[16..28]) } else { compose(a,m[4..16]) }
+                if name == 0.0 { base = compose(base,m[4..16]) }
+                let d = item(base,m[28..40],m[2],m[3])
+                for j in 0..3u64 { d.row[12+j] *= linear_color(a[12+j]) }
+                d.row[15] *= a[15]
+                d.row[18] += a[18]
+                d.row[19] = a[16]
+                d.row[21] = a[17]
+                place(mut draws,out,d,m[40..44])
+            }
+            if !found { out[62] += 1.0 }
+        }
+        if draws.len() > 65536 { return 0 }
+    }
+    out[61] = lamps.to_f32()
+    let need = HEADER+draws.len()*STRIDE
+    if need > out.len() { return need.to_u32() }
+    // Stable source order survives culling and the transparent depth sort.
+    // A changed mesh or a jump of several object lengths starts at rest.
+    if previous.len() < 1+13*draws.len() { return 0 }
+    let prior = previous[0]
+    previous[0] = draws.len().to_f32()
+    draws.sort_by { a,b => if a.order < b.order { .Less } else if a.order > b.order { .Greater } else { .Equal } }
+    for k in 0..draws.len() {
+        let dest = HEADER+k*STRIDE
+        let src = 1+13*draws[k].source
+        let row = draws[k].row
+        let match_mesh = draws[k].source.to_f32() < prior && previous[src+12] == row[24]
+        let moved = read3(previous,src+9).sub(read3(row,9)).len2()
+        let keep = match_mesh && moved < 16.0
+        for j in 0..28u64 { out[dest+j] = row[j] }
+        for j in 0..12u64 {
+            out[dest+28+j] = if keep { previous[src+j] } else { row[j] }
+            previous[src+j] = row[j]
+        }
+        previous[src+12] = row[24]
+    }
+    need.to_u32()
+}

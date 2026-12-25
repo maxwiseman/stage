@@ -60,14 +60,15 @@ function control(a, str) {
   return c;
 }
 
-export function renderer(engine, show) {
+export function renderer(show) {
   const canvas = document.querySelector("#art"),
-    over = document.querySelector("#over"),
-    world = document.querySelector("#world");
+    over = document.querySelector("#over");
   const masks = new Map(),
     layers = new Map(),
     labels = new Map();
-  let effects, background;
+  let effects,
+    background,
+    nextLabel = 0x1000000;
   // Glass and controls show what is behind them, so each is light or dark to suit. On a panel that is the panel's to
   // say. A control straight on the picture goes by how bright the picture is there, looked at twice a second.
   const eye = make(96, 54).getContext("2d", { willReadFrequently: true });
@@ -76,18 +77,17 @@ export function renderer(engine, show) {
     misses = 0,
     bare = [],
     covered = false;
-  // The browser clears the 3D canvas once it has shown it, so it can only be read in the same animation frame, after
-  // the engine has drawn. Asking from a timer puts this callback behind the engine's own.
+  // Read the current canvas before the browser presents it.
   function look() {
     const now = performance.now();
     if (now - looked < 500) return;
     looked = now;
-    setTimeout(() => requestAnimationFrame(judge), 0);
+    judge();
   }
   function judge() {
     if (!bare.length) return;
     eye.clearRect(0, 0, 96, 54);
-    const scene = background ?? (world.hidden ? null : world);
+    const scene = background;
     if (scene) {
       eye.drawImage(scene, 0, 0, 96, 54);
       if (!eye.getImageData(48, 27, 1, 1).data[3] && ++misses < 30) {
@@ -116,20 +116,16 @@ export function renderer(engine, show) {
     // Once chosen it takes a clear change to switch, so a passing cloud does not make the controls blink.
     dim = light / area < 0.44 + (dim === null ? 0 : dim ? 0.08 : -0.08);
   }
-  function bitmap(id, layer) {
-    engine.bitmap(
-      id,
-      layer.width,
-      layer.height,
-      layer.getContext("2d").getImageData(0, 0, layer.width, layer.height).data,
-    );
+  function bitmap(scene, id, layer) {
+    scene.bitmap(id, layer.width, layer.height, layer);
   }
-  function type3(a, str) {
+  function type3(scene, a, str) {
     const words = str(a, 23),
       font = str(a, 25),
       key = JSON.stringify([words, font, a[21], color(a, 12)]);
     if (!labels.has(key)) {
-      const id = 0x1000000 + labels.size * 2;
+      const id = nextLabel;
+      nextLabel += 2;
       const tmp = make(1, 256),
         ctx = tmp.getContext("2d");
       const face = a[21] + " 192px " + family(font);
@@ -138,10 +134,13 @@ export function renderer(engine, show) {
       ctx.font = face;
       ctx.fillStyle = color(a, 12);
       ctx.fillText(words, 4, 196);
-      bitmap(id, tmp);
+      bitmap(scene, id, tmp);
       labels.set(key, { id, w: tmp.width / 192 });
     }
-    const { id, w } = labels.get(key);
+    const label = labels.get(key);
+    labels.delete(key);
+    labels.set(key, label);
+    const { id, w } = label;
     const row = new Float32Array([35, 15, ...a.subarray(0, 12), id, 1, 1]);
     for (let i = 0; i < 3; i++) {
       row[11 + i] +=
@@ -152,6 +151,7 @@ export function renderer(engine, show) {
     return row;
   }
   function reset() {
+    nextLabel = 0x1000000;
     labels.clear();
     layers.clear();
     masks.clear();
@@ -162,17 +162,26 @@ export function renderer(engine, show) {
     let direct = false;
     let scale = 1;
     if (gpu) {
-      const views = ops.filter(([op]) => op === 39 || op === 30);
+      const views = ops.filter(([op]) => op === 30);
       const first = ops.find(([op]) => op >= 10 && op < 60);
-      if (views.length === 1 && first?.[0] === 39) {
+      if (views.length === 1 && first?.[0] === 30) {
         const a = first[1];
-        direct = !a[0] && !a[1] && a[2] === 1920 && a[3] === 1080 && !a[4] && a[5] === 1;
+        direct =
+          !a[0] &&
+          !a[1] &&
+          a[2] === 1920 &&
+          a[3] === 1080 &&
+          !a[4] &&
+          a[5] === 1;
       }
       // Direct scenes can reconstruct into every display pixel. A scene
       // copied into the 2D canvas only needs that canvas's resolution.
-      scale = Math.min(direct ? 8192/1920 : 1,canvas.clientWidth*devicePixelRatio/1920);
+      scale = Math.min(
+        direct ? 8192 / 1920 : 1,
+        (canvas.clientWidth * devicePixelRatio) / 1920,
+      );
       const hint = ops[0]?.[0] === 3 ? ops[0][1][0] : 1;
-      gpu.frame(performance.now(),hint);
+      gpu.frame(performance.now(), hint);
     }
     const surface = direct ? gpu.canvas : null;
     if (surface !== background) {
@@ -186,8 +195,7 @@ export function renderer(engine, show) {
       declared = [],
       glass = [],
       panels = new Set();
-    let hasScene = false,
-      modified = null;
+
     for (const [op, a] of ops) {
       if (op === 1 || op === 2 || op === 3 || (op >= 60 && op <= 62)) continue;
       if (op === 50) {
@@ -218,45 +226,47 @@ export function renderer(engine, show) {
         if (c === over.getContext("2d")) c = stack.pop();
         continue;
       }
-      if (op === 33) {
-        engine.mesh(a);
-        deck.meshes.add(a[0]);
-        continue;
-      }
       if (op === 30) {
-        hasScene = true;
+        const scene = gpu.scene;
+        const start = (a.byteOffset - words.byteOffset) / 4;
+        let stop = start + a.length,
+          modified;
+        // Mesh uploads and Canvas text belong to this camera. Keep the raw
+        // wire offsets intact so Blood can skip nested commands in one pass.
+        while (stop + 1 < words.length && words[stop] !== 36) {
+          const kind = words[stop],
+            n = words[stop + 1];
+          if (kind === 33 || kind === 34 || kind === 35) {
+            const row = words.subarray(stop + 2, stop + 2 + n);
+            if (kind === 33) {
+              scene.mesh(row);
+              deck.meshes.add(row[0]);
+            } else if (kind === 34) {
+              modified ??= [];
+              modified.push([stop - start, type3(scene, row, str)]);
+            } else if (!panels.has(row[12]) && layers.has(row[12])) {
+              panels.add(row[12]);
+              bitmap(scene, row[12], layers.get(row[12]));
+            }
+          }
+          stop += n + 2;
+        }
+        if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;
+        const stream = modified
+          ? words.slice(start, stop)
+          : words.subarray(start, stop);
+        for (const [at, row] of modified ?? []) {
+          stream.set(row, at);
+          stream.set([0, 10], at + 17);
+        }
+        scene.paint(stream, text, scale, direct, panels.size > 0);
+        if (direct) continue;
         c.save();
         rounded(c, ...a.subarray(0, 5));
         c.clip();
-        c.clearRect(0, 0, 1920, 1080);
+        c.globalAlpha *= a[5];
+        c.drawImage(gpu.canvas, ...a.subarray(0, 4));
         c.restore();
-        continue;
-      }
-      if (op === 34) {
-        // Replace text with a transparent world-space panel, padding the command
-        // to keep all subsequent offsets stable.
-        modified ??= words.slice();
-        const at = (a.byteOffset - words.byteOffset) / 4 - 2;
-        modified.set(type3(a, str), at);
-        modified.set([0, 10], at + 17);
-        continue;
-      }
-      if (op === 35 && !panels.has(a[12]) && layers.has(a[12])) {
-        panels.add(a[12]);
-        bitmap(a[12], layers.get(a[12]));
-      }
-      if (op === 39) {
-        if (!gpu) throw Error("List coast in the deck's environments file");
-        if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;
-        gpu.view(a,scale,direct);
-        if (!direct) {
-          c.save();
-          rounded(c,...a.subarray(0,5));
-          c.clip();
-          c.globalAlpha *= a[5];
-          c.drawImage(gpu.canvas,...a.subarray(0,4));
-          c.restore();
-        }
         continue;
       }
       if (op >= 30 && op < 40) continue;
@@ -411,8 +421,6 @@ export function renderer(engine, show) {
       }
       c.restore();
     }
-    if (world.hidden === hasScene) world.hidden = !hasScene;
-    if (hasScene) engine.present(modified ?? words, text);
     // The words on the glass come and go with it, at the pace web/controls fades it.
     if (covered !== glass.length > 0) {
       covered = !covered;
@@ -427,6 +435,13 @@ export function renderer(engine, show) {
       );
       it.bare = !under;
       it.dark = under?.dark;
+    }
+    // Limit the cache for slides with a changing numeric 3D label. Only
+    // recycle after all cameras have submitted their draws.
+    while (gpu && labels.size > 64) {
+      const key = labels.keys().next().value;
+      gpu.scene.forgetBitmap(labels.get(key).id);
+      labels.delete(key);
     }
     if (!bare.length) looked = -Infinity;
     bare = declared.filter((it) => it.bare);
@@ -449,8 +464,7 @@ export function renderer(engine, show) {
         const path = str(a, op === 16 ? 11 : 12);
         if (!images[path]) throw Error("Missing image: " + path);
       }
-      if (op === 39 && (!gpu || a.length !== 29 || a[6] !== 1))
-        throw Error("Missing or invalid coast environment");
+      if (op === 30 && a.length !== 63) throw Error("Invalid Stage scene");
       if (op === 37 && !models.has(str(a, 19)))
         throw Error("Missing model: " + str(a, 19));
     }

@@ -22,7 +22,7 @@ const PACE: f32 = 7.5
 const CORNER: Pose = Pose { x: 170.0, z: -110.0 }
 fn corner_road() -> Vec<Leg> { [straight(5.0), bend(9.0, 90.0), straight(40.0)] }
 
-/// Record the same moving surface in Avian once per configuration. Both
+/// Record the same moving surface in the simulation once per configuration. Both
 /// cameras and the trails sample the same tape, even when scrubbing backwards.
 @derive(Copy) @repr(C)
 pub struct Recording {
@@ -54,7 +54,7 @@ priv fn collect(mut st: State, in: stage.Input) {
     if !st.alternate.ready {
         let i = st.corner_sample
         let .Some(m) = in.motion("corner/$i") else {
-            // An interrupted recording may have lost its Avian world.
+            // An interrupted recording may have lost its physics world.
             st.corner_sample = 0
             return
         }

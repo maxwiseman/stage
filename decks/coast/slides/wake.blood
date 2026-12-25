@@ -1,0 +1,12 @@
+namespace coast
+
+fn wake_slide() -> stage.Slide<State> {
+    stage.Slide { key: "wake", title: "Wingtip vortices", draw: wake, ui: .Some(controls)
+        notes: "Look for two bands of rough water. Raise the aircraft, then use F to compare with the undisturbed surface." }
+}
+
+fn wake(mut s: State, mut g: stage.Gfx) {
+    view_coast(mut s,mut g,stage.Camera {
+        eye: stage.v3(6.0,8.2,-17.0), at: stage.v3(15.0,1.1,4.2), fov: 45.0, blur: 0.2
+    },5.25)
+}

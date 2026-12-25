@@ -1,0 +1,36 @@
+/// One beach, three cameras. The beach supplies geometry to the shared scene renderer.
+namespace coast
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub time: f32 = 3.44
+    pub pass_at: f32 = 5.0
+    pub height: f32 = 4.6
+    pub paused: bool = false
+    pub evening: bool = false
+    pub plane: bool = true
+    pub controls: bool = false
+    pub quality: u32 = 0
+    pub actual: stage.Camera = stage.Camera {}
+    pub start: stage.Camera = stage.Camera {}
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in,render_cost: 2.0)
+    let all = order()
+    s.nav.step(all, mut g)
+    if !s.nav.covered() {
+        let i = s.nav.index(all)
+        if s.nav.fresh() { s.start = s.actual }
+        if !in.preview() { advance(mut s, in) }
+        let draw = all[i].draw
+        draw(mut s, mut g)
+        stage.show_ui(mut s, all[i], !in.preview() && s.nav.from == 0, mut g)
+        stage.step_physics(mut s, all, .None, i, s.nav.fresh(), mut g)
+    }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

@@ -98,7 +98,7 @@ fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
     place.at = s.shown
     picture(mut s, all[place.index(all)], mut g)
     controls(mut s, all[i], mut g)
-    // Avian advances the tracer along the path coordinate. Its geometry
+    // Stage advances the tracer along the path coordinate. Its geometry
     // comes from the light equation, not Newtonian gravity on a massive body.
     if s.shown == stage.wire.id("ray") { tracer(mut g, "ray/pulse", 235.0, 356.0) }
     if s.shown == stage.wire.id("paths") { tracer(mut g, "paths/pulse", 0.19, 1.0) }

@@ -1,5 +1,5 @@
 /// Reference equations for plots, marked positions, landing times and seeks.
-/// Live bodies advance in Avian. Coordinates here are along the track and up.
+/// Live bodies advance in the simulation. Coordinates here are along the track and up.
 namespace kinematics
 
 pub const GRAVITY: f32 = 9.8

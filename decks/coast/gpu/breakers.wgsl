@@ -64,7 +64,7 @@ const FALL = 9.81;
 fn lip(i:u32, id:u32) -> Lip {
     // One 12 x 16 patch per strip. Collapse the last cell onto the
     // final sample so neighbouring strips share their endpoint.
-    let samples = u32(view.data[5].y);
+    let samples = u32(view.data[13].z);
     let strips = samples/16u;
     let row = id/strips;
     let column = min(samples-1u,(id%strips)*16u+i/13u);
@@ -140,7 +140,7 @@ fn lip(i:u32, id:u32) -> Lip {
     let behind = pow(sat(dot(-v,normalize(sun()-vec3f(0,sun().y*.55,0)))),2.5);
     let body = irradiance(-n)*vec3f(.10,.20,.17)+irradiance(n)*vec3f(.03,.07,.06)+sunE()*vec3f(.020,.088,.066)*(.16+1.1*behind)*mix(light,1.0,.35);
     let spec = min(sunGlint(n,v,.13,.02),7.0)*light;
-    let water = mix(body,mirror,shine)+sunE()*mix(1.0,.42,dusk())*spec;
+    let water = mix(body,mirror,shine)+sunE()*mix(1.0,.42,probeIndex())*spec;
     let nl = dot(n,sun());
     let wrap = sat(.24+.76*nl)*mix(light,1.0,.16)+.35*behind;
     let foam = (irradiance(normalize(n+vec3f(0,.6,0)))+sunE()/PI*wrap)*vec3f(.68,.71,.715)*mix(1.0,sat(.52+lump*5.0)*(.55+.45*smoothstep(.05,.7,b.b)),.72*(1.0-.6*far));

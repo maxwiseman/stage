@@ -1,0 +1,24 @@
+namespace coast
+
+fn controls(mut s: State, mut g: stage.Gfx) {
+    if !s.controls { return }
+    let x = (g.w - 1296.0) / 2.0
+    let cm = (s.height * 10.0 + 0.5).to_u32()
+    let height = "${cm / 10}.${cm % 10} m"
+    g.glass("flight",stage.rect(x,888.0,1296.0,156.0),radius: 36.0) { mut layer =>
+        layer.text(x+354.0,982.0,"Wing height",size: 24.0,weight: 550.0)
+        layer.text(x+741.0,982.0,height,size: 24.0,weight: 600.0)
+    }
+    if g.button("play",stage.rect(x+24.0,906.0,140.0,52.0),if s.paused { "Play" } else { "Pause" }) { s.paused = !s.paused }
+    if g.button("replay",stage.rect(x+180.0,906.0,144.0,52.0),"Replay") { replay(mut s) }
+    let t = s.time - s.pass_at + 5.0
+    let next = g.slider("time",stage.rect(x+356.0,910.0,760.0,46.0),t,0.0,16.0,"Flyby time")
+    if next != t {
+        s.time = s.pass_at - 5.0 + next
+        s.paused = true
+    }
+    if g.button("hide",stage.rect(x+1148.0,906.0,124.0,52.0),"Hide") { s.controls = false }
+    s.evening = g.segments("light",stage.rect(x+24.0,974.0,300.0,48.0),"Daylight\nSunset",if s.evening { 1 } else { 0 }) == 1
+    s.height = g.slider("height",stage.rect(x+510.0,974.0,212.0,48.0),s.height,3.4,24.0,"Wing height in metres")
+    s.quality = g.segments("quality",stage.rect(x+854.0,974.0,418.0,48.0),"Auto\nLow\nMedium\nHigh",s.quality)
+}

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
-from gpu import build as renderer
+from gpu import build as renderer, models
 
 ROOT = renderer.ROOT
 RUNTIME = ROOT / "runtime"
@@ -29,55 +30,8 @@ ASSETS = {".glb", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".svg", ".a
 def engine():
     if RUNTIME.is_dir():
         return RUNTIME
-    # Keep the large runtime independent of the fast Blood rebuild loop.
-    out = CACHE / "distribution"
-    tool = CACHE / "toolchain/bin/wasm-bindgen"
-    if not tool.exists():
-        tool = shutil.which("wasm-bindgen")
-    if not tool:
-        raise SystemExit("Install wasm-bindgen-cli 0.2.130 (see README.md)")
-    target = ROOT / "bevy/target"
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--manifest-path",
-            ROOT / "bevy/Cargo.toml",
-            "--profile",
-            "distribution",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--target-dir",
-            target,
-        ],
-        check=True,
-    )
-    binary = target / "wasm32-unknown-unknown/distribution/stage_bevy.wasm"
-    if (
-        not (out / "engine.js").exists()
-        or not (out / "engine_bg.wasm").exists()
-        or (out / "engine_bg.wasm").stat().st_mtime_ns < max(
-            binary.stat().st_mtime_ns, Path(__file__).stat().st_mtime_ns
-        )
-    ):
-        subprocess.run(
-            [
-                tool,
-                "--target",
-                "web",
-                "--out-dir",
-                out,
-                "--out-name",
-                "engine",
-                "--no-typescript",
-                "--remove-name-section",
-                "--remove-producers-section",
-                binary,
-            ],
-            check=True,
-        )
-    return out
+    renderer.OUT.mkdir(parents=True, exist_ok=True)
+    return renderer.compile_blood(True).parent
 
 
 def source_files(path):
@@ -97,12 +51,11 @@ def source_files(path):
 
 def stamp(deck):
     paths = [p for d in (ROOT / "sdk", deck) for p in source_files(d)]
-    manifest = deck / "environments"
-    if manifest.is_file():
-        paths.append(manifest)
-        paths.extend(p for p in renderer.ENGINE.glob("*.blood") if p.is_file())
+    paths.extend((deck / "gpu").glob("*.wgsl"))
+    paths.extend((deck / "gpu").glob("*.stagepack"))
+    if not RUNTIME.is_dir():
+        paths.append(renderer.ENGINE / "scene.wgsl")
         paths.extend((renderer.ENGINE / "shaders").glob("*.wgsl"))
-        paths.extend((renderer.ENGINE / "assets").glob("*.stagepack"))
     return sorted(
         (str(p), p.stat().st_mtime_ns, p.stat().st_size)
         for p in paths
@@ -148,9 +101,9 @@ def layout(header):
 
 def remove_obsolete(out, manifest):
     # Only remove old content-addressed outputs. Leave user files untouched.
-    keep = {manifest["wasm"], *manifest["assets"].values(), *manifest.get("gpu", {}).values()}
+    keep = {manifest["wasm"], manifest["shader"], *manifest["assets"].values(), manifest.get("pack")}
     for path in out.iterdir():
-        if path.name in keep or path.suffix not in ASSETS | {".wasm", ".wgsl", ".stagepack"}:
+        if path.name in keep or path.suffix not in ASSETS | {".wasm", ".wgsl", ".stagepack", ".sgm"}:
             continue
         if (
             re.fullmatch("[0-9a-f]{24}", path.stem)
@@ -204,10 +157,16 @@ def publish(deck, out, live):
             return key
 
         assets = {}
+        pack = models.bake(root / "deck", CACHE / "models")
+        if pack:
+            model = store(pack)
         for p in source_files(root / "deck"):
             if p.suffix.lower() not in ASSETS:
                 continue
             path = p.relative_to(root / "deck").as_posix()
+            if p.suffix.lower() == ".glb":
+                assets[path] = model
+                continue
             if p.suffix.lower() in {".tif", ".tiff"}:
                 converted = root / "converted.png"
                 if shutil.which("sips"):
@@ -227,15 +186,16 @@ def publish(deck, out, live):
             "live": live,
             "revision": str(time.time_ns()),
         }
-        names = renderer.environments(deck / "environments")
-        if names:
-            renderer.OUT.mkdir(parents=True, exist_ok=True)
-            manifest["gpu"] = {
-                "planner": store(renderer.compile_blood(True)),
-                "shader": store(renderer.shader(False)),
-                **{name: store(renderer.ENGINE / "assets" / (name + ".stagepack"))
-                   for name in names},
-            }
+        base = RUNTIME / "stage.wgsl" if RUNTIME.is_dir() else renderer.shader()
+        layers = sorted((deck / "gpu").glob("*.wgsl"))
+        if layers:
+            shader = root / "stage.wgsl"
+            shader.write_text("\n".join(p.read_text() for p in [base, *layers]))
+            base = shader
+        manifest["shader"] = store(base)
+        assets = deck / "gpu/assets.stagepack"
+        if assets.is_file():
+            manifest["pack"] = store(assets)
         # The browser must never see a manifest referencing a half-written module.
         temp = out / ".next"
         temp.write_text(json.dumps(manifest))
@@ -262,6 +222,8 @@ def watch(deck, out, previous):
             KeyError,
             TypeError,
             IndexError,
+            struct.error,
+            OverflowError,
         ) as err:
             print("Build rejected. Keeping the current presentation.", err, flush=True)
 
@@ -323,10 +285,10 @@ def build(args, deck, live, parser, stack):
         out.mkdir(exist_ok=True, parents=True)
         if out.resolve().is_relative_to(deck):
             parser.error("export outside the source deck to keep assets separate")
-    for src in (ROOT / "web", runtime):
-        for p in src.iterdir():
-            if p.suffix in {".html", ".js", ".css", ".wasm"}:
-                shutil.copyfile(p, out / p.name)
+    shutil.copyfile(runtime / "engine.wasm", out / "engine.wasm")
+    for p in (ROOT / "web").iterdir():
+        if p.suffix in {".html", ".js", ".css"}:
+            shutil.copyfile(p, out / p.name)
     previous = stamp(deck)
     publish(deck, out, live)
     if not live:

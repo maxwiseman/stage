@@ -116,7 +116,7 @@ vertex VT vs_tri(uint vid [[vertex_id]], const device Tri2 *v [[buffer(0)]], con
 }
 fragment float4 fs_tri(VT in [[stage_in]]) { return in.col; }
 
-// Stage layers store premultiplied sRGB. A Bevy base color texture uses
+// Stage layers store premultiplied sRGB. A scene texture uses
 // straight alpha, so undo premultiplication before the sRGB target encodes it.
 fragment float4 fs_layer(Full in [[stage_in]], texture2d<float> layer [[texture(0)]]) {
     float4 t = layer.read(uint2(in.pos.xy));

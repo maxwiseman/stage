@@ -1,15 +1,39 @@
 // Device-level adapter for the Blood planner. Call on the render thread.
-// Textures and queues returned by these functions are borrowed.
+// WebGPU handles returned by these functions are borrowed.
 #pragma once
 #include <stdbool.h>
 #include <webgpu/wgpu.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 typedef struct StageGPU StageGPU;
 StageGPU *stage_gpu_create(const char *wgsl);
 bool stage_gpu_load(StageGPU *, const void *data, size_t size);
 void stage_gpu_free(StageGPU *);
-bool stage_gpu_prepare(StageGPU *, unsigned w, unsigned h);
 float stage_gpu_fixed_scale(unsigned width, unsigned height, float quality);
 void stage_gpu_budget(StageGPU *, float load, unsigned pixels, float cost, float *quality, float *scale);
+// Hosts can create surfaces and query capabilities on this same instance.
+WGPUInstance stage_gpu_instance(StageGPU *);
+WGPUAdapter stage_gpu_adapter(StageGPU *);
+WGPUDevice stage_gpu_device(StageGPU *);
 WGPUQueue stage_gpu_queue(StageGPU *);
-WGPUTexture stage_gpu_render(StageGPU *, unsigned slot, unsigned kind, unsigned w,
-                             unsigned h, const float *args, unsigned count);
+// Diagnostic pass for the standalone GPU contract check.
+WGPUTexture stage_gpu_probe(StageGPU *, unsigned w, unsigned h, float value);
+
+// One resource cache per deck instance. No platform UI types in this API.
+typedef struct StageScene StageScene;
+typedef bool (*StageDecode)(StageScene *, int32_t key, const void *, size_t, unsigned sampler);
+StageScene *stage_scene_create(StageGPU *, const void *pack, size_t bytes, StageDecode);
+void stage_scene_free(StageScene *);
+// Vertices are XYZ + normal (6 floats). Already uploaded keys are cheap.
+bool stage_scene_mesh(StageScene *, int32_t key, const float *, size_t vertices, const uint32_t *, size_t indices);
+// Straight RGBA8 sRGB, tightly packed. Passing NULL returns a renderable BGRA8
+// sRGB texture for a host to draw into on the device's queue.
+WGPUTexture stage_scene_image(StageScene *, int32_t key, unsigned w, unsigned h, const void *pixels, unsigned sampler);
+// Upload each solid label on use, with a distinct key <= -1000000.
+// Provide one such key per TEXT3 command, or zero for an empty label.
+WGPUTexture stage_scene_draw(StageScene *, unsigned slot, unsigned w, unsigned h,
+    float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes, const float *glyphs, size_t labels);
+#ifdef __cplusplus
+}
+#endif

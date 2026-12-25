@@ -1,4 +1,4 @@
-/// Ideal axles have a prescribed angular speed. One Avian motor drives
+/// Ideal axles have a prescribed angular speed. One motor drives
 /// every passenger and arrow on that axle, even across multiple views.
 namespace circular
 

@@ -6,10 +6,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 #include <zlib.h>
 
-enum { SLOTS = 96, PASSES = 48, VIEWS = 32, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61 };
+enum { SLOTS = 96, PASSES = 56, VIEWS = 128, UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61 };
 typedef struct {
     WGPUTexture texture;
     WGPUTextureView view;
@@ -30,9 +35,8 @@ typedef struct {
 typedef struct {
     Image image[2];
     float last[UNIFORMS];
-    unsigned count, current;
+    unsigned current;
     double drawn;
-    float gap;
 } History;
 
 struct StageGPU {
@@ -53,6 +57,8 @@ struct StageGPU {
     History history[VIEWS];
     stage_engine_Budget budget;
     uint64_t epoch;
+    StageScene *scene;
+    size_t scene_size;
     atomic_bool failed;
 };
 
@@ -179,6 +185,9 @@ fail:
     return NULL;
 }
 
+WGPUInstance stage_gpu_instance(StageGPU *g) { return g->instance; }
+WGPUAdapter stage_gpu_adapter(StageGPU *g) { return g->adapter; }
+WGPUDevice stage_gpu_device(StageGPU *g) { return g->device; }
 WGPUQueue stage_gpu_queue(StageGPU *g) { return g->queue; }
 
 float stage_gpu_fixed_scale(unsigned width, unsigned height, float quality) {
@@ -212,7 +221,7 @@ static bool target(StageGPU *g, Image *i, unsigned format, unsigned w, unsigned 
     i->view = wgpuTextureCreateView(i->texture, NULL);
     return i->view && !g->failed;
 }
-static bool pipeline(StageGPU *g, unsigned id, bool compute, Image *color, bool depth, bool translucent) {
+static bool pipeline(StageGPU *g, unsigned id, bool compute, Image *color, bool depth, bool translucent, bool motion) {
     Pipeline *p = &g->pipes[id];
     if (p->layout) return compute ? p->compute != NULL : p->draw != NULL;
     char vs[16], fs[16];
@@ -241,8 +250,9 @@ static bool pipeline(StageGPU *g, unsigned id, bool compute, Image *color, bool 
         WGPUFragmentState f = WGPU_FRAGMENT_STATE_INIT;
         f.module = g->shader;
         f.entryPoint = string(fs);
-        f.targetCount = 1;
-        f.targets = &t;
+        WGPUColorTargetState targets[] = {t,t};
+        f.targetCount = motion ? 2 : 1;
+        f.targets = targets;
         d.fragment = &f;
         WGPUDepthStencilState z = WGPU_DEPTH_STENCIL_STATE_INIT;
         z.format = WGPUTextureFormat_Depth32Float;
@@ -264,50 +274,27 @@ static Image *image(StageGPU *g, unsigned slot, unsigned id) {
     return g->assets[id].texture ? &g->assets[id] : &g->images[id];
 }
 
-static float halton(unsigned i, unsigned base) {
-    float f = 1, r = 0;
-    for (; i; i /= base) {
-        f /= base;
-        r += f * (i % base);
-    }
-    return r;
-}
-
-// Each frame looks through a slightly different point in the pixel. The plan
-// leaves five values for the adapter: whether history is usable, the offset
-// in clip space, and how many frames it holds. A cut, a seek or a change of
-// light starts again from one centred sample.
 static void remember(StageGPU *g, unsigned slot, float *u) {
     History *h = &g->history[slot];
-    float moved = 0;
-    for (int i = 4; i < 7; i++) moved += (u[i]-h->last[i]) * (u[i]-h->last[i]);
-    float elapsed = u[2]-h->last[2];
-    bool same = h->count && u[0]==h->last[0] && u[1]==h->last[1] && u[29]==h->last[29] &&
-        u[46]==h->last[46] && u[47]==h->last[47] &&
-        u[3]==h->last[3] && moved<4 && elapsed<.3f && elapsed>-.3f;
-    if (!same) h->count = 0;
-    unsigned i = h->count%16;
-    u[41] = same;
-    u[42] = i ? (2*halton(i+1,2)-1)/u[0] : 0;
-    u[43] = i ? (2*halton(i+1,3)-1)/u[1] : 0;
-    u[44] = h->count;
-    // Seconds since this view was last drawn, smoothed. It sets how much of
-    // the camera's movement falls within one exposure.
+#ifdef _WIN32
+    LARGE_INTEGER counter, frequency;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&counter);
+    double now = (double)counter.QuadPart / frequency.QuadPart;
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     double now = t.tv_sec+t.tv_nsec*1e-9;
+#endif
     float gap = now-h->drawn;
     h->drawn = now;
-    if (!same || !(gap>.002f && gap<.1f)) gap = h->gap ? h->gap : 1/60.f;
-    h->gap = h->gap ? h->gap+(gap-h->gap)*.1f : gap;
-    u[45] = h->gap;
+    stage_history(u, UNIFORMS, h->last, UNIFORMS, gap);
     float both[2*UNIFORMS];
     memcpy(both, u, UNIFORMS*sizeof(float));
-    memcpy(both+UNIFORMS, same ? h->last : u, UNIFORMS*sizeof(float));
+    memcpy(both+UNIFORMS, u[41] ? h->last : u, UNIFORMS*sizeof(float));
     wgpuQueueWriteBuffer(g->queue, g->uniform, 0, both, sizeof both);
     memcpy(h->last, u, UNIFORMS*sizeof(float));
     h->current = !h->current;
-    h->count++;
 }
 
 static WGPUBindGroup bindings(StageGPU *g, Pipeline *p, unsigned slot, Image *output, unsigned n, const float *list) {
@@ -353,15 +340,17 @@ static void dispatch(WGPUCommandEncoder e, Pipeline *p, WGPUBindGroup bg, unsign
     wgpuComputePassEncoderRelease(pass);
 }
 
-static WGPURenderPassEncoder begin_draw(WGPUCommandEncoder e, Image *color, Image *depth, unsigned flags) {
+static WGPURenderPassEncoder begin_draw(WGPUCommandEncoder e, Image *color, Image *depth, Image *motion, unsigned flags) {
     WGPURenderPassColorAttachment c = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     c.view = color->view;
     c.loadOp = (flags&1) ? WGPULoadOp_Load : WGPULoadOp_Clear;
     c.storeOp = WGPUStoreOp_Store;
     c.clearValue.a = flags&2 ? 0 : 1;
     WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-    d.colorAttachments = &c;
-    d.colorAttachmentCount = 1;
+    WGPURenderPassColorAttachment colors[] = {c,c};
+    if (motion) colors[1].view = motion->view;
+    d.colorAttachments = colors;
+    d.colorAttachmentCount = motion ? 2 : 1;
     WGPURenderPassDepthStencilAttachment z = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
     if (depth) {
         z.view = depth->view;
@@ -388,31 +377,26 @@ static void draw(WGPURenderPassEncoder pass, Pipeline *p, WGPUBindGroup bg, unsi
     }
 }
 
-// Warm the pipeline and the actual audience targets before the first tick.
-// No presentation time advances and the synthetic view never enters history.
-bool stage_gpu_prepare(StageGPU *g, unsigned w, unsigned h) {
-    const float view[] = {0,1,-8,3,7,42,4,1,-20,0,4.6,5,.6,1,0};
-    bool ok = stage_gpu_render(g,0,1,w,h,view,sizeof view/sizeof *view) != NULL;
-    g->history[0].count = 0;
-    return ok;
-}
+static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, float quality,
+                          float density, const float *args, unsigned count);
+#include "scene.inc"
 
 static bool upload(StageGPU *g, const uint32_t h[6], const unsigned char *bytes);
 
 // Procedural meshes have a fixed topology but no asset file.
-static bool indices(StageGPU *g, unsigned slot) {
+static bool indices(StageGPU *g, unsigned slot, unsigned w, unsigned h, unsigned copies) {
     if (slot >= SLOTS) return false;
     if (g->index_count[slot]) return true;
     uint32_t data[3072];
-    unsigned n = stage_indices(slot, data, sizeof data / sizeof *data);
+    unsigned n = stage_indices(w,h,copies, data, sizeof data / sizeof *data);
     return n && upload(g, (uint32_t[]){slot,4,0,0,0,n*4}, (const unsigned char *)data);
 }
 
-WGPUTexture stage_gpu_render(StageGPU *g, unsigned slot, unsigned kind, unsigned w, unsigned h,
+static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, float quality, float density,
                              const float *args, unsigned count) {
     if (!g || g->failed || slot >= VIEWS) return NULL;
     float plan[2048];
-    unsigned size = stage_plan(kind, w, h, args, count, plan, 2048);
+    unsigned size = stage_plan(w, h, quality, density, args, count, plan, 2048);
     if (size <= UNIFORMS || size > 2048) return NULL;
     wgpuDevicePoll(g->device, false, NULL);
     Image *set = w*h <= 960*540 ? g->small : g->full;
@@ -420,7 +404,18 @@ WGPUTexture stage_gpu_render(StageGPU *g, unsigned slot, unsigned kind, unsigned
         g->images = set;
         g->epoch++;
     }
-    if (kind == 1) {
+    if (g->scene) {
+        // Optional probe textures have fixed bindings even for analytic skies.
+        if (plan[29] >= 0 && (!g->assets[12].texture || plan[29] >= g->assets[56].height/32)) {
+            fprintf(stderr,"stage: missing HDR probe %g in the deck's gpu/assets.stagepack\n",plan[29]);
+            return NULL;
+        }
+        const unsigned probes[] = {12,56};
+        for (unsigned n=0; n<2; n++) {
+            unsigned i=probes[n];
+            if (g->assets[i].texture) continue;
+            if (!target(g,&g->images[i],2,1,1)) return NULL;
+        }
         unsigned taps = plan[30];
         if (taps > 8 || !g->filters[taps]) return NULL;
         if (g->ground != g->filters[taps]) {
@@ -443,6 +438,11 @@ WGPUTexture stage_gpu_render(StageGPU *g, unsigned slot, unsigned kind, unsigned
             end_draw(pass);
             pass = NULL;
         }
+        if (op == 4) {
+            if (!indices(g,id,a[2],a[3],a[4])) goto fail;
+            j += 5;
+            continue;
+        }
         if (op == 1) {
             if (id >= SLOTS || g->assets[id].texture || !target(g, image(g,slot,id), a[2], a[3], a[4])) goto fail;
             // The other half of the pair is read before it is ever written.
@@ -456,11 +456,11 @@ WGPUTexture stage_gpu_render(StageGPU *g, unsigned slot, unsigned kind, unsigned
         unsigned dst = a[2], z = compute ? 0 : (unsigned)a[3], n = a[header-1];
         if (dst >= SLOTS || z >= SLOTS || n > SLOTS || n > size-j-header) goto fail;
         Image *color = image(g, slot, dst);
-        if (!pipeline(g, id, compute, color, z != 0, !compute && ((unsigned)a[4] & 16))) goto fail;
+        if (!pipeline(g, id, compute, color, z != 0, !compute && ((unsigned)a[4] & 16), dst==5 && g->scene)) goto fail;
         Pipeline *p = &g->pipes[id];
         bool indexed = !compute && ((unsigned)a[4] & 8);
         unsigned arg = a[5];
-        if (indexed && !indices(g, arg)) goto fail;
+        if (indexed && (arg >= SLOTS || !g->index_count[arg])) goto fail;
         WGPUBindGroup bg = bindings(g, p, slot, color, n, a+header);
         if (!bg) goto fail;
         if (compute) dispatch(e, p, bg, a[3], a[4]);
@@ -468,10 +468,14 @@ WGPUTexture stage_gpu_render(StageGPU *g, unsigned slot, unsigned kind, unsigned
             if (!pass) {
                 active_color = dst;
                 active_depth = z;
-                pass = begin_draw(e, color, z ? &g->images[z] : NULL, a[4]);
+                pass = begin_draw(e, color, z ? &g->images[z] : NULL, dst==5 && g->scene ? &g->images[86] : NULL, a[4]);
                 if (!pass) goto fail;
             }
-            draw(pass, p, bg, indexed ? g->index_count[arg] : arg, a[6], indexed ? g->storage[arg] : NULL);
+            if ((unsigned)a[4]&32) {
+                wgpuRenderPassEncoderSetPipeline(pass,p->draw);
+                wgpuRenderPassEncoderSetBindGroup(pass,0,bg,0,NULL);
+                if (!g->scene || !draw_objects(g->scene,pass,p,id)) goto fail;
+            } else draw(pass, p, bg, indexed ? g->index_count[arg] : arg, a[6], indexed ? g->storage[arg] : NULL);
         }
         if (g->failed) goto fail;
         j += header+n;
@@ -506,6 +510,8 @@ static bool upload(StageGPU *g, const uint32_t h[6], const unsigned char *bytes)
     }
     if ((kind!=1 && kind!=2 && kind!=5) || w>8192 || height>8192 || !w || !height || !levels || levels>14) return false;
     Image *img = &g->assets[slot];
+    img->height=height;
+    img->width=w;
     WGPUTextureDescriptor d = WGPU_TEXTURE_DESCRIPTOR_INIT;
     d.size = (WGPUExtent3D){w,height,1};
     d.format = kind==1 ? WGPUTextureFormat_RGBA8Unorm : kind==5 ? WGPUTextureFormat_RGB9E5Ufloat : WGPUTextureFormat_RGBA16Float;
@@ -552,4 +558,9 @@ bool stage_gpu_load(StageGPU *g, const void *data, size_t size) {
     }
     free(buf);
     return ok;
+}
+
+
+WGPUTexture stage_gpu_probe(StageGPU *g, unsigned w, unsigned h, float value) {
+    return render(g,0,w,h,1,1,&value,1);
 }

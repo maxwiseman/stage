@@ -19,13 +19,12 @@ const SWAY: f32 = 5.0
 fn winding(z: f32) -> f32 { sin(z / WAVE * stage.TAU) * SWAY }
 fn heading(z: f32) -> f32 { std.f32.atan2(cos(z / WAVE * stage.TAU) * SWAY * stage.TAU / WAVE, 1.0) }
 
-/// The truck pose submitted alongside the Avian result we will read next frame.
+/// The truck pose submitted alongside the physics result we will read next frame.
 @derive(Copy) @repr(C)
 pub struct HookStep {
     pub truck: Pose = Pose {}
     pub dt: f32 = 0.0
     pub shift: f32 = 0.0
-    pub yaw_rate: f32 = 0.0
 }
 
 fn hook_tick(mut st: State, in: stage.Input, begin: bool) {
@@ -42,13 +41,7 @@ fn hook_tick(mut st: State, in: stage.Input, begin: bool) {
             h.z = h.truck.z
             h.gone += h.truck.speed * step.dt
         }
-        let facing = stage.Spring { x: h.duck.yaw, v: step.yaw_rate }
         read_rider(mut h.duck, m, BED_Y)
-        // A rail can redirect the velocity instantly. Ease only the toy's
-        // visual heading, leaving the collision response intact.
-        facing.to(h.duck.yaw, 0.34, 0.0, step.dt)
-        h.duck.yaw = facing.x
-        st.hook_step.yaw_rate = facing.v
     }
     // Wrap once the flight ends. Shift the live world by the same amount
     // before driving again so the tailgate never collides with a stale pose.

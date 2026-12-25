@@ -20,7 +20,7 @@ try {
       const [w,h,v] = i === 1 ? [320,192,0.25] : [256,144,0.75];
       const reference = new Uint8Array(await read("native-" + i + ".bgra"));
       const buffer = device.createBuffer({size:w*h*4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-      gpu.render(0,w,h,[v]);
+      gpu.probe(w,h,v);
       const e = device.createCommandEncoder();
       e.copyTextureToBuffer({texture:gpu.context.getCurrentTexture()},{buffer,bytesPerRow:w*4},[w,h]);
       device.queue.submit([e.finish()]);

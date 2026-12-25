@@ -9,28 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  web-engine:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build the shared browser engine
-        run: |
-          rustup target add wasm32-unknown-unknown
-          tool=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
-          curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$tool.tar.gz" -o bindgen.tar.gz
-          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  bindgen.tar.gz" | sha256sum -c -
-          tar -xzf bindgen.tar.gz
-          PATH="$PWD/$tool:$PATH" PYTHONPATH=tools python3 -c 'import web; web.engine()'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-engine
-          path: .stage/distribution/engine*
-          if-no-files-found: error
-
   package:
-    needs: web-engine
     strategy:
       fail-fast: false
       matrix:
@@ -55,10 +34,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-engine
-          path: .stage/distribution
       - name: Install Blood 0.0.22
         shell: python
         env:
@@ -106,7 +81,7 @@ jobs:
               tar -xzf .stage/dist/*.tar.gz -C smoke
               cli=./stage-macos-arm64/stage
               smoke/stage-macos-arm64/stage check decks/inertia
-              python -c 'import ctypes; ctypes.CDLL("smoke/stage-macos-arm64/libexec/libstage_bevy.dylib").stage_simulate' ;;
+              python -c 'import ctypes; ctypes.CDLL("smoke/stage-macos-arm64/libexec/engine.dylib").stage_simulate; ctypes.CDLL("smoke/stage-macos-arm64/libexec/renderer.dylib").stage_scene_draw' ;;
           esac
           cd smoke
           "$cli" export ../decks/inertia --web --out export

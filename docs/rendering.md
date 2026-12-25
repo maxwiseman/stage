@@ -1,68 +1,68 @@
-# Coast renderer
+# Stage renderer
 
-The coast is an opt-in Stage environment. It runs in the native player on Apple Silicon and in browsers with hardware WebGPU. Windows and Linux need native host integration. Existing scenes and rigid bodies continue to use Bevy and Avian.
+Stage compiles its [Blood engine](../engine/package.blood) independently of decks. Both native and web players send the same SDK commands to it. The host draws 2D layers, controls and text, and the shared engine handles 3D scenes and physics. A 2D deck can use physics without starting WebGPU in the browser.
 
-## Run and verify
+- [Scene preparation](../engine/scene.blood) resolves model parts, cameras, lighting, culling and draw order. The [pass planner](../engine/plan.blood) schedules shadow, ground mask, sky, opaque, lawn, transparent and postprocessing passes. [WGSL](../engine/scene.wgsl) runs unchanged on both devices.
+- [Model preparation](../tools/gpu/models.py) compiles a deck’s GLBs into a content-addressed SGM1 file. It stores geometry, transforms, material factors and embedded PNG or JPEG images. An edit to a GLB rebuilds the pack on the next deck reload.
+- [Physics](../engine/physics.blood) runs once per committed frame. Keep one zeroed `stage_worlds_size()` allocation per live deck. Preserve it on a compatible reload, clear it for a reset and omit previews and measurement retries. Pass the command stream to `stage_simulate` even on an empty frame to retire omitted worlds. Its result is a count of 11-float poses for the next input, up to 32. The solver supports upright boxes and cylinders, rolling spheres, driven surfaces, free particles, gravity and XY rails. Rails use the X radius for contact. Flat faces transmit torque through friction. A moving object’s facing comes from its rotation, while a travel arrow follows velocity.
 
-```sh
-./stage check decks/coast
-./stage shot decks/coast /tmp/wake.png "wait 2, snap /tmp/day.png, go waterline, tap l, tap r, wait 2.65, snap /tmp/sunset.png, go wake, tap l, tap r, wait 3.75"
-STAGE_FRAME_STATS=trace ./stage present decks/coast 2>/tmp/coast.log
-python3 tools/gpu/flybys.py /tmp/coast.log
-./stage web decks/coast
+## Choosing the cost of a scene
+
+Use `g.scene` or `g.scene_card` for every camera. [World](../sdk/scene.blood) defaults to Auto quality, analytic sky lighting, a shadow map for geometry, temporal antialiasing and a neutral display transform. Text and controls are composited after 3D. Enable just the effects that contribute to the picture.
+
+```blood
+let world = stage.World { focus: target, reach: 12.0, crease: 0.8, contact_shadows: true }
+g.scene(g.full(), camera, world) { mut space =>
+    space.ball(target, 1.0, stage.glossy(stage.WHITE))
+}
 ```
 
-Arrows switch cameras while the clock, light, aircraft and quality carry over. C shows controls, P pauses, R replays, L changes the light, F toggles the plane and Q cycles quality. Compare the same time and fixed quality. Keep the audience window visible and let the scene play for at least 20 seconds after its first visible frame. Press R to replay and allow at least six seconds per pass. Close the window and run `tools/gpu/flybys.py` on the trace. It pairs GPU time with actual presentation gaps during seconds 4 to 6 of the scene clock, skipping warmup, pauses and incomplete replays. A zero presentation time indicates an unshown drawable. Offscreen timings exclude the presenter and display.
+| Setting | Work it enables |
+| --- | --- |
+| `crease` and `crease_radius` | Screen-space ambient occlusion accumulated across frames |
+| `contact_shadows` | Short rays toward the sun to shade small gaps |
+| `near_shadows` | A second shadow map around the central third of `reach` |
+| `shafts` and `fog` | Quarter-resolution screen-space light shafts in mist |
+| `bloom` | Three downsampled glare levels, with halation when film is enabled |
+| `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
+| `shutter` | Camera and object motion blur, in seconds of exposure |
+| `Camera.blur` and `Camera.sharp` | Aperture sampling outside the focus distance |
+| `probe` | HDR sky, diffuse irradiance and rough reflections |
 
-## How it fits together
+[History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
-- [Deck](../decks/coast/direct.blood) and [SDK](../sdk/environment.blood) own time and camera. The manifest beside the deck opts in to GPU resources.
-- [Plan](../engine/plan.blood) and [coast](../engine/coast.blood) generate the same pass list for native and Wasm. Each shader ID fixes its pipeline and resource bindings. A fragment stage may read 16 textures at most, and the sand already uses all 16.
-- [Native device](../engine/native/gpu.c) uses wgpu-native and shares a Metal queue and texture with Stage. [Web device](../web/gpu.js) uses browser WebGPU. Both reuse GPU allocations and combine adjacent draws with matching attachments. [Build helper](../tools/gpu/build.py) assembles the shared [shaders](../engine/shaders).
-- [Shore solver](../engine/surf/water.blood) bakes a periodic shallow-water transect with wetting, drying and foam. [Ocean](../engine/shaders/ocean.wgsl) adds directional waves, [breakers](../engine/shaders/breakers.wgsl) that curl over, and an approximate one-way vortex response. The aircraft follows a prescribed path. There is no full flight simulation or three-dimensional fluid solver.
+## Lighting assets
 
-## What makes the picture
+Install NumPy and OpenCV for Python and run `python3 tools/gpu/probes.py sky.hdr --out decks/example/gpu/assets.stagepack` with a 2048 × 1024 floating point panorama. Supply multiple input paths to bake several skies. The tool prints each index, sun vector and horizontal coordinate. Set `World.sun` and `probe: .Some(stage.Probe { index: 0, sun_u: 0.5 })` with the printed values. The brightest point must be the sun. When combining other assets, call `skies` on the same `Pack` before saving it.
 
-- **Light** comes from two measured HDR skies. [light.py](../tools/coast/light.py) takes the sun out of each one and stores the rest as diffuse light and reflections at several roughnesses. [light.wgsl](../engine/shaders/light.wgsl) reads them, and adds distance haze and a low sheet of sea mist.
-- **Shadows** use one texture with two square tiles. The upper one covers the beach at about a centimetre per texel. The lower one follows the camera over 8.5 m of ground at about 4 mm, fine enough for a blade of grass. Every caster is drawn once per tile, and `astray` keeps it out of the other one. Edges soften with the distance to whatever stands in the way. `grounded` in the final pass adds the last few centimetres by walking through the depth picture. Clouds cast drifting shadows on the sea, the headland and the island, and leave the beach in the sun.
-- **Sun shafts** (`fs40`) count the open sky between each pixel and the sun, at a quarter of the picture's size. They can only see what is in the picture, so a tree just out of frame casts none.
-- **Sand** gets its shape from [beach.py](../tools/coast/beach.py): trodden hollows, footprints, pebbles, shell and weed, as heights in metres on a 12.3 m tile (slot 17). `vs6` moves a mesh with cells of about 2 cm near the camera, and `clearing` walks the same heights towards the sun for soft shade. Dry and damp sand are separate layers, mixed by `trampled`.
-- **Relief** in pebbles and shells is walked in ten steps (`sunken`), so near stones hide what is behind them, and each one shades its far side.
-- **Contact** is what sells the beach. Whatever grows or lies on the sand keeps skylight off it (`cover`), sand banks against stones, wet sand darkens and mirrors what stands on it, and the last film of water thins to nothing instead of ending in a line.
-- **Reflections of objects** come from a mirrored pass. Its alpha is `1 + distance / 64`, which lets `mirroredObject` match a ray with a pebble at arm's length or an island. Beach stones are mirrored in the water that lies around them, not at sea level. Each pixel averages the slopes it covers, because one sample turns moving reflections into dots.
-- **Breakers** start as the solver's vertical step. `tools/coast/pack.py` tracks its three fronts through the cycle, `heaped` raises each crest and keeps it clear, and `lip` throws a sheet of water off it on a ballistic path. `stage` runs from 0, where the crest leans, to 1, where the sheet lands and turns to foam. It varies along the shore, so the curl peels. The solver itself knows nothing of the sheet.
-- **Leaves** keep the colour, roughness and veins of their scans. Each sprig gets its own age, inner leaves are shaded by outer ones (`pool`), and only smooth leaves shine (`wax`). The nine bushes beside the camera keep every needle.
-- **Foam** has a fresh layer that rides the breaker and an old one left on the water. `heaps` piles the fresh layer up in rounded lumps, in the mesh and in the light. `lacing` opens the old one into a net. `cs44` follows the water back over a few seconds so the net stretches with the flow. Two nets take turns, so neither is stretched for long. `cs37` looks back over the last seconds, so scrubbing in either direction gives the same foam. [Spray](../engine/shaders/spray.wgsl) is computed from each drop's birth for the same reason.
-- **Film** is in [display.wgsl](../engine/shaders/display.wgsl): camera motion blur, bloom, halation, AgX and a slight split tone. Frames are smoothed over time, so a still needs about 24 repeats to settle. `./stage shot` does this itself.
+## Procedural geometry
 
-Sculpted sand, heaped foam and foam carried by the water follow a separate WebGPU beach study that traces every pixel. Its still picture averages 500 samples, which a moving slide cannot do, so the same ideas are built here from meshes and textures.
+Use regular models, meshes, lights and panels first. For geometry generated on the GPU, the [Coast example](../decks/coast/README.md) adds a [procedural layer](../decks/coast/beach.blood) to a normal scene. Its asset bake and water simulation belong to the example.
 
-The low sun with haze in front of the hills was inspired by Anthropic's open source Low Sun demo. No code or assets were taken from it.
-
-## Working on it
-
-`python3 -B tools/gpu/bindings.py --write` updates the binding lists in `coast.blood` after a shader starts or stops using a resource. `tools/coast/pack.py --draft --out FILE` packs in seconds for local tests. Build the committed pack without `--draft`.
+- Use [GpuLayer](../sdk/render.blood) and submit `Space.procedural` for tiers 0, 1 and 2. Stage picks one. Its 16 values are available as four vectors in `view.data[11..14]`. Advance `World.time` explicitly for animation. The layer can generate indexed grids or use immutable data from a pack.
+- Keep one pipeline layout per shader ID. IDs 4–47 are available except 8, 17, 20, 34–36 and 40. The [planner](../engine/plan.blood) validates target slots. Load the shared color and depth (5 and 6) for opaque draws. Output a `Surface` with linear color and previous minus current world displacement. Use `stationarySurface` for fixed geometry.
+- Call `p.translucent()` to draw a premultiplied layer into 9 after opaque geometry. Load depth from 6. The player owns reconstruction and display. Draw flags are 1 for load, 2 for a transparent clear, 4 to retain depth on a clear and 16 for blending. The mesh helper adds 8 for indexed draws.
+- Run `python3 tools/gpu/bindings.py --write` after changing shader dependencies. Restart native playback after editing WGSL or the pack. Web preview follows both. Test on both devices, since WGSL validation happens when the device creates pipelines.
 
 ## Quality and pacing
 
-Ordinary decks use `stage.Gfx.new(in)`. An optional constant `render_cost` multiplier between 0.5 and 4 estimates how much 3D work a frame will need relative to a typical deck. Coast uses `stage.Gfx.new(in, render_cost: 2.0)`. The SDK writes a short optional header. This seeds the initial setting at a given display size and has no effect on fixed presets, text, controls, physics or captured stills. Native Bevy scenes retain a separate render target scale. Browser Bevy scenes use their existing canvas.
+Ordinary decks use `stage.Gfx.new(in)`. An optional constant `render_cost` multiplier between 0.5 and 4 estimates how much 3D work a frame will need relative to a typical deck. For a heavy scene use `stage.Gfx.new(in, render_cost: 2.0)`. The SDK writes a short optional header. This seeds the initial setting at a given display size and has no effect on fixed presets, text, controls, physics or captured stills.
 
 [Auto](../engine/quality.blood) uses median GPU cost over roughly one-second windows. It discards the first window after setup, waits for sustained pressure before stepping down and requires longer, steadier headroom before stepping up. It remembers unsuccessful upgrades. Native timings include the Metal composite. The browser samples WebGPU timestamps asynchronously when available and uses the queue completion time and frame interval otherwise.
 
-The same [pass planner](../engine/coast.blood) on both platforms separates the shading grid from the output. It renders the sky, sand, reflections, surf and lighting at the chosen density, then reprojects jittered samples into display-sized history. The camera, moving aircraft and newly revealed edges are handled in [display.wgsl](../engine/shaders/display.wgsl). The output shrinks only under sustained severe pressure after reaching 76% shading density. Stills settle over 24 frames. A held live view reuses its picture after 64 identical frames and does not influence Auto.
+The same [pass planner](../engine/plan.blood) on both platforms separates the shading grid from the output. It renders geometry and lighting at the chosen density, then reprojects jittered samples into display-sized history. The camera, moving meshes and newly revealed edges are handled in [display.wgsl](../engine/shaders/display.wgsl). The output shrinks only under sustained severe pressure after reaching 76% shading density. Stills settle over 24 frames. After 64 identical frames a live first view can reuse its picture. This requires a directly presented canvas in the browser. A scene with a panel always updates because its contents can change independently of the camera.
 
 Fixed presets keep their mesh, shadow and lighting settings. On large displays Low targets 2.10 million shading samples per frame and Medium targets 3.15 million, with a 76% minimum per axis. Neither reduces the final output size. High shades every output pixel, as do all presets at 1920 × 1080 and all offscreen captures. In a trace, compare the `shaded` and `output` sizes separately.
 
-Live environments aim for 60 frames per second. On macOS the Metal presentation schedule and the display link use the same cadence. Low Power Mode or serious thermal pressure requests 30 fps, with a cooldown to prevent rapid changes. A fully covered pair of Stage windows skips drawing. Keep at least one visible when profiling.
+Live scenes aim for 60 frames per second. On macOS the Metal presentation schedule and the display link use the same cadence. Low Power Mode or serious thermal pressure requests 30 fps, with a cooldown to prevent rapid changes. A fully covered pair of Stage windows skips drawing. Keep at least one visible when profiling.
 
-The terrain and sea use indexed patches, with conservative GPU culling. Fixed index buffers are shared across frames. Close vegetation keeps its fine shadow map at presentation sizes even on Low. The coast always draws to at least 3,200 m, whatever the camera's `far` says.
+## Native host integration
 
-## Known limits
+The [C interface](../engine/native/gpu.h) has no AppKit dependency. On the target machine run `python tools/gpu/build.py engine` to generate the Blood library, `engine.h` and shader files in `.stage/gpu`. Compile [gpu.c](../engine/native/gpu.c) as C11 with those headers, wgpu-native v27.0.4.1 and zlib, and link the engine. The Mac-only [bridge](../engine/native/bridge.c) exposes Metal objects to AppKit. A Windows host can use the WebGPU device, queue and textures directly. The WinUI 3 adapter and native Windows packaging still need integration and testing.
 
-The clouds in the sky stand still, though their shadows drift, and the two do not line up. The curl is a sheet laid over a height field, so it has no enclosed tube and does not show in reflections. Fine foam and grass still soften while the camera flies quickly. The aircraft follows a set path.
+1. Append the deck’s `gpu/*.wgsl` files to `stage.wgsl` in filename order. Call `stage_gpu_create` with the result. If `gpu/assets.stagepack` exists, pass its bytes to `stage_gpu_load` before drawing. The instance, adapter, device and queue accessors return borrowed handles. Use them to configure the host surface on the same device.
+2. Create a `StageScene` per deck with its SGM1 bytes or a zero-length pack. In the image decode callback, pass straight sRGB RGBA8 pixels, the provided key and sampler flags to `stage_scene_image`.
+3. Register SDK meshes with `stage_scene_mesh`. For panels, pass null pixels and paint into the returned BGRA8 sRGB texture before the draw, or supply RGBA8 pixels. For solid type, resubmit each label mesh with a distinct key of −1,000,000 or lower and supply those keys in text-command order. The renderer retires unused labels.
+4. Pass the resolved quality tier (0, 1 or 2) and shading density (0.5–1) to `stage_scene_draw`, followed by the 63-float scene payload and nested commands up to the scene end, plus the frame’s string buffer. Give each simultaneous view its own output slot (0–127). Composite the borrowed BGRA8 texture before reusing the slot. Release scenes before freeing the GPU.
 
-## Asset inputs
-
-Playback uses one packed file, `engine/assets/coast.stagepack`. Git ignores it and the `decks/coast` deck, because the pack is over GitHub’s 100 MiB limit. A fresh clone has the renderer and the tools but not the beach: build the pack as below and copy the deck from a machine that has it. Shader edits need no asset bake. Rebuild geometry or materials with `python3 -B tools/coast/pack.py` on macOS with Blood, Python 3.12, NumPy 2.5.5, opencv-python-headless 5.1.0.95 and meshoptimizer 0.2.30a0. Source files are cached in `.stage/sources` and checked against [SHA-256 pins](../tools/coast/sources.json).
-
-Sky, material and scan inputs are [CC0 from Poly Haven](https://polyhaven.com/license). The two skies are [Kloofendal](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest and [Wasteland Clouds](https://polyhaven.com/a/wasteland_clouds_puresky) by Jarod Guest and Sergej Majboroda. Sand materials include [Sand 03](https://polyhaven.com/a/sand_03) by Charlotte Baglioni and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02) by Dimitrios Savva. Rob Tuytel provided the other coastal and aerial materials and rock scans, with Rico Cilliers contributing scan cleanup and grass modeling. Plants include Rico Cilliers’ Shrub 04, James Ray Cock and Jenelle van Heerden’s Wild Rooibos Bush, and Amal Kumar’s Periwinkle Plant.
+Run `./tools/check-renderer.sh` on macOS for panel, model, camera and slide checks. `./tools/check-physics.sh` exercises the seven physics examples in WebAssembly. `./tools/portability/check.sh` compares native and WebAssembly outputs. For browser pixels use `./stage web decks/inertia` on localhost in a hardware WebGPU browser.

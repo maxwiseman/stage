@@ -129,8 +129,8 @@ fn blade(f: Leaf) -> vec4f {
     let open = min(length(f.normal),1.0);
     return leafLight(f.world,f.tint,normalize(f.normal),open,.46,visibility(f.world,UP),1.0);
 }
-@fragment fn fs10(f: Leaf) -> @location(0) vec4f {return blade(f);}
-@fragment fn fs11(f: Leaf) -> @location(0) vec4f {return blade(f);}
+@fragment fn fs10(f: Leaf) -> Surface {return stationarySurface(blade(f));}
+@fragment fn fs11(f: Leaf) -> Surface {return stationarySurface(blade(f));}
 
 @group(0) @binding(48) var<storage,read> herbs:array<Vertex>;
 @group(0) @binding(49) var<storage,read> herbPlacements:array<Placement>;
@@ -163,7 +163,7 @@ fn shrub(i:u32) -> Scanned {
     return 1.0;
 }
 @vertex fn vs32(@builtin(vertex_index) i:u32) -> Scanned {return shrub(i);}
-@fragment fn fs32(f:Scanned) -> @location(0) vec4f {
+@fragment fn fs32(f:Scanned) -> Surface {
     let leaf = textureSample(herbColor,linearClamp,f.uv);
     let data = textureSample(herbDetail,linearClamp,f.uv);
     let patches = textureSample(noise,tile,f.p.xz*.091);
@@ -193,5 +193,5 @@ fn shrub(i:u32) -> Scanned {
     // The scan knows how matte each leaf is. Only smooth ones may shine.
     let rough = clamp(data.z+.10*(sprig.r-.5),.42,.95);
     let wax = mix(1.0,.22,smoothstep(.45,.78,rough));
-    return leafLight(f.p,pigment,n,open,rough,visibility(f.p,UP),wax);
+    return stationarySurface(leafLight(f.p,pigment,n,open,rough,visibility(f.p,UP),wax));
 }

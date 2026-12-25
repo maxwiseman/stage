@@ -35,7 +35,7 @@ async function run(name, hz = 30) {
   function pose(key) {
     for (let i = 0; i < deck.count * 11; i += 11)
       if (deck.bodies[i] === id(key)) return deck.bodies.slice(i + 1, i + 11);
-    assert.fail(`No Avian pose for ${name} / ${key}`);
+    assert.fail(`No pose for ${name} / ${key}`);
   }
   frame();
   return { go, wait, use, pose, val };
@@ -207,3 +207,17 @@ for (const key of ["ray", "paths"]) {
 console.log("Lensing passed");
 await kinematics();
 for (const hz of [30, 120]) await circular(hz);
+
+const jars = await run("respiration");
+jars.go("tally");
+for (let pour = 0; pour < 2; pour++) {
+  if (pour) jars.use("pour");
+  jars.wait(5);
+  for (let i = 0; i < 30; i++) {
+    const [x, y, z] = jars.pose("bead " + i);
+    const center = i < 2 ? -3.5 : i < 4 ? 0 : 3.5;
+    assert(Math.abs(x-center) < 0.84 && y >= 0.19 && y < 3 && Math.abs(z) < 0.03,
+      `Bead ${i} outside its jar at ${x}, ${y}, ${z}`);
+  }
+}
+console.log("Respiration passed");

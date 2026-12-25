@@ -1,0 +1,75 @@
+namespace stage
+
+/// Auto follows the frame budget. Fixed settings are useful for comparisons.
+/// On dense displays live Low and Medium use a fixed shading budget and
+/// reconstruct at display resolution. High and stills shade every pixel.
+/// Text and controls always render at the native resolution.
+@derive(Copy)
+pub enum Quality { Auto, Low, Medium, High }
+
+/// A baked HDR probe in gpu/assets.stagepack. The baker prints the
+/// corresponding World.sun vector and horizontal position of its disk.
+@derive(Copy)
+pub struct Probe {
+    pub index: u32 = 0
+    pub sun_u: f32 = 0.5
+    pub sky_gain: f32 = 1.0
+    pub reflection_gain: f32 = 1.0
+}
+
+/// Optional geometry in gpu/*.wgsl. Draw into the shared HDR color (5)
+/// and depth (6), or use private targets. A zero target dimension means
+/// half the corresponding shading dimension (for reflected views).
+pub struct GpuLayer {
+    split: Option<u64> = .None
+    words: Vec<f32> = []
+}
+
+pub fn GpuLayer.target(mut p: GpuLayer, slot: u32, format: u32, w: u32, h: u32) {
+    p.words.push(1.0)
+    p.words.push(slot.to_f32())
+    p.words.push(format.to_f32())
+    p.words.push(w.to_f32())
+    p.words.push(h.to_f32())
+}
+
+/// In WGSL, binding 0 is the view uniform, 1 is a filtering sampler, and 2 is
+/// the compute destination. Remaining resources use their slot as binding.
+priv fn GpuLayer.bind(mut p: GpuLayer, entries: [u32]) {
+    p.words.push(entries.len().to_f32())
+    for i in entries { p.words.push(i.to_f32()) }
+}
+pub fn GpuLayer.compute(mut p: GpuLayer, kernel: u32, slot: u32, x: u32, y: u32, entries: [u32]) {
+    p.words.push(2.0)
+    p.words.push(kernel.to_f32())
+    p.words.push(slot.to_f32())
+    p.words.push(x.to_f32())
+    p.words.push(y.to_f32())
+    p.bind(entries)
+}
+
+pub fn GpuLayer.draw(mut p: GpuLayer, shader: u32, color: u32, depth: u32, load: u32, vertices: u32, instances: u32, entries: [u32]) {
+    p.words.push(3.0)
+    p.words.push(shader.to_f32())
+    p.words.push(color.to_f32())
+    p.words.push(depth.to_f32())
+    p.words.push(load.to_f32())
+    p.words.push(vertices.to_f32())
+    p.words.push(instances.to_f32())
+    p.bind(entries)
+}
+
+/// Indexed draws use the index buffer's actual length, so replacing an
+/// asset never requires hardcoding its triangle count in a presentation.
+pub fn GpuLayer.mesh(mut p: GpuLayer, shader: u32, color: u32, depth: u32, load: u32, indices: u32, instances: u32, entries: [u32]) {
+    p.draw(shader, color, depth, load + 8, indices, instances, entries)
+}
+
+
+/// An immutable indexed grid. Use a different slot for each topology.
+pub fn GpuLayer.grid(mut p: GpuLayer, slot: u32, w: u32, h: u32, copies: u32) {
+    for v in [4u32,slot,w,h,copies] { p.words.push(v.to_f32()) }
+}
+/// Subsequent passes see the completed opaque scene and write premultiplied
+/// color to the shared translucent layer (9) against the scene depth (6).
+pub fn GpuLayer.translucent(mut p: GpuLayer) { p.split = .Some(p.words.len()) }

@@ -170,6 +170,6 @@ fn push_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
     let kick = stage.v3(0.0, 0.0, SHOVE * dt)
     let grip: f32 = if dt > 0.0 { 0.0 } else { ICE_GRIP }
     let _ = g.body("ice", stage.v3(0.0, -0.5, 10.0), kind: .Fixed, size: stage.v3(9.0, 1.0, 36.0), friction: grip)
-    let _ = g.body("rubber", stage.v3(LANE, 0.5, 0.0), friction: grip, impulse: kick, lock_rotation: true)
-    let _ = g.body("gold", stage.v3(0.0 - LANE, 0.5, 0.0), mass: p.heavy, friction: grip, impulse: kick, lock_rotation: true)
+    let _ = g.body("rubber", stage.v3(LANE, 0.5, 0.0), friction: grip, impulse: kick)
+    let _ = g.body("gold", stage.v3(0.0 - LANE, 0.5, 0.0), mass: p.heavy, friction: grip, impulse: kick)
 }

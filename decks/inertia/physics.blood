@@ -1,4 +1,4 @@
-/// Avian resolves the truck's contact with Duck in world coordinates.
+/// Stage resolves the truck's contact with Duck in world coordinates.
 /// The deck supplies the driven route, the controls and the camera.
 namespace inertia
 
@@ -42,14 +42,8 @@ pub fn place_on(t: Pose, lx: f32, y: f32, lz: f32) -> Rider {
 @derive(Copy)
 pub struct Deck { pub y: f32, pub half: f32, pub back: f32, pub front: f32, pub grip: f32, pub sides: bool }
 
-/// A sliding sphere keeps the support point at the centre of the toy's base.
-/// Rotation is locked so friction slides the toy rather than rolling it.
+/// Flat contact patch under the toy. Friction can turn it on the bed.
 const FOOT: f32 = 0.35
-
-fn facing(mut r: Rider) {
-    // A small resting contact must not spin the model as it settles.
-    if std.f32.hypot(r.vx, r.vz) > 0.15 { r.yaw = std.f32.atan2(r.vx, r.vz) }
-}
 
 fn read_rider(mut r: Rider, m: stage.Motion, top: f32) {
     r.x = m.at.x
@@ -59,7 +53,8 @@ fn read_rider(mut r: Rider, m: stage.Motion, top: f32) {
     r.vy = m.velocity.y
     r.vz = m.velocity.z
     if r.y < top - 0.02 { r.off = true }
-    facing(mut r)
+    let delta = m.yaw() - r.yaw
+    r.yaw += std.f32.atan2(sin(delta), cos(delta))
 }
 
 priv fn surface(mut g: stage.Gfx, key: str, truck: Pose, x: f32, y: f32, z: f32, size: math.Vec3, grip: f32) {
@@ -67,7 +62,7 @@ priv fn surface(mut g: stage.Gfx, key: str, truck: Pose, x: f32, y: f32, z: f32,
     let _ = g.body(key, stage.v3(p.x, p.y, p.z), kind: .Driven, size: size, yaw: truck.yaw, friction: grip)
 }
 
-/// Avian resolves contact with the moving bed, the rails and the ground.
+/// Stage resolves contact with the moving bed, the rails and the ground.
 /// The truck follows the route (or player input). Duck receives no steering.
 fn vehicle(mut g: stage.Gfx, name: str, truck: Pose, r: Rider, bed: Deck) {
     let z = (bed.front + bed.back) * 0.5
@@ -82,24 +77,23 @@ fn vehicle(mut g: stage.Gfx, name: str, truck: Pose, r: Rider, bed: Deck) {
             surface(mut g, "$name/end/$i", truck, 0.0, bed.y + 0.36, z + side * (l * 0.5 + 0.05), stage.v3(w * 2.0, 0.8, 0.1), 0.0)
         }
     } else {
-        // Avian averages the two coefficients. Keep the effective ground
+        // Stage averages the two coefficients. Keep the effective ground
         // grip at 0.5 even when a presenter changes the roof material.
         let _ = g.body("$name/ground", stage.v3(truck.x, -0.5, truck.z), kind: .Fixed, size: stage.v3(600.0, 1.0, 600.0), friction: 1.0 - bed.grip, bounce: 0.35)
     }
-    let _ = g.body(name, stage.v3(r.x, r.y + FOOT, r.z), radius: FOOT, velocity: stage.v3(r.vx, r.vy, r.vz), friction: bed.grip, bounce: 0.35, lock_rotation: true)
+    let _ = g.body(name, stage.v3(r.x, r.y + FOOT, r.z), radius: FOOT, height: 2.0 * FOOT, yaw: r.yaw, velocity: stage.v3(r.vx, r.vy, r.vz), friction: bed.grip, bounce: 0.35)
 }
 
-test "Duck faces its ground velocity and holds that heading at rest" {
+test "Duck follows its physical orientation independently of linear velocity" {
     let r = Rider { yaw: 1.5 }
-    let m = stage.Motion { at: stage.v3(1.0, FOOT + BED_Y, 5.0), velocity: stage.v3(-3.0, 0.0, 4.0) }
+    let m = stage.Motion { at: stage.v3(1.0, FOOT + BED_Y, 5.0), velocity: stage.v3(-3.0, 0.0, 4.0), rotation: math.Quat.from_rotation_y(0.45) }
     read_rider(mut r, m, BED_Y)
-    assert std.f32.abs(sin(r.yaw) + 0.6) < 0.001
-    assert std.f32.abs(cos(r.yaw) - 0.8) < 0.001
+    assert std.f32.abs(r.yaw - 0.45) < 0.001
     let angle = r.yaw
     m.velocity = stage.v3(0.001, -3.0, 0.0)
     m.at.y = FOOT
     read_rider(mut r, m, BED_Y)
-    assert r.off && r.y == 0.0 && r.yaw == angle
+    assert r.off && r.y == 0.0 && std.f32.abs(r.yaw - angle) < 0.0001
 }
 
 test "braking keeps one playback rate on the roof and through impact" {

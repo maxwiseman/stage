@@ -1,1 +1,1 @@
-Workspace { members: ["sdk", "host", "engine", "engine/surf", "decks/*"], toolchain: "0.0.22" }
+Workspace { members: ["sdk", "host", "engine", "tools/coast/surf", "decks/*"], toolchain: "0.0.22" }

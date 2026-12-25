@@ -1,4 +1,4 @@
-/// Persistent rigid bodies for hosts running Avian. Distances are metres and masses are kg.
+/// Persistent rigid bodies for the Stage engine. Distances are metres and masses are kg.
 namespace stage
 
 @derive(Copy) @repr(C)
@@ -13,6 +13,7 @@ pub struct Motion {
 @derive(Copy)
 pub enum Kind { Dynamic, Fixed, Kinematic, Driven, Free }
 
+/// Spheres can roll. Boxes and cylinders stay upright and rotate about +Y.
 pub struct Body {
     pub kind: Kind = .Dynamic
     /// A positive radius selects a sphere. Otherwise use a box with these full dimensions.
@@ -63,7 +64,7 @@ pub struct Simulation {
     pub sample: str = ""
 }
 
-/// Begin an isolated Avian world step. A deck can overlap two scenes with
+/// Begin an isolated physics world step. A deck can overlap two scenes with
 /// independent clocks, or submit consecutive steps to record a scrubber.
 /// Times are in seconds, capped at 0.1 per step. Omitted worlds retire.
 /// Body keys and sample names in the returned poses must be unique across worlds.
@@ -74,17 +75,13 @@ pub fn Gfx.simulation(mut g: Gfx, key: str, dt: f32, p: Simulation = Simulation 
     let id = stage.wire.id(key).to_f32()
     let reset: f32 = if p.reset { 1.0 } else { 0.0 }
     let d = p.shift
-    if d == math.Vec3.ZERO {
-        emit(mut g, stage.wire.SIMULATION, [id, dt, reset, record, sample])
-    } else {
-        emit(mut g, stage.wire.SIMULATION, [id, dt, reset, record, sample, d.x, d.y, d.z])
-    }
+    emit(mut g, stage.wire.SIMULATION, [id, dt, reset, record, sample, d.x, d.y, d.z])
 }
 
 /// Declare once per simulation step, outside camera passes. A missing key retires that
 /// body. Up to 32 distinct keys. The returned pose is from the previous step.
 /// Previews and hosts without physics return the initial pose. Stage includes
-/// Avian for every deck on both macOS and the web.
+/// the same Blood solver for every deck on both macOS and the web.
 pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Motion {
     let id = stage.wire.id(key).to_f32()
     let first = Motion { id, at: start, velocity: p.velocity, rotation: math.Quat.from_rotation_y(p.yaw) }
@@ -98,17 +95,13 @@ pub fn Gfx.body(mut g: Gfx, key: str, start: math.Vec3, p: Body = Body {}) -> Mo
         if p.radius > 0.0 { p.radius } else { p.size.x }, if p.height > 0.0 && p.radius > 0.0 { p.height } else { p.size.y }, p.size.z,
         start.x, start.y, start.z, v.x, v.y, v.z, p.mass, p.friction, p.bounce, p.gravity,
         if p.reset { 1.0 } else { 0.0 }, k.x, k.y, k.z, f.x, f.y, f.z, p.yaw, p.spin, p.attraction]
-    // Keep existing presentations compatible with a running player during reload.
-    if p.spin == 0.0 && p.attraction == 0.0 {
-        emit(mut g, stage.wire.BODY, args[0..24])
-    } else {
-        emit(mut g, stage.wire.BODY, args)
-    }
+    emit(mut g, stage.wire.BODY, args)
     if p.reset { first } else { g.in.motion(key) ?? first }
 }
 
 /// One fixed, frictionless surface per simulation. Supply 2 to 2048 edge points
 /// in the XY plane, in order from right to left for a floor. Extends to z = ±1.
+/// Contact uses the body’s X radius, so use a sphere for accurate rolling profiles.
 pub fn Gfx.rail(mut g: Gfx, points: [math.Vec2]) {
     if g.in.physics == 0 || g.in.preview() || points.len() < 2 || points.len() > 2048 { return }
     g.words.push(stage.wire.RAIL)
@@ -119,13 +112,13 @@ pub fn Gfx.rail(mut g: Gfx, points: [math.Vec2]) {
     }
 }
 
-/// Rotation of a motor around its upright axle, in radians from 0 to 2π.
+/// Rotation of a body around its upright axis, in radians from 0 to 2π.
 pub fn Motion.yaw(p: Motion) -> f32 {
     let facing = p.rotation.mul_vec3(math.Vec3.Z)
     std.f32.rem_euclid(std.f32.atan2(facing.x, facing.z), stage.TAU)
 }
 
-/// A seekable, unconstrained Avian particle. Keep one per independent clock in
+/// A seekable, unconstrained particle. Keep one per independent clock in
 /// deck state. Call sample during tick, then submit once outside camera passes.
 /// For contact, impulses or variable forces, use simulation and body directly.
 @derive(Copy) @repr(C)
@@ -170,7 +163,7 @@ pub fn Trajectory.submit(p: Trajectory, mut g: Gfx, key: str) {
     let _ = g.body(key, p.at, kind: .Free, velocity: p.velocity, force: p.acceleration, gravity: 0.0, reset: p.dt < 0.0)
 }
 
-test "a playing trajectory uses Avian samples and a seek ignores stale poses" {
+test "a playing trajectory uses physics samples and a seek ignores stale poses" {
     let p = Trajectory {}
     let input = Input { physics: 1, n_body: 1 }
     input.bodies[0] = Motion { id: stage.wire.id("probe").to_f32(), at: v3(7.0, 0.0, 0.0), velocity: math.Vec3.X }

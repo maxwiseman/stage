@@ -1,0 +1,52 @@
+namespace coast
+
+fn replay(mut s: State) {
+    s.time = 3.44
+    s.pass_at = 5.0
+    s.paused = false
+}
+
+fn advance(mut s: State, in: stage.Input) {
+    if in.hit(.Letter('c')) || (in.pressed != 0 && (!s.controls || in.py < 884.0)) { s.controls = !s.controls }
+    if in.hit(.Letter('p')) { s.paused = !s.paused }
+    if in.hit(.Letter('r')) { replay(mut s) }
+    if in.hit(.Letter('l')) { s.evening = !s.evening }
+    if in.hit(.Letter('f')) { s.plane = !s.plane }
+    if in.hit(.Letter('q')) { s.quality = (s.quality + 1) % 4 }
+    if !s.paused {
+        // Slow the whole world for the pass. Keep the sea running between flights.
+        let u = std.f32.abs(s.time - s.pass_at)
+        s.time += in.dt * stage.mix(0.48, 1.0, stage.span(u, 1.6, 1.4))
+        if s.time - s.pass_at > 11.0 { s.pass_at += 16.0 }
+    }
+}
+
+/// A slide is only a place to stand. The clock, light, aircraft and quality
+/// belong to the presenter and carry over. Previews cut straight to the
+/// decisive moment. Interruptions start from the camera actually on screen,
+/// even in the middle of another flight.
+fn view_coast(mut s: State, mut g: stage.Gfx, shot: stage.Camera, moment: f32) {
+    let preview = g.in.preview()
+    let u = if preview { 1.0 } else { stage.ease_in_out(s.nav.progress(1.4)) }
+    s.actual = s.start.mix(shot,u)
+    if u >= 1.0 { s.nav.arrive() }
+    let q: stage.Quality = match s.quality { 1 => .Low, 2 => .Medium, 3 => .High, _ => .Auto }
+    let time = if preview { moment } else { s.time }
+    let pass = if preview { 5.0 } else { s.pass_at }
+    let azimuth = if s.evening { 1.22 } else { -2.48 }
+    let altitude = if s.evening { 0.135 } else { 0.8376 }
+    let sun = stage.v3(std.f32.sin(azimuth)*std.f32.cos(altitude),std.f32.sin(altitude),0.0-std.f32.cos(azimuth)*std.f32.cos(altitude))
+    let world = stage.World {
+        time, quality: q, sun
+        probe: .Some(if s.evening { stage.Probe { index: 1, sun_u: 0.59985 } }
+            else { stage.Probe { sun_u: 0.5947, sky_gain: 3.9, reflection_gain: 1.78 } })
+        film: true, bloom: 0.075, vignette: 0.17, grain: 1.0, shutter: 0.020
+        crease: 1.0, crease_radius: 1.3, contact_shadows: true, shafts: 1.0
+        fog: if s.evening { 0.0021 } else { 0.00042 }
+    }
+    let camera = s.actual
+    camera.far = 3200.0
+    g.scene(g.full(),camera,world) { mut space =>
+        beach(mut space,time,pass,s.height,s.plane)
+    }
+}

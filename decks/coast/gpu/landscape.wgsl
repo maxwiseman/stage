@@ -1,11 +1,5 @@
-// Coordinates are in metres, Y up. Uniform offsets are defined in plan.blood
-// and coast.blood. Geometry is reconstructed in the vertex stage.
-const PI = 3.14159265359;
-const TAU = 6.28318530718;
-const UP = vec3f(0,1,0);
+// Procedural geometry in metres. See beach.blood for the layer uniforms.
 @group(0) @binding(4) var surf: texture_2d<f32>;
-@group(0) @binding(5) var opaque: texture_2d<f32>;
-@group(0) @binding(9) var sea: texture_2d<f32>;
 @group(0) @binding(13) var sandColor: texture_2d<f32>;
 @group(0) @binding(14) var sandNormal: texture_2d<f32>;
 @group(0) @binding(15) var noise: texture_2d<f32>;
@@ -13,18 +7,6 @@ const UP = vec3f(0,1,0);
 // Heights in metres from tools/coast/beach.py. R: trodden dry sand. G: the
 // damp strip with prints and litter. B: open sky. A: shade of the litter.
 @group(0) @binding(17) var trodden: texture_2d<f32>;
-@group(0) @binding(19) var tile: sampler;
-
-fn eye() -> vec3f { return view.data[0].xyz; }
-fn sun() -> vec3f { return view.data[4].xyz; }
-fn clock() -> f32 { return view.viewport.z; }
-fn sat(a: f32) -> f32 { return clamp(a,0.0,1.0); }
-fn sq(v: f32) -> f32 { return v*v; }
-fn hash(x: vec2f) -> f32 {
-    var p = fract(x.xyx*0.1031);
-    p += dot(p,p.yzx+33.33);
-    return fract((p.x+p.y)*p.z);
-}
 fn grid(i: u32, nx: u32, nz: u32) -> vec2f {
     let offset = array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(0,1),vec2u(1,0),vec2u(1,1),vec2u(0,1));
     let cell = i/6u;
@@ -37,36 +19,6 @@ fn patchUV(i:u32, id:u32, nx:u32, nz:u32) -> vec2f {
     let origin = vec2u(id%columns,id/columns)*16u;
     return vec2f(origin+vec2u(i%17u,i/17u))/vec2f(f32(nx),f32(nz));
 }
-fn basis() -> mat3x3f {
-    let delta = view.data[1].xyz-eye();
-    let f = select(vec3f(0,0,-1),normalize(delta),dot(delta,delta)>1e-9);
-    let side = cross(f,view.data[7].xyz);
-    let fallback = cross(f,select(UP,vec3f(0,0,1),abs(f.y)>0.999));
-    let r = normalize(select(fallback,side,dot(side,side)>1e-9));
-    return mat3x3f(r,cross(r,f),f);
-}
-fn scale() -> vec2f {
-    return vec2f(filmSize().x/filmSize().y,1)*tan(view.data[0].w*PI/360.0);
-}
-fn project(p: vec3f) -> vec4f {
-    let v = (p-eye())*basis();
-    let xy = v.xy/scale()+vec2f(view.data[1].w*v.z,0)+view.data[9].zw*v.z;
-    let near = view.data[7].w;
-    let far = view.data[8].x;
-    return vec4f(xy,(v.z-near)*(far/(far-near)),v.z);
-}
-fn direction(p: vec2f) -> vec3f {
-    let uv = (p/view.viewport.xy*2.0-1.0)*vec2f(1,-1)-view.data[9].zw;
-    return normalize(basis()*vec3f((uv-vec2f(view.data[1].w,0))*scale(),1));
-}
-@vertex fn vs5(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {
-    return vec4f(screen(i).xy,1,1);
-}
-@fragment fn fs5(@builtin(position) p:vec4f) -> @location(0) vec4f {
-    let ray = direction(p.xy);
-    return vec4f(atmosphere(ray),1);
-}
-
 // The sea floor continues under the shallows. Cross-shore distance remains
 // consistent between water, wetness, geometry, plant scatter and shading.
 fn shore(z: f32) -> f32 {
@@ -149,7 +101,7 @@ fn beachPoint(uv:vec2f) -> vec3f {
     return vec3f(at.x,elevation(at),at.y);
 }
 @vertex fn vs18(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> Shade {
-    let n = u32(view.data[5].x)/2u;
+    let n = u32(view.data[13].y)/2u;
     let tiles = (n/16u)*(n/16u);
     let uv = patchUV(i,id%tiles,n,n);
     if id<tiles {return shade(beachPoint(uv),0u);}
@@ -174,7 +126,7 @@ fn groundXZ(s: vec2f) -> vec2f {
 }
 @vertex fn vs6(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> WorldPoint {
     if hiddenPatch(id,false) {return WorldPoint(vec4f(-2,-2,2,1),vec3f(0),UP);}
-    let n = u32(view.data[5].x)*3u;
+    let n = u32(view.data[13].y)*3u;
     let s = patchUV(i,id,n,n)*2.0-1.0;
     let xz = groundXZ(s);
     let cell = length(vec2f(7.0)+90.0*s*s+2115.0*pow(abs(s),vec2f(8.0)))*2.0/f32(n);
@@ -193,7 +145,7 @@ fn groundXZ(s: vec2f) -> vec2f {
 @group(0) @binding(27) var shellNormal: texture_2d<f32>;
 @group(0) @binding(30) var ground: sampler;
 
-@fragment fn fs6(in: WorldPoint) -> @location(0) vec4f {
+@fragment fn fs6(in: WorldPoint) -> Surface {
     let p = in.world;
     let v = normalize(eye()-p);
     let xz = p.xz;
@@ -303,11 +255,11 @@ fn groundXZ(s: vec2f) -> vec2f {
     // Under water, light arrives through the surface. The surface itself is in
     // the shadow map for the sake of the rollers, so look from just above it.
     // Lift the point a little too, so a low sun does not draw every dimple.
-    let light = visibility(p+UP*((depth+.05)*sunk+.012*dusk()+max(0.0,-height)),normalize(in.normal))*clear;
+    let light = visibility(p+UP*((depth+.05)*sunk+.012*probeIndex()+max(0.0,-height)),normalize(in.normal))*clear;
     // Rough grains send light back towards the sun, so sand looks flatter
     // than a matte surface (Oren and Nayar). It dies away as sand gets wet.
     // Grains and unseen ripples catch a low sun beyond the edge of shade.
-    let facing = dot(normalize(mix(n,ng,.62*dusk())),sun());
+    let facing = dot(normalize(mix(n,ng,.62*probeIndex())),sun());
     let nl = .5*(facing+sqrt(facing*facing+.016));
     let nv = sat(dot(n,v));
     let flat = max(0.0,dot(v,sun())-nl*nv)/max(max(nl,nv),.08);
@@ -351,5 +303,5 @@ fn groundXZ(s: vec2f) -> vec2f {
     let color = (sheltered+share)*albedo+reflected;
     let part = energy(share)/max(.001,energy(share+sheltered));
     // Alpha marks ground that stays above the sea, plus its share of sun.
-    return vec4f(haze(color,p),select(0.0,1.0+part,p.y>.36));
+    return stationarySurface(vec4f(haze(color,p),select(0.0,1.0+part,p.y>.36)));
 }

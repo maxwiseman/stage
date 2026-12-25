@@ -6,15 +6,12 @@ export STAGE_ROOT="$here"
 case "${1:-}" in
     web|export) exec python3 "$here/tools/web.py" "$@" ;;
     present|shot)
+        export STAGE_DECK_GPU="${2:-}/gpu"
         if [ -x "$here/libexec/stage" ]; then
-            export STAGE_BEVY_LIB="$here/libexec/libstage_bevy.dylib"
+            export STAGE_GPU_DIR="$here/libexec"
         else
-            cargo build --quiet --locked --manifest-path "$here/bevy/Cargo.toml" --target-dir "$here/bevy/target"
-            export STAGE_BEVY_LIB="$here/bevy/target/debug/libstage_bevy.dylib"
-        fi
-        if [ -f "${2:-}/environments" ]; then
-            python3 "$here/tools/gpu/build.py" native "$2/environments"
             export STAGE_GPU_DIR="$here/.stage/gpu"
+            python3 "$here/tools/gpu/build.py" native
         fi ;;
 esac
 if [ -x "$here/libexec/stage" ]; then

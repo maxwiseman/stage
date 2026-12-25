@@ -1,0 +1,9 @@
+namespace coast
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        dunes_slide()
+        waterline_slide()
+        wake_slide()
+    ]
+}

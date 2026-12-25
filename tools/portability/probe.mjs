@@ -7,9 +7,9 @@ const inertia = !process.argv.includes("--lensing");
 const motion = new Float32Array(32 * 11);
 let engine, count = 0;
 if (inertia) {
-  const dir = new URL("../../.stage/distribution/", import.meta.url);
-  engine = await import(new URL("engine.js", dir));
-  await engine.default({ module_or_path: fs.readFileSync(new URL("engine_bg.wasm", dir)) });
+  const dir = new URL("../../.stage/gpu/", import.meta.url);
+  engine = await import("../../web/engine.js");
+  await engine.default({ module_or_path: fs.readFileSync(new URL("engine.wasm", dir)) });
 }
 const keys = (inertia ? "hook stop guess above push space game belt" :
                         "behind gas ray paths ring euclid disk shadow compare").split(" ");

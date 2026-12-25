@@ -17,7 +17,7 @@ fn world(mut g: stage.Gfx, shot: stage.Shot, set: (mut stage.Space) -> ()) {
     let air = stage.World {
         sun: stage.v3(-0.62, 0.62, -0.38), sun_power: 5.0, sun_color: stage.rgb(0xffeed2), sun_soft: 0.04
         sky: stage.rgb(0x0a2f86), horizon: stage.rgb(0x74abe2), ground: stage.rgb(0xd8d2c6), ambient: 0.8, fog: 0.0016
-        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.5, bloom: 0.05
+        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.5
     }
     let cam = stage.Camera { near: 0.6, far: 1400.0, blur: 1.6, sharp: shot.cam.eye.distance(shot.focus), ..shot.cam }
     g.scene(g.full(), cam, air) { mut s =>

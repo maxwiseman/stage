@@ -14,11 +14,11 @@ fn aircraft(i: u32, mode: u32) -> Airframe {
     let p = vertex.point.xyz;
     let n = vertex.normal.xyz;
     let id = u32(vertex.point.w);
-    let world = p+view.data[2].xyz;
+    let world = p+view.data[11].xyz;
     var clip = project(world);
     if mode==1u {clip = project(world*vec3f(1,-1,1));}
     if mode==2u {clip = wingClip(p);}
-    if view.data[4].w<0.5 {clip = vec4f(-2,-2,2,1);}
+    if view.data[13].x<0.5 {clip = vec4f(-2,-2,2,1);}
     return Airframe(clip,p,n,id);
 }
 
@@ -89,12 +89,12 @@ fn cockpit(p:vec3f, n:vec3f, v:vec3f) -> vec3f {
     let bow = textureSampleLevel(noise,tile,p.zy*.6,2.5).xy-.5;
     let m = normalize(n+vec3f(0,bow.x,bow.y)*.06);
     let f = fresnel(sat(abs(dot(m,v))),.045);
-    return color*(1.0-f)*vec3f(.86,.90,.88)+reflection(reflect(-v,m),.04)*f+sunE()*min(20.0,sunGlint(m,v,.10,.045))*airplaneLight(p+view.data[2].xyz,n);
+    return color*(1.0-f)*vec3f(.86,.90,.88)+reflection(reflect(-v,m),.04)*f+sunE()*min(20.0,sunGlint(m,v,.10,.045))*airplaneLight(p+view.data[11].xyz,n);
 }
 
 fn livery(f: Airframe, mirror: bool) -> vec4f {
     let p = f.pos;
-    let w = p+view.data[2].xyz;
+    let w = p+view.data[11].xyz;
     let v = normalize(eye()*select(vec3f(1),vec3f(1,-1,1),mirror)-w);
     var n = normalize(f.n);
     let x = abs(p.x);
@@ -222,18 +222,18 @@ fn livery(f: Airframe, mirror: bool) -> vec4f {
     return vec4f(haze(result,w),1.0+sat(part));
 }
 
-@fragment fn fs13(f: Airframe) -> @location(0) vec4f {return livery(f,false);}
-@fragment fn fs14(f: Airframe) -> @location(0) vec4f {return vec4f(livery(f,true).rgb,travelled(f.pos+view.data[2].xyz,0.0));}
+@fragment fn fs13(f: Airframe) -> Surface {return Surface(livery(f,false),vec4f((view.last[12].xyz-view.data[11].xyz)*1.,1.));}
+@fragment fn fs14(f: Airframe) -> @location(0) vec4f {return vec4f(livery(f,true).rgb,travelled(f.pos+view.data[11].xyz,0.0));}
 
 // Integrate the angular extent of the three blades over a short exposure.
 // Alpha is the fraction of exposure time covered by a blade at that radius.
 struct Rotor { @builtin(position) clip: vec4f, @location(0) xy: vec2f }
 @vertex fn vs16(@builtin(vertex_index) i:u32) -> Rotor {
     let xy = (grid(i,1u,1u)*2.0-1.0)*1.189;
-    let p = view.data[2].xyz+vec3f(xy.x,xy.y-.93,2.53);
+    let p = view.data[11].xyz+vec3f(xy.x,xy.y-.93,2.53);
     return Rotor(project(p),xy);
 }
-@fragment fn fs16(f:Rotor) -> @location(0) vec4f {
+@fragment fn fs16(f:Rotor) -> Surface {
     let r = max(.08,length(f.xy));
     let width = mix(.16,.077,smoothstep(.44,1.18,r));
     let sweep = TAU*31.0/154.0;
@@ -242,7 +242,7 @@ struct Rotor { @builtin(position) clip: vec4f, @location(0) xy: vec2f }
     let feather = .5*width/r+min(.24,fwidth(r));
     let swept = 1.0-smoothstep(sweep*.5-feather,sweep*.5+feather,arc);
     let alpha = min(.7,(.08+.92*swept)*width/(r*sweep))*
-        (1.0-smoothstep(1.14,1.187,r))*view.data[4].w;
+        (1.0-smoothstep(1.14,1.187,r))*view.data[13].x;
     let color = mix(vec3f(.013,.018,.02),HONEY,smoothstep(1.055,1.094,r));
-    return vec4f(color*alpha,alpha);
+    return Surface(vec4f(color*alpha,alpha),vec4f((view.last[12].xyz-view.data[11].xyz)*alpha,alpha));
 }

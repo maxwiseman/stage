@@ -2,11 +2,6 @@
 // work sizes come from the same small library as the native player.
 const UNIFORMS = 64, OUTPUT = 3, BEFORE = 60, AFTER = 61;
 const formats = [null, "bgra8unorm", "rgba16float", "depth32float", "r8unorm"];
-function halton(i, base) {
-  let f = 1, r = 0;
-  for (; i; i = Math.floor(i/base)) r += (f /= base)*(i%base);
-  return r;
-}
 export class StageGPU {
   static async create(canvas, wasm, code, onError = console.error) {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
@@ -38,13 +33,13 @@ export class StageGPU {
     this.context = canvas.getContext("webgpu");
     this.format = navigator.gpu.getPreferredCanvasFormat();
     this.context.configure({
-      device, format: this.format,
+      device, format: this.format, alphaMode:"premultiplied",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
     this.histories = [];
     this.index = 0;
-    this.values = new Float32Array(23);
-    this.lastView = new Float32Array(23);
+    this.lastView = new Float32Array();
+    this.lastText = new Uint8Array();
     this.sameFrames = 0;
     this.samples = [];
     this.gaps = [];
@@ -98,6 +93,7 @@ export class StageGPU {
       const [slot,kind,width,height,levels,n] = new Uint32Array(bytes.buffer,i,6);
       i += 24;
       const end = i+n;
+      if (slot === 56) this.probeCount = Math.floor(height/32);
       if (slot < 12 || slot >= 96 || this.resources[slot] || end>total) throw Error("Bad GPU resource");
       if (kind === 3 || kind === 4) {
         if (!n || n%4) throw Error("Invalid GPU buffer");
@@ -124,30 +120,16 @@ export class StageGPU {
       if (i!==end) throw Error("Bad texture data length");
     }
   }
-  // Match remember() in the native adapter. Each view on screen keeps its own
-  // accumulated light and the uniforms that placed it there.
+  // Each simultaneous view has independent samples and history textures.
   remember(u) {
-    const h = this.history = this.histories[this.index] ??= {images: [], count: 0, current: 0};
-    const last = h.last;
-    let moved = 0;
-    for (let i=4; last && i<7; i++) moved += (u[i]-last[i])**2;
-    const same = h.count > 0 && u[0]===last[0] && u[1]===last[1] && u[29]===last[29] &&
-      u[46]===last[46] && u[47]===last[47] &&
-      u[3]===last[3] && moved<4 && Math.abs(u[2]-last[2])<.3;
-    if (!same) h.count = 0;
-    const i = h.count%16;
-    u[41] = same ? 1 : 0;
-    u[42] = i ? (2*halton(i+1,2)-1)/u[0] : 0;
-    u[43] = i ? (2*halton(i+1,3)-1)/u[1] : 0;
-    u[44] = h.count++;
+    const h = this.history = this.histories[this.index] ??= {images: [], current: 0};
     const now = performance.now()/1000;
-    let gap = now-(h.drawn ?? 0);
+    const previous = new Float32Array(this.e.memory.buffer, this.input, UNIFORMS);
+    if (h.last) previous.set(h.last);
+    this.e.stage_history(this.output, UNIFORMS, this.input, h.last ? UNIFORMS : 0, now-(h.drawn ?? 0));
     h.drawn = now;
-    if (!same || gap < .002 || gap > .1) gap = h.gap ?? 1/60;
-    h.gap = h.gap ? h.gap+(gap-h.gap)*.1 : gap;
-    u[45] = h.gap;
     this.device.queue.writeBuffer(this.resources[0].buffer, 0, u, 0, UNIFORMS);
-    this.device.queue.writeBuffer(this.resources[0].buffer, UNIFORMS*4, same ? last : u, 0, UNIFORMS);
+    this.device.queue.writeBuffer(this.resources[0].buffer, UNIFORMS*4, u[41] ? previous : u, 0, UNIFORMS);
     h.last = u.slice(0,UNIFORMS);
     h.current ^= 1;
     this.resources[BEFORE] = h.images[h.current ^ 1]?.view;
@@ -187,18 +169,19 @@ export class StageGPU {
     this.resources[i] = t.createView();
     this.bind.clear();
   }
-  pipeline(id, compute, target, depth, translucent) {
+  pipeline(id, compute, target, depth, translucent, motion) {
     if (!this.passes.has(id)) {
       const module = this.shader, layout = "auto";
       const over = {srcFactor: "one", dstFactor: "one-minus-src-alpha"};
+      const color = !compute && {
+        format: target === OUTPUT ? this.format : this.textures[target].format,
+        blend: translucent ? {color:over,alpha:over} : undefined,
+      };
       const p = compute ? this.device.createComputePipeline({
         layout, compute: {module, entryPoint: "cs" + id},
       }) : this.device.createRenderPipeline({
         layout, vertex: {module, entryPoint: "vs" + id},
-        fragment: {module, entryPoint: "fs" + id, targets: [{
-          format: target === OUTPUT ? this.format : this.textures[target].format,
-          blend: translucent ? {color:over,alpha:over} : undefined,
-        }]},
+        fragment: {module, entryPoint: "fs" + id, targets: motion ? [color,color] : [color]},
         depthStencil: depth ? {
           format: "depth32float", depthWriteEnabled: !translucent, depthCompare: "less-equal",
         } : undefined,
@@ -207,16 +190,27 @@ export class StageGPU {
     }
     return this.passes.get(id);
   }
-  render(kind, w, h, args, measure = false) {
+  probe(w, h, value) {
+    new Float32Array(this.e.memory.buffer, this.input, 1)[0] = value;
+    this.render(w,h,1,1,this.input,1);
+  }
+  render(w, h, quality, density, stream, length, measure = false) {
     const {e, device, resources} = this;
-    if (args.length > UNIFORMS - 2) throw Error("Oversized GPU inputs");
-    new Float32Array(e.memory.buffer, this.input, args.length).set(args);
-    const size = e.stage_plan(kind, w, h, this.input, args.length, this.output, 2048);
+    const size = e.stage_plan(w, h, quality, density, stream, length, this.output, 2048);
     if (size <= UNIFORMS || size > 2048) throw Error("Invalid GPU plan");
     const a = new Float32Array(e.memory.buffer, this.output, size);
-    if (kind === 1 && resources[30] !== this.filters[a[30]]) {
+    if (length>1 && resources[30] !== this.filters[a[30]]) {
       resources[30] = this.filters[a[30]];
       this.bind.clear();
+    }
+    if (length>1) {
+      if (a[29] >= (this.probeCount ?? 0)) throw Error("Missing HDR probe in gpu/assets.stagepack");
+      for (const id of [12,56]) {
+        if (!resources[id]) {
+          if (a[29]>=0) throw Error("Missing HDR probe in gpu/assets.stagepack");
+          this.target(id,2,1,1);
+        }
+      }
     }
     this.remember(a);
     const encoder = device.createCommandEncoder();
@@ -231,13 +225,26 @@ export class StageGPU {
         pass.end();
         pass = null;
       }
+      if (op === 4) {
+        if (!resources[id]) {
+          const length = e.stage_indices(dst, x, y, this.indices, 3072);
+          if (!length) throw Error("Invalid procedural grid");
+          const buffer = device.createBuffer({
+            size: length * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+          });
+          device.queue.writeBuffer(buffer, 0, e.memory.buffer, this.indices, length * 4);
+          resources[id] = {buffer};
+        }
+        continue;
+      }
       if (op === 1) {
         this.target(id, dst, x, y);
         continue;
       }
       const compute = op === 2, depth = !compute && x;
       const count = compute ? 0 : a[i++], instances = compute ? 0 : a[i++], n = a[i++];
-      const pipeline = this.pipeline(id, compute, dst, depth, y & 16);
+      const motion = dst === 5 && length > 1;
+      const pipeline = this.pipeline(id, compute, dst, depth, y & 16, motion);
       const swaps = a.subarray(i,i+n).some(b => b === BEFORE || b === AFTER);
       if (swaps || !this.bind.has(id)) {
         const entries = Array.from(a.subarray(i,i+n), binding => ({
@@ -259,7 +266,7 @@ export class StageGPU {
         timestampWrites,
         colorAttachments: [{
           view: resources[dst], loadOp, storeOp: "store", clearValue: [0,0,0,y & 2 ? 0 : 1],
-        }],
+        }, ...(motion ? [{view:resources[86], loadOp, storeOp:"store", clearValue:[0,0,0,1]}] : [])],
         depthStencilAttachment: depth ? {
           view: resources[depth], depthLoadOp: y & 4 ? "load" : loadOp, depthStoreOp: "store", depthClearValue: 1,
         } : undefined,
@@ -267,16 +274,8 @@ export class StageGPU {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.bind.get(id));
       if (compute) pass.dispatchWorkgroups(x, y);
+      else if (y & 32) this.scene.draw(pass,pipeline,id);
       else if (y & 8) {
-        if (!resources[count]) {
-          const length = e.stage_indices(count, this.indices, 3072);
-          if (!length) throw Error("Missing mesh indices");
-          const buffer = device.createBuffer({
-            size: length * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-          });
-          device.queue.writeBuffer(buffer, 0, e.memory.buffer, this.indices, length * 4);
-          resources[count] = {buffer};
-        }
         const {buffer} = resources[count];
         pass.setIndexBuffer(buffer, "uint32");
         pass.drawIndexed(buffer.size / 4, instances);
@@ -354,40 +353,39 @@ export class StageGPU {
     }
     return this.frames++ % 5 === 0 && !this.sample;
   }
-  view(a, scale, direct = false) {
-    if (a.length !== 29 || a[6] !== 1) throw Error("Unknown Stage environment");
-    const args = this.values;
-    args.set(a.subarray(7));
-    args[22] = 1;
-    const auto = args[1] < 0;
+  view(stream, a, text, scale, cacheable) {
+    const auto = a[52] < 0;
     const size = n => Math.min(8192, Math.max(1, Math.round(n*scale)));
     const w = size(a[2]), h = size(a[3]);
-    // Only a single, directly presented canvas keeps its own last picture.
-    // Let the temporal filter settle before reusing it. A resumed scene
-    // then starts a fresh measurement window, with the same budget.
-    if (!direct || this.width !== w || this.height !== h || this.hint !== this.cost || !args.every((v,i) => v === this.lastView[i])) {
-      this.sameFrames = 0;
-      this.lastView.set(args);
-    }
-    if (direct && this.sameFrames >= 64) {
-      this.automatic = undefined;
-      this.index++;
-      return;
-    }
-    const measure = this.index === 0 && this.updateBudget(w,h,auto);
-    if (auto) args[1] = this.level;
-    const density = auto ? this.scale : this.e.stage_fixed_scale(w,h,args[1]);
+    const first = this.index === 0;
+    const measure = first && this.updateBudget(w,h,auto);
+    const quality = auto ? this.level : a[52];
+    const density = auto ? this.scale : this.e.stage_fixed_scale(w,h,quality);
     const outputScale = Math.min(1,density / .76);
-    args[22] = density / outputScale;
     scale *= outputScale;
-    const start = measure ? performance.now() : 0;
     const width = size(a[2]), height = size(a[3]);
-    if (this.canvas.width !== width || this.canvas.height !== height || this.lastQuality !== args[1] || this.lastScale !== args[22])
-      this.sameFrames = 0;
-    this.lastQuality = args[1];
-    this.lastScale = args[22];
-    this.render(a[6],width,height,args,measure);
-    if (direct) this.sameFrames++;
+    // The drawing buffer only persists when presented directly. Layer
+    // content can change without changing the panel's placement command.
+    if (!cacheable || this.canvas.width !== width || this.canvas.height !== height ||
+        this.lastQuality !== quality || this.lastScale !== density) this.sameFrames = 0;
+    if (cacheable) {
+      if (a.length !== this.lastView.length || text.length !== this.lastText.length ||
+          !a.every((v,i) => v === this.lastView[i]) || !text.every((v,i) => v === this.lastText[i])) {
+        this.lastView = a.slice();
+        this.lastText = text.slice();
+        this.sameFrames = 0;
+      }
+      if (this.sameFrames >= 64) {
+        this.automatic = undefined;
+        this.index++;
+        return;
+      }
+      this.sameFrames++;
+    }
+    this.lastQuality = quality;
+    this.lastScale = density;
+    const start = measure ? performance.now() : 0;
+    this.render(width,height,quality,density/outputScale,stream,a.length,measure);
     this.index++;
     if (measure) {
       // A late answer belongs to the old window, even after a resize.

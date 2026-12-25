@@ -15,7 +15,7 @@ struct Ridge {
 fn mountain(i:u32, mirror:bool) -> Ridge {
     let v = terrain[i];
     let p = v.point.xyz*select(vec3f(1),vec3f(1,-1,1),mirror);
-    return Ridge(project(p),v.point,v.normal,sunlit[i][u32(dusk())]);
+    return Ridge(project(p),v.point,v.normal,sunlit[i][u32(probeIndex())]);
 }
 @vertex fn vs24(@builtin(vertex_index) i:u32) -> Ridge {return mountain(i,false);}
 @vertex fn vs25(@builtin(vertex_index) i:u32) -> Ridge {return mountain(i,true);}
@@ -67,7 +67,7 @@ fn hillside(f:Ridge, mirror:bool) -> vec4f {
     let rgb = color*(share+irradiance(n)*access);
     return vec4f(haze(rgb,p),1.0+sat(energy(share)/max(.001,energy(share+irradiance(n)))));
 }
-@fragment fn fs24(f:Ridge) -> @location(0) vec4f {return hillside(f,false);}
+@fragment fn fs24(f:Ridge) -> Surface {return stationarySurface(hillside(f,false));}
 @fragment fn fs25(f:Ridge) -> @location(0) vec4f {return vec4f(hillside(f,true).rgb,travelled(f.point.xyz,0.0));}
 
 struct Crown {
@@ -108,7 +108,7 @@ fn canopy(f:Crown, mirror:bool) -> vec4f {
     let flat = shape.xy*2.0-1.0;
     let n = normalize(side*flat.x+UP*(flat.y+.12)+facing*sqrt(max(.05,1.0-dot(flat,flat))));
     // Neighbours shade the lower boughs, unevenly.
-    let start = data.reach[u32(dusk())]+1.6*(shape.z-.5);
+    let start = data.reach[u32(probeIndex())]+1.6*(shape.z-.5);
     let sunlight = smoothstep(-1.6,2.2,f.local.y*data.root.w-start);
     let open = shape.z*(.42+.58*smoothstep(.05,.75,f.local.y));
     let nl = dot(n,sun());
@@ -121,5 +121,5 @@ fn canopy(f:Crown, mirror:bool) -> vec4f {
     let rgb = pigment*(share+irradiance(n)*open*(.35+.65*data.reach.z));
     return vec4f(haze(rgb,f.p),1.0+sat(energy(share)/max(.001,energy(share+irradiance(n)))));
 }
-@fragment fn fs26(f:Crown) -> @location(0) vec4f {return canopy(f,false);}
+@fragment fn fs26(f:Crown) -> Surface {return stationarySurface(canopy(f,false));}
 @fragment fn fs27(f:Crown) -> @location(0) vec4f {return vec4f(canopy(f,true).rgb,travelled(f.p,0.0));}

@@ -1,0 +1,629 @@
+/// Stage's fixed-step solver. The host owns a zero-filled bank per player.
+/// Frames contain declarations, never pointers. Only committed frames advance it.
+namespace stage_engine
+
+@derive(Copy) @repr(C)
+pub struct Vector { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0 }
+fn xyz(x: f64, y: f64, z: f64) -> Vector { Vector { x, y, z } }
+fn read3(a: [f32], i: u64) -> Vector { xyz(a[i].to_f64(),a[i+1].to_f64(),a[i+2].to_f64()) }
+fn Vector.add(a: Vector, b: Vector) -> Vector { xyz(a.x+b.x,a.y+b.y,a.z+b.z) }
+fn Vector.sub(a: Vector, b: Vector) -> Vector { xyz(a.x-b.x,a.y-b.y,a.z-b.z) }
+fn Vector.mul(a: Vector, k: f64) -> Vector { xyz(a.x*k,a.y*k,a.z*k) }
+fn Vector.dot(a: Vector, b: Vector) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+fn Vector.cross(a: Vector, b: Vector) -> Vector { xyz(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x) }
+fn Vector.len2(a: Vector) -> f64 { a.dot(a) }
+fn Vector.turn(a: Vector, c: f64, s: f64) -> Vector { xyz(a.x*c+a.z*s,a.y,a.z*c-a.x*s) }
+priv fn sign_of(x: f64) -> f64 { if x < 0.0 { -1.0 } else { 1.0 } }
+priv fn limit(x: f64, r: f64) -> f64 { std.num.clamp(x,0.0-r,r) }
+
+// Fixed-size value records let the solver rebuild a sorted body bank
+// without allocating or retaining any of the previous frame's pointers.
+@derive(Copy) @repr(C)
+pub struct Rigid {
+    id: f32 = 0.0
+    kind: u32 = 0
+    flags: u32 = 0
+    half: Vector = Vector {}
+    pos: Vector = Vector {}
+    vel: Vector = Vector {}
+    acc: Vector = Vector {}
+    omega: Vector = Vector {}
+    axis: Vector = Vector {}
+    real: f64 = 1.0
+    yaw: f64 = 0.0
+    c: f64 = 1.0
+    s: f64 = 0.0
+    target: Vector = Vector {}
+    heading: f64 = 0.0
+    inverse: f64 = 0.0
+    inertia: f64 = 0.0
+    grip: f64 = 0.0
+    bounce: f64 = 0.0
+    gm: f64 = 0.0
+}
+@repr(C)
+pub struct Simulation {
+    key: f32 = 0.0
+    active: bool = false
+    count: u64 = 0
+    remainder: f64 = 0.0
+    bodies: [Rigid; 32] = [Rigid {}; 32]
+}
+@repr(C)
+pub struct Worlds {
+    slots: [Simulation; 64]
+}
+
+priv fn Rigid.sphere(a: Rigid) -> bool { (a.flags & 5) == 1 }
+priv fn Rigid.cylinder(a: Rigid) -> bool { (a.flags & 4) != 0 }
+priv fn Rigid.upright(mut b: Rigid) {
+    b.c = std.f64.cos(b.yaw)
+    b.s = std.f64.sin(b.yaw)
+    b.axis = xyz(0.0,std.f64.sin(b.yaw*0.5),0.0)
+    b.real = std.f64.cos(b.yaw*0.5)
+}
+
+priv fn Rigid.advance(mut b: Rigid, h: f64) {
+    if b.kind == 1 { return }
+    if b.kind == 2 || b.kind == 3 {
+        b.pos = b.pos.add(b.vel.mul(h))
+        if b.omega.y != 0.0 {
+            b.yaw += b.omega.y*h
+            b.upright()
+        }
+        return
+    }
+    // Velocity Verlet keeps free trajectories exact and orbits bounded.
+    let a = b.acc
+    if b.gm > 0.0 { a = a.add(b.pull()) }
+    b.vel = b.vel.add(a.mul(0.5*h))
+    b.pos = b.pos.add(b.vel.mul(h))
+    if b.gm > 0.0 { a = b.acc.add(b.pull()) }
+    b.vel = b.vel.add(a.mul(0.5*h))
+    if b.omega.len2() == 0.0 { return }
+    if !b.sphere() {
+        b.yaw += b.omega.y*h
+        b.upright()
+        return
+    }
+    let d = b.omega.mul(h*0.5)
+    let v = b.axis.add(d.cross(b.axis)).add(d.mul(b.real))
+    let r = b.real-d.dot(b.axis)
+    let k = 1.0/std.f64.sqrt(v.len2()+r*r)
+    b.axis = v.mul(k)
+    b.real = r*k
+}
+
+priv fn Rigid.pull(b: Rigid) -> Vector {
+    let r2 = std.num.max(0.00000001,b.pos.len2())
+    b.pos.mul(-b.gm/(r2*std.f64.sqrt(r2)))
+}
+
+@derive(Copy)
+priv struct Hit { normal: Vector = Vector {}, depth: f64 = 0.0 }
+
+/// Point on an upright box or cylinder nearest to a sphere, in local space.
+/// If the centre lies inside, choose the shallowest separating face.
+priv fn round_hit(p: Vector, radius: f64, b: Rigid) -> Hit {
+    let e = b.half
+    let y = e.y-std.f64.abs(p.y)
+    if y < 0.0-radius { return Hit {} }
+    let closest = xyz(limit(p.x,e.x),limit(p.y,e.y),limit(p.z,e.z))
+    let inside = Hit { normal: xyz(0.0,sign_of(p.y),0.0), depth: y+radius }
+    if b.cylinder() {
+        let r = std.f64.sqrt(p.x*p.x+p.z*p.z)
+        if r > e.x+radius { return Hit {} }
+        let k = e.x/std.num.max(r,0.00000001)
+        closest.x = p.x*std.num.min(k,1.0)
+        closest.z = p.z*std.num.min(k,1.0)
+        if e.x-r < y && r > 0.0 { inside = Hit { normal: xyz(p.x/r,0.0,p.z/r), depth: e.x-r+radius } }
+    } else {
+        let x = e.x-std.f64.abs(p.x)
+        let z = e.z-std.f64.abs(p.z)
+        if x < y && x < z { inside = Hit { normal: xyz(sign_of(p.x),0.0,0.0), depth: x+radius } }
+        else if z < y { inside = Hit { normal: xyz(0.0,0.0,sign_of(p.z)), depth: z+radius } }
+    }
+    let d = p.sub(closest)
+    let r2 = d.len2()
+    if r2 >= radius*radius { return Hit {} }
+    if r2 < 0.000000000001 { return inside }
+    let distance = std.f64.sqrt(r2)
+    Hit { normal: d.mul(1.0/distance), depth: radius-distance }
+}
+
+priv fn Rigid.extent(b: Rigid, n: Vector) -> f64 {
+    if b.sphere() { return b.half.x }
+    if b.cylinder() { return if n.y != 0.0 { b.half.y } else { b.half.x } }
+    let t = n.turn(b.c,0.0-b.s)
+    std.f64.abs(t.x)*b.half.x+std.f64.abs(t.z)*b.half.z+std.f64.abs(t.y)*b.half.y
+}
+
+priv fn collision(a: Rigid, b: Rigid) -> Hit {
+    let d = a.pos.sub(b.pos)
+    if a.sphere() && b.sphere() {
+        let r = a.half.x+b.half.x
+        let q = d.len2()
+        if q >= r*r { return Hit {} }
+        if q < 0.000000000001 { return Hit { normal: xyz(1.0,0.0,0.0), depth: r } }
+        let length = std.f64.sqrt(q)
+        return Hit { normal: d.mul(1.0/length), depth: r-length }
+    }
+    if a.sphere() {
+        let h = round_hit(d.turn(b.c,0.0-b.s),a.half.x,b)
+        return Hit { normal: h.normal.turn(b.c,b.s), depth: h.depth }
+    }
+    if b.sphere() {
+        let h = round_hit(d.mul(-1.0).turn(a.c,0.0-a.s),b.half.x,a)
+        return Hit { normal: h.normal.turn(a.c,a.s).mul(-1.0), depth: h.depth }
+    }
+    // Separating axes of the two footprints plus their common upright axis.
+    let best = Hit { normal: xyz(0.0,sign_of(d.y),0.0), depth: a.half.y+b.half.y-std.f64.abs(d.y) }
+    if best.depth <= 0.0 { return Hit {} }
+    let corner = Vector {}
+    if a.cylinder() || b.cylinder() {
+        corner = xyz(d.x,0.0,d.z)
+        if !(a.cylinder() && b.cylinder()) {
+            let box = if a.cylinder() { b } else { a }
+            let local = corner.turn(box.c,0.0-box.s)
+            corner = local.sub(xyz(limit(local.x,box.half.x),0.0,limit(local.z,box.half.z))).turn(box.c,box.s)
+        }
+        if corner.len2() > 0.0 { corner = corner.mul(1.0/std.f64.sqrt(corner.len2())) }
+    }
+    for axis in [xyz(a.c,0.0,0.0-a.s),xyz(a.s,0.0,a.c),xyz(b.c,0.0,0.0-b.s),xyz(b.s,0.0,b.c),corner] {
+        if axis.len2() == 0.0 { continue }
+        let t = d.dot(axis)
+        let depth = a.extent(axis)+b.extent(axis)-std.f64.abs(t)
+        if depth <= 0.0 { return Hit {} }
+        if depth < best.depth { best = Hit { normal: axis.mul(sign_of(t)), depth } }
+    }
+    best
+}
+
+priv fn Rigid.kick(mut a: Rigid, r: Vector, impulse: Vector) {
+    a.vel = a.vel.add(impulse.mul(a.inverse))
+    if a.inertia > 0.0 {
+        let dw = r.cross(impulse).mul(a.inertia)
+        a.omega = a.omega.add(if a.sphere() { dw } else { xyz(0.0,dw.y,0.0) })
+    }
+}
+
+// Upright bodies have only one rotational degree of freedom.
+priv fn Rigid.response(b: Rigid, axis: Vector) -> f64 {
+    b.inertia*(if b.sphere() { axis.len2() } else { axis.y*axis.y })
+}
+
+priv fn contact(mut a: Rigid, mut b: Rigid) {
+    let h = collision(a,b)
+    if h.depth <= 0.0 { return }
+    let n = h.normal
+    let m = a.inverse+b.inverse
+    a.pos = a.pos.add(n.mul(h.depth*a.inverse/m))
+    b.pos = b.pos.sub(n.mul(h.depth*b.inverse/m))
+    let point = if a.sphere() || (!b.sphere() && a.inverse > 0.0) { a.pos.sub(n.mul(a.extent(n))) } else { b.pos.add(n.mul(b.extent(n))) }
+    let ra = point.sub(a.pos)
+    let rb = point.sub(b.pos)
+    let v = a.vel.add(a.omega.cross(ra)).sub(b.vel.add(b.omega.cross(rb)))
+    let approach = v.dot(n)
+    if approach >= 0.0 { return }
+    let restitution = if approach < -0.5 { (a.bounce+b.bounce)*0.5 } else { 0.0 }
+    let j = (0.0-approach)*(1.0+restitution)/m
+    let t = v.sub(n.mul(approach))
+    let slide = Vector {}
+    if t.len2() > 0.000000000001 {
+        let dir = t.mul(1.0/std.f64.sqrt(t.len2()))
+        let mass = m+a.response(ra.cross(dir))+b.response(rb.cross(dir))
+        slide = t.mul(1.0/mass)
+    }
+    // A point contact cannot couple yaw. On flat faces approximate the
+    // overlap by an inscribed disk. Its mean lever arm under uniform
+    // pressure is 2R/3. Sliding and twisting share one Coulomb limit.
+    let arm = 0.0
+    let twist = 0.0
+    if n.y != 0.0 && !a.sphere() && !b.sphere() && a.inertia+b.inertia > 0.0 {
+        arm = (2.0/3.0)*std.num.min(std.num.min(a.half.x,a.half.z),std.num.min(b.half.x,b.half.z))
+        if arm > 0.0 { twist = (b.omega.y-a.omega.y)/((a.inertia+b.inertia)*arm) }
+    }
+    let scale = std.num.min(1.0,j*0.5*(a.grip+b.grip)/std.f64.sqrt(slide.len2()+twist*twist+1.0e-24))
+    let impulse = n.mul(j).sub(slide.mul(scale))
+    a.omega.y += arm*twist*scale*a.inertia
+    b.omega.y -= arm*twist*scale*b.inertia
+    a.kick(ra,impulse)
+    b.kick(rb,impulse.mul(-1.0))
+}
+
+/// A continuous, frictionless XY profile. Test the closest point only so
+/// adjacent segments cannot apply two impulses at a shared vertex.
+priv fn rail_contact(mut b: Rigid, rail: [f32]) {
+    if std.f64.abs(b.pos.z) > 1.0+b.half.z { return }
+    let radius = b.half.x
+    let best = radius*radius
+    let delta = Vector {}
+    let ax = rail[0].to_f64()-b.pos.x
+    let ay = rail[1].to_f64()-b.pos.y
+    let i = 2u64
+    while i < rail.len() {
+        let bx = rail[i].to_f64()-b.pos.x
+        let by = rail[i+1].to_f64()-b.pos.y
+        if !(ax > radius && bx > radius || ax < -radius && bx < -radius ||
+             ay > radius && by > radius || ay < -radius && by < -radius) {
+            let dx = bx-ax
+            let dy = by-ay
+            let t = std.num.clamp(-(ax*dx+ay*dy)/std.num.max(0.000000000001,dx*dx+dy*dy),0.0,1.0)
+            let q = xyz(-(ax+dx*t),-(ay+dy*t),b.pos.z-limit(b.pos.z,1.0))
+            if q.len2() < best {
+                best = q.len2()
+                delta = q
+            }
+        }
+        ax = bx
+        ay = by
+        i += 2
+    }
+    if best >= radius*radius || best < 0.000000000001 { return }
+    let dist = std.f64.sqrt(best)
+    let n = delta.mul(1.0/dist)
+    b.pos = b.pos.add(n.mul(radius-dist))
+    let v = b.vel.dot(n)
+    if v < 0.0 {
+        if v < -0.5 {
+            b.vel = b.vel.sub(n.mul(v*(1.0+b.bounce*0.5)))
+        } else {
+            // A resting constraint does no work. Project onto the new
+            // tangent without losing kinetic energy at each segment join.
+            let speed2 = b.vel.len2()+2.0*b.acc.dot(n)*(radius-dist)
+            b.vel = b.vel.sub(n.mul(v))
+            if b.vel.len2() > 0.00000001 && speed2 > 0.0 {
+                b.vel = b.vel.mul(std.f64.sqrt(speed2/b.vel.len2()))
+            }
+        }
+    }
+}
+
+priv fn solve(mut world: Simulation, h: f64, rail: [f32]) {
+    for i in 0..world.count { world.bodies[i].advance(h) }
+    for i in 0..world.count {
+        let a = world.bodies[i]
+        if a.kind == 4 { continue }
+        if a.kind == 0 && rail.len() >= 4 { rail_contact(mut a,rail) }
+        for j in i+1..world.count {
+            if world.bodies[j].kind == 4 || (a.kind != 0 && world.bodies[j].kind != 0) { continue }
+            contact(mut a,mut world.bodies[j])
+        }
+        world.bodies[i] = a
+    }
+}
+
+priv fn setup(mut b: Rigid, a: [f32], shift: Vector, elapsed: f64, fraction: f64) {
+    let flags = a[2].to_u32()
+    let kind = a[1].to_u32()
+    let half = read3(a,3).mul(0.5)
+    if (flags & 1) != 0 {
+        half.x *= 2.0
+        half.z = half.x
+        if (flags & 4) == 0 { half.y = half.x }
+    }
+    let target = read3(a,6)
+    let heading = a[23].to_f64()
+    if b.id != a[0] || b.kind != kind || b.flags != flags || b.half.sub(half).len2() != 0.0 || a[16] != 0.0 {
+        b = Rigid { id: a[0], kind, flags, half, pos: target, vel: read3(a,9), yaw: heading, target, heading }
+        b.upright()
+    } else {
+        b.pos = b.pos.add(shift)
+        b.target = b.target.add(shift)
+    }
+    let inv = 1.0/std.num.max(a[12].to_f64(),0.001)
+    b.inverse = if kind == 0 { inv } else { 0.0 }
+    b.inertia = if kind != 0 || (flags & 2) != 0 { 0.0 } else if b.sphere() { 2.5*inv/std.num.max(half.x*half.x,0.000001) }
+        else if b.cylinder() { 2.0*inv/std.num.max(half.x*half.x,0.000001) }
+        else { 3.0*inv/std.num.max(half.x*half.x+half.z*half.z,0.000001) }
+    b.grip = std.num.max(a[13].to_f64(),0.0)
+    b.bounce = std.num.clamp(a[14].to_f64(),0.0,1.0)
+    b.gm = a[25].to_f64()
+    b.acc = if b.gm > 0.0 { Vector {} } else { read3(a,20).mul(inv) }
+    b.acc.y -= 9.81*a[15].to_f64()
+    if kind == 0 { b.vel = b.vel.add(read3(a,17).mul(inv)) }
+    if kind == 1 { b.vel = Vector {} }
+    if kind == 2 {
+        b.vel = read3(a,9)
+        b.omega.y = a[24].to_f64()
+    }
+    if kind == 3 {
+        if elapsed > 0.0 {
+            let end = b.target.add(target.sub(b.target).mul(fraction))
+            b.vel = end.sub(b.pos).mul(1.0/elapsed)
+            let angle = shortest(b.heading-b.yaw)+shortest(heading-b.heading)*fraction
+            b.omega.y = angle/elapsed
+        }
+        b.target = target
+        b.heading = heading
+    }
+}
+
+priv fn shortest(t: f64) -> f64 {
+    let tau = 6.283185307179586
+    t-std.f64.floor(t/tau+0.5)*tau
+}
+
+priv fn pose(b: Rigid, t: f64, id: f32, mut out: [f32]) {
+    let p = b.pos.add(b.vel.mul(t))
+    let v = b.vel
+    let q = b.axis
+    let r = b.real
+    if b.kind == 4 {
+        p = p.add(b.acc.mul(t*t*0.5))
+        v = v.add(b.acc.mul(t))
+    }
+    if !b.sphere() || b.kind == 2 || b.kind == 3 {
+        let half = (b.yaw+t*b.omega.y)*0.5
+        q.y = std.f64.sin(half)
+        r = std.f64.cos(half)
+    }
+    out[0] = id
+    let data = [p.x,p.y,p.z,v.x,v.y,v.z,q.x,q.y,q.z,r]
+    for i in 0..10u64 { out[i+1] = data[i].to_f32() }
+}
+
+priv fn valid_args(a: [f32]) -> bool {
+    for v in a { if !std.f32.is_finite(v) { return false } }
+    true
+}
+
+/// Sort by stable ID, keeping only the first declaration of each body.
+/// Advance consecutive recordings in submission order, even if output is full.
+priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, sample: f32, words: [f32], mut out: [f32]) -> u64 {
+    let offsets = [0u64;32]
+    let n = 0u64
+    let start = 0u64
+    let end = 0u64
+    let i = 0u64
+    while i+2 <= words.len() {
+        let op = words[i]
+        let size = words[i+1].to_u64()
+        i += 2
+        if size > words.len()-i { break }
+        if op == 62.0 && size >= 4 && size <= 4096 && size%2 == 0 && valid_args(words[i..i+size]) {
+            start = i
+            end = i+size
+        }
+        if op == 60.0 && n < 32 && size == 26 && valid_args(words[i..i+size]) {
+            let j = 0u64
+            while j < n && words[offsets[j]] < words[i] { j += 1 }
+            if j == n || words[offsets[j]] != words[i] {
+                let k = n
+                while k > j {
+                    offsets[k] = offsets[k-1]
+                    k -= 1
+                }
+                offsets[j] = i
+                n += 1
+            }
+        }
+        i += size
+    }
+    if n == 0 { return 0 }
+    world.active = true
+    if n == 1 && words[offsets[0]+1] == 4.0 && words[offsets[0]+16] != 0.0 { world.remainder = 0.0 }
+    let h = if end > start { 1.0/1920.0 } else { 1.0/120.0 }
+    let ticks = std.f64.floor((world.remainder+dt)/h).to_u64()
+    let elapsed = ticks.to_f64()*h
+    let fraction = if dt > 0.0 { std.num.clamp((elapsed-world.remainder)/dt,0.0,1.0) } else { 0.0 }
+    world.remainder += dt-elapsed
+    let previous = world.bodies
+    for k in 0..n {
+        let first = offsets[k]
+        let row = words[first..first+words[first-1].to_u64()]
+        let body = Rigid {}
+        for j in 0..world.count {
+            if previous[j].id == row[0] {
+                body = previous[j]
+                break
+            }
+        }
+        setup(mut body,row,shift,elapsed,fraction)
+        world.bodies[k] = body
+    }
+    world.count = n
+    for tick in 0..ticks { solve(mut world,h,words[start..end]) }
+    let used = 0u64
+    for k in 0..n {
+        if used+11 > out.len() { break }
+        let id = world.bodies[k].id
+        if record != 0.0 && (id != record || sample == 0.0) { continue }
+        pose(world.bodies[k],world.remainder,if record != 0.0 { sample } else { id },mut out[used..used+11])
+        used += 11
+    }
+    used
+}
+
+@export("stage_worlds_size")
+pub fn stage_worlds_size() -> u32 { std.mem.size_of<Worlds>().to_u32() }
+
+@export("stage_simulate")
+pub fn stage_simulate(mut state: Worlds, dt: f32, words: [f32], mut out: [f32]) -> u32 {
+    let offset = 0u64
+    let used = 0u64
+    let step = 0u32
+    let live = 0u32
+    while offset+2 <= words.len() && step < 256 {
+        let header = offset
+        let first = words[offset]
+        let size = words[offset+1]
+        if !(size >= 0.0 && size <= (words.len()-offset-2).to_f32()) { break }
+        offset += 2+size.to_u64()
+        let key = 0.0f32
+        let delta = dt
+        let record = 0.0f32
+        let sample = 0.0f32
+        let shift = Vector {}
+        let reset = false
+        let start = header
+        if first == 61.0 && size == 8.0 && valid_args(words[header+2..offset]) {
+            key = words[header+2]
+            delta = words[header+3]
+            reset = words[header+4] != 0.0
+            record = words[header+5]
+            sample = words[header+6]
+            shift = read3(words,header+7)
+            start = offset
+        } else if first != 60.0 && first != 62.0 { continue }
+        while offset+2 <= words.len() && words[offset] != 61.0 {
+            let count = words[offset+1]
+            if !(count >= 0.0 && count <= (words.len()-offset-2).to_f32()) { break }
+            offset += 2+count.to_u64()
+        }
+        step += 1
+        let slot = 64u64
+        for k in 0..64u64 {
+            if state.slots[k].count > 0 && state.slots[k].key == key {
+                slot = k
+                break
+            }
+            if slot == 64 && state.slots[k].count == 0 { slot = k }
+        }
+        if slot == 64 || (!state.slots[slot].active && live >= 32) { continue }
+        if !state.slots[slot].active { live += 1 }
+        if reset || state.slots[slot].count == 0 {
+            state.slots[slot].key = key
+            state.slots[slot].count = 0
+            state.slots[slot].remainder = 0.0
+        }
+        let seconds = std.num.clamp(delta.to_f64(),0.0,0.1)
+        let cap = out.len()
+        used += step_world(mut state.slots[slot],seconds,shift,record,sample,words[start..offset],mut out[used..cap])
+    }
+    for k in 0..64u64 {
+        if !state.slots[k].active { state.slots[k].count = 0 }
+        state.slots[k].active = false
+    }
+    (used/11).to_u32()
+}
+
+test "free flight includes fractional ticks and seeking discards them" {
+    let world = Simulation {}
+    let particle = [0.0f32;28]
+    particle[0] = 60.0
+    particle[1] = 26.0
+    particle[2] = 5.0
+    particle[3] = 4.0
+    particle[11] = 12.0
+    particle[12] = 19.6
+    particle[14] = 2.0
+    particle[23] = -19.6
+    let out = [0.0f32;11]
+    for i in 0..289 {
+        assert step_world(mut world,1.0/144.0,Vector {},0.0,0.0,particle,mut out) == 11
+    }
+    let t = 289.0f32/144.0
+    assert std.f32.abs(out[1]-12.0*t) < 0.003
+    assert std.f32.abs(out[2]-(19.6-4.9*t)*t) < 0.003
+    assert std.f32.abs(out[5]-(19.6-9.8*t)) < 0.003
+    particle[18] = 1.0
+    let _ = step_world(mut world,0.0,Vector {},0.0,0.0,particle,mut out)
+    for j in 0..6u64 { assert out[j+1] == particle[j+8] }
+}
+
+// Two BODY commands, platform first. Poses are sorted by key, rider first.
+priv fn platform_test(grip: f32) -> [f32;56] {
+    [
+        60.0f32,26.0, 2.0,3.0,0.0, 2.0,0.2,2.0, 0.0,0.9,0.0, 0.0,0.0,0.0,
+        1.0,grip,0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0,
+        60.0,26.0, 1.0,0.0,3.0, 0.35,0.0,0.0, 0.0,1.35,0.0, 0.0,0.0,8.0,
+        1.0,grip,0.0,1.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0, 0.0,0.0,0.0
+    ]
+}
+
+test "wrapping a moving surface preserves contact across partial ticks" {
+    let world = Simulation {}
+    let body = platform_test(0.5)
+    let out = [0.0f32;22]
+    body[10] = 47.6
+    body[38] = body[10]
+    let _ = step_world(mut world,0.0,Vector {},0.0,0.0,body,mut out)
+    for dt in [0.017f32,0.019,0.05,0.004,0.016] {
+        body[10] += dt*8.0
+        let shift = Vector {}
+        if body[10] > 48.0 {
+            body[10] -= 48.0
+            shift.z = -48.0
+        }
+        assert step_world(mut world,dt.to_f64(),shift,0.0,0.0,body,mut out) == 22
+        assert std.f32.abs(out[3]-body[10]) < 0.001 && std.f32.abs(out[2]-1.35) < 0.001
+        assert std.f32.abs(out[6]-8.0) < 0.01 && std.f32.abs(out[17]-8.0) < 0.01
+    }
+}
+
+test "friction determines whether a rider stops with a braking surface" {
+    for grip in [0.0f32,1.0] {
+        let world = Simulation {}
+        let body = platform_test(grip)
+        let out = [0.0f32;22]
+        let _ = step_world(mut world,0.0,Vector {},0.0,0.0,body,mut out)
+        let dt = 0.42f32/60.0
+        for i in 1..321u32 {
+            let v = if i <= 120 { 8.0f32 } else { std.num.max(0.0f32,8.0-9.5*(i-120).to_f32()*dt) }
+            body[10] += v*dt
+            let _ = step_world(mut world,dt.to_f64(),Vector {},0.0,0.0,body,mut out)
+            if i > 1 && i <= 120 { assert std.f32.abs(out[17]-8.0) < 0.01 }
+        }
+        if grip == 0.0 { assert out[2] < 0.0 && std.f32.abs(out[6]-8.0) < 0.01 }
+        else { assert out[2] > 1.3 && std.f32.abs(out[6]) < 0.1 }
+    }
+}
+
+test "only friction turns a rider with its platform" {
+    for grip in [0.0f32,0.9] {
+        let world = Simulation {}
+        let body = platform_test(grip)
+        body[5] = 20.0
+        body[7] = 20.0
+        body[41] = 5.0
+        let out = [0.0f32;22]
+        for i in 0..121u32 {
+            let a = i.to_f32()/120.0
+            body[8] = 10.0*(1.0-std.f32.cos(a))
+            body[10] = 10.0*std.f32.sin(a)
+            body[25] = a
+            let _ = step_world(mut world,if i == 0 { 0.0 } else { 1.0/60.0 },Vector {},0.0,0.0,body,mut out)
+        }
+        assert std.f32.abs(out[2]-1.35) < 0.01
+        if grip == 0.0 { assert std.f32.abs(out[1]) < 0.01 && std.f32.abs(out[3]-10.0) < 0.01 }
+        else { assert std.f32.abs(out[1]-body[8]) < 0.1 && std.f32.abs(out[3]-body[10]) < 0.1 }
+    }
+}
+
+test "a falling ball settles, resets and takes one impulse" {
+    let world = Simulation {}
+    let body = platform_test(0.0)
+    body[3] = 1.0
+    body[32] = 1.0
+    body[33] = 0.5
+    body[37] = 3.0
+    body[41] = 0.0
+    body[42] = 2.0
+    let out = [0.0f32;22]
+    for i in 0..120 { let _ = step_world(mut world,1.0/60.0,Vector {},0.0,0.0,body,mut out) }
+    assert std.f32.abs(out[2]-1.5) < 0.01
+    body[46] = 1.0
+    body[47] = 6.0
+    assert step_world(mut world,1.0/60.0,Vector {},0.0,0.0,body[28..56],mut out) == 11
+    assert out[2] > 2.9 && std.f32.abs(out[4]-3.0) < 0.01
+}
+
+test "a flat footprint takes up spin through grip and coasts after separation" {
+    for grip in [0.0f64,0.8] {
+        let bed = Rigid { half: xyz(2.0,0.1,2.0), omega: xyz(0.0,1.0,0.0), grip }
+        let toy = Rigid { flags: 5, half: xyz(0.35,0.35,0.35), inverse: 1.0, inertia: 2.0/(0.35*0.35), grip }
+        for i in 0..12u32 {
+            toy.pos.y = 0.449
+            toy.vel.y = -0.08175
+            contact(mut toy,mut bed)
+            if i == 0 { assert toy.omega.y < 0.5 }
+        }
+        let rate = toy.omega.y
+        if grip == 0.0 { assert rate == 0.0 } else { assert std.f64.abs(rate-1.0)<0.0001 }
+        toy.pos.y = 1.0
+        bed.omega.y = -1.0
+        contact(mut toy,mut bed)
+        assert toy.omega.y == rate
+    }
+}

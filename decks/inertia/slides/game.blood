@@ -14,7 +14,7 @@ fn game_slide() -> stage.Slide<State> {
 
 /// `phase`: 0 driving, 1 Duck fell off, 2 home.
 @derive(Copy) @repr(C)
-pub struct Game { pub phase: u32 = 0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {}, pub steer: f32 = 0.0, pub gone: f32 = 0.0, pub clock: f32 = 0.0, pub far: f32 = 0.0, pub save: f32 = 0.0, pub view: f32 = 0.0, pub strain: f32 = 0.0, pub started: bool = false }
+pub struct Game { pub phase: u32 = 0, pub truck: Pose = Pose {}, pub duck: Rider = Rider {}, pub steer: f32 = 0.0, pub gone: f32 = 0.0, pub clock: f32 = 0.0, pub far: f32 = 0.0, pub save: f32 = 0.0, pub view: f32 = 0.0, pub strain: f32 = 0.0, pub started: bool = false, pub target: Pose = Pose {} }
 
 const GAME_START: Pose = Pose { x: 40.0, z: 120.0 }
 const GAME_GRIP: f32 = 0.5
@@ -29,6 +29,7 @@ priv fn begin_at(mut p: Game, d: f32) {
     p.far = d
     p.save = d
     p.truck = Pose { x: t.x, z: t.z, yaw: t.yaw }
+    p.target = p.truck
     p.view = t.yaw
     p.duck = place_on(p.truck, 0.0, BED_Y, -1.2)
     p.started = false
@@ -55,8 +56,14 @@ fn game_tick(mut st: State, in: stage.Input, begin: bool) {
         if in.preview() { p.steer = 0.4 }
     }
     if !begin && p.started {
-        if in.motion("game") is .Some(m) { read_rider(mut p.duck, m, BED_Y) }
+        if in.motion("game") is .Some(m) {
+            p.truck = p.target
+            read_rider(mut p.duck, m, BED_Y)
+        }
     }
+    // Advance the driven target for the next simulation step. Draw the
+    // truck at the instant that produced the current contact sample.
+    let shown = p.truck
     let (n, dt) = slices(in.dt)
     let turn = if p.phase == 0 { 0.0 - in.steer() } else { 0.0 }
     let slow = in.held(.Letter('s'))
@@ -90,6 +97,8 @@ fn game_tick(mut st: State, in: stage.Input, begin: bool) {
         p.phase = 2
         p.clock = 0.0
     }
+    p.target = p.truck
+    p.truck = shown
     if p.phase == 1 && p.clock > 3.4 { begin_at(mut p, std.f32.max(p.save, 2.0)) }
     let d = p.truck.yaw - p.view
     stage.chase(mut p.view, p.view + d, 0.35, in.dt)
@@ -99,7 +108,7 @@ fn game_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
     let p = s.game
     if !p.started { return }
     g.simulation("game", g.dt, reset: reset)
-    vehicle(mut g, "game", p.truck, p.duck, bed(GAME_GRIP, false))
+    vehicle(mut g, "game", p.target, p.duck, bed(GAME_GRIP, false))
 }
 fn game_shot(st: State, g: stage.Gfx) -> stage.Shot {
     let p = st.game
@@ -184,7 +193,7 @@ fn keycap(mut g: stage.Gfx, x: f32, y: f32, letter: str) {
     g.text(x + 22.0, y, letter, size: 27.0, weight: 800.0, font: .Rounded, align: .Center, anchor: .Middle)
 }
 
-// tools/check-web.mjs drives the full road with Avian and both driving styles.
+// tools/check-web.mjs drives the full road with both driving styles.
 test "a fall resets the game at the last checkpoint" {
     let s = State {}
     begin_at(mut s.game, 2.0)

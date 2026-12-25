@@ -18,7 +18,7 @@ typedef struct {
     int32_t (*trapped)(void);
     const char *(*trapMessage)(void);
     uint64_t bytes;
-    __unsafe_unretained NSString *dir;
+    __unsafe_unretained NSString *dir, *models;
 } Deck;
 
 typedef struct {
@@ -32,7 +32,8 @@ typedef struct {
     bool rendered;
 } View;
 
-static uint32_t (*simulate)(float, const float *, size_t, float *);
+static void *worlds;
+static uint32_t (*simulate)(void *, float, const float *, size_t, float *, size_t);
 static Deck decks[256];
 static NSMutableArray *deckDirs;
 static int deckCount;
@@ -113,7 +114,7 @@ static bool viewRun(int which) {
     }
     // Layout can run the deck several times. Submit only the committed result.
     if (v->in.physics && v->out.words) {
-        v->in.n_body = simulate(v->in.dt, v->words, v->out.words, v->in.bodies[0]);
+        v->in.n_body = simulate(worlds, v->in.dt, v->words, v->out.words, v->in.bodies[0], 32*11);
     }
     v->failed = false;
     return true;
@@ -327,23 +328,13 @@ static void control(StageInput *in, uint32_t id, float value) {
     *event = (StageCtl){id, value, 1};
 }
 
-// 3D gets coarser when the GPU cannot keep up with the screen, and finer again when there is plenty of room.
-static const float kDetail[] = {1, 0.85f, 0.7f};
-static int detailLevel;
-static unsigned overBudget, underBudget;
-// The legacy 3D renderer only varies its render target. Normal decks
-// start at full size regardless of a previous slide's measured workload.
-static void startDetail(float cost, NSUInteger pixels) {
-    static float priorCost;
-    static NSUInteger priorPixels;
-    if (cost == priorCost && pixels == priorPixels) return;
-    priorCost = cost;
-    priorPixels = pixels;
-    detailLevel = cost > 1 && cost*pixels > 6100000 ? 1 : 0;
-    overBudget = underBudget = 0;
+static BOOL hasScene(Commands c) {
+    for (size_t i=0; i+1<c.count; i+=2+(size_t)c.words[i+1])
+        if (c.words[i] == OP_SCENE) return YES;
+    return NO;
 }
 static bool stats, traceFrames;
-static int environmentRate = 60;
+static int sceneRate = 60;
 
 // Let a hot or power-limited Mac rest between pictures. Wait for sustained
 // recovery before returning to the normal cadence.
@@ -354,8 +345,8 @@ static void updatePowerBudget(double now) {
     NSProcessInfo *info = NSProcessInfo.processInfo;
     if (info.thermalState >= NSProcessInfoThermalStateSerious) coolUntil = now + 30;
     int rate = info.isLowPowerModeEnabled || now < coolUntil ? 30 : 60;
-    if (stats && rate != environmentRate) fprintf(stderr, "stage: power budget %d fps\n", rate);
-    environmentRate = rate;
+    if (stats && rate != sceneRate) fprintf(stderr, "stage: power budget %d fps\n", rate);
+    sceneRate = rate;
 }
 static double frameStart;
 // GPU completions can bunch up or miss a refresh. Measure the spacing of
@@ -370,7 +361,7 @@ static int compareTime(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-static void presented(double time, EnvironmentFrame frame) {
+static void presented(double time, SceneFrame frame) {
     if (!time) {
         pacing.dropped++;
         return;
@@ -388,7 +379,7 @@ static void presented(double time, EnvironmentFrame frame) {
     qsort(pacing.gaps, n, sizeof(double), compareTime);
     qsort(pacing.work, m, sizeof(double), compareTime);
     fprintf(stderr, "stage: %.1f audience fps, scene scale %.2f, display p95 %.2f max %.2f ms, %u dropped, main p50 %.2f p95 %.2f ms\n",
-            n / elapsed, frame.width ? frame.scale : kDetail[detailLevel], pacing.gaps[(n - 1) * 95 / 100], pacing.gaps[n - 1],
+            n / elapsed, frame.width ? frame.scale : 1, pacing.gaps[(n - 1) * 95 / 100], pacing.gaps[n - 1],
             pacing.dropped, m ? pacing.work[m / 2] : 0, m ? pacing.work[(m - 1) * 95 / 100] : 0);
     if (frame.width) {
         const char *names[] = {"Low", "Medium", "High"};
@@ -401,10 +392,10 @@ static void presented(double time, EnvironmentFrame frame) {
     pacing.shown = pacing.dropped = pacing.frames = 0;
 }
 
-static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
+static void adjustDetail(double took, double interval, SceneFrame frame) {
     static double samples[256], sum, since, last, previousInterval;
     static unsigned n;
-    static EnvironmentFrame prior;
+    static SceneFrame prior;
     double now = CACurrentMediaTime();
     // Compositing a cached still says nothing about available scene headroom.
     if (frame.held) return;
@@ -415,8 +406,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
         // Start a fresh window after a cadence change, resize, pause or preset
         // change. Stale measurements must not affect the new setting.
         if (frame.automatic && (!prior.automatic || restart))
-            [renderer sampleEnvironmentLoad:0];
-        overBudget = underBudget = 0;
+            [renderer sampleSceneLoad:0];
         prior = frame;
         previousInterval = interval;
         since = now;
@@ -438,16 +428,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             // invest its extra time in higher detail or a denser shading grid.
             double load = median / interval;
             if (interval > 1.0 / 60) load = MAX(.75, load);
-            [renderer sampleEnvironmentLoad:load];
-        }
-    } else {
-        // Existing Bevy scenes have their own scale and display-rate target.
-        // A single slow frame or shader build shouldn't defocus a slide.
-        overBudget = median > interval * .97 && detailLevel < 2 ? overBudget + 1 : 0;
-        underBudget = median < interval * .58 && detailLevel > 0 ? underBudget + 1 : 0;
-        if (overBudget >= 2 || underBudget >= 4) {
-            detailLevel += overBudget ? 1 : -1;
-            overBudget = underBudget = 0;
+            [renderer sampleSceneLoad:load];
         }
     }
     sum = n = 0;
@@ -542,23 +523,17 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
     static id<MTLTexture> scrap;
     if (!o) scrap = [renderer target:scrap width:8 height:8];
     BOOL stage = self == stagePane;
-    if (stage) {
-        startDetail(renderCost(c),d.texture.width*d.texture.height);
-        renderer.detail = kDetail[detailLevel];
-    }
-    // Both renderers submit 3D work before our composite. Include that time in
-    // auto-scaling, or the final text pass alone always looks cheap.
+    // Include scene work in auto-scaling, not just the final composite.
     CFTimeInterval start = stage ? CACurrentMediaTime() : 0;
     // A previous drawable can still be waiting for display. Put a timestamp
     // on this queue *after* that wait, immediately before Stage's GPU work.
-    id<MTLCommandBuffer> begin = stage && renderer.hasEnvironments ? [renderer.queue commandBuffer] : nil;
+    id<MTLCommandBuffer> begin = stage && hasScene(c) ? [renderer.queue commandBuffer] : nil;
     [begin commit];
     resources[self.view].live = stage;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
-    renderer.detail = 1;
     if (stage) [self judge:c buffer:cb];
     if (stage) {
-        EnvironmentFrame frame = resources[self.view].environment;
+        SceneFrame frame = resources[self.view].sceneFrame;
         static unsigned frames;
         unsigned serial = ++frames;
         double step = views[VIEW_LIVE].in.dt;
@@ -570,7 +545,7 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             dispatch_async(dispatch_get_main_queue(), ^{ presented(time, frame); });
         }];
         double interval = 1.0 / MAX(self.window.screen.maximumFramesPerSecond, 30);
-        if (frame.width) interval = MAX(interval, 1.0 / environmentRate);
+        if (frame.width) interval = MAX(interval, 1.0 / sceneRate);
         [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
             double took = b.GPUEndTime - b.GPUStartTime;
             double before = begin.GPUEndTime;
@@ -580,12 +555,12 @@ static void adjustDetail(double took, double interval, EnvironmentFrame frame) {
             dispatch_async(dispatch_get_main_queue(), ^{ adjustDetail(took, interval, frame); });
         }];
     }
-    BOOL pace = stage && resources[self.view].environment.width;
-    if (pace) [cb presentDrawable:d afterMinimumDuration:1.0/environmentRate];
+    BOOL pace = stage && resources[self.view].sceneFrame.width;
+    if (pace) [cb presentDrawable:d afterMinimumDuration:1.0/sceneRate];
     else [cb presentDrawable:d];
     _overlay.hidden = !used || !o;
     if (o && used) {
-        if (pace) [cb presentDrawable:o afterMinimumDuration:1.0/environmentRate];
+        if (pace) [cb presentDrawable:o afterMinimumDuration:1.0/sceneRate];
         else [cb presentDrawable:o];
     }
     [cb commit];
@@ -897,7 +872,7 @@ static void photograph(void) {
 - (void)tick:(CADisplayLink *)link {
     if (stats && !nested) frameStart = CACurrentMediaTime();
     CFTimeInterval now = link.targetTimestamp;
-    if (renderer.hasEnvironments) updatePowerBudget(now);
+    if (resources[VIEW_LIVE].sceneFrame.width) updatePowerBudget(now);
     double elapsed = lastTick > 0 ? now - lastTick : 1.0 / 60;
     lastTick = now;
     double dt = MIN(MAX(elapsed, 0.0), 0.05);
@@ -905,7 +880,7 @@ static void photograph(void) {
     // Metal shows consecutive frames at the same cadence. Estimate the
     // interval and gradually pay back the difference. Keep the scene
     // clock within 25 ms of real elapsed time and reset after suspension.
-    if (resources[VIEW_LIVE].environment.width && elapsed > 0 && elapsed < .1) {
+    if (resources[VIEW_LIVE].sceneFrame.width && elapsed > 0 && elapsed < .1) {
         if (!_period) _period = dt;
         _period += (dt - _period) * .08;
         double due = dt + _error;
@@ -922,10 +897,10 @@ static void photograph(void) {
     BOOL visible = ((stagePane.window.occlusionState | uiPane.window.occlusionState) & NSWindowOcclusionStateVisible) != 0;
     if (viewRun(VIEW_LIVE) && visible) {
         [stagePane render];
-        if (renderer.hasEnvironments) {
+        {
             // Mixed decks get their normal refresh rate on other slides.
-            BOOL scene = resources[VIEW_LIVE].environment.width != 0;
-            float rate = scene ? environmentRate : 120;
+            BOOL scene = resources[VIEW_LIVE].sceneFrame.width != 0;
+            float rate = scene ? sceneRate : 120;
             if (link.preferredFrameRateRange.preferred != rate) {
                 link.preferredFrameRateRange = CAFrameRateRangeMake(MIN(60,rate),rate,rate);
                 _period = _error = 0;
@@ -974,17 +949,16 @@ static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] init
 
 int32_t sg_init(void) {
     @autoreleasepool {
-        const char *path = getenv("STAGE_BEVY_LIB");
-        if (!path || !*path) {
-            fprintf(stderr, "stage: missing Bevy engine path. Run ./stage from the project.\n");
+        const char *folder = getenv("STAGE_GPU_DIR");
+        if (!folder) return 0;
+        NSString *path = [@(folder) stringByAppendingPathComponent:@"engine.dylib"];
+        void *engine = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        uint32_t (*size)(void) = engine ? dlsym(engine,"stage_worlds_size") : NULL;
+        if (!size || !(simulate = dlsym(engine, "stage_simulate")) || !(worlds = calloc(1,size()))) {
+            fprintf(stderr, "stage: unable to initialize Stage physics from %s\n", path.UTF8String);
             return 0;
         }
-        void *engine = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        if (!engine || !(simulate = dlsym(engine, "stage_simulate"))) {
-            fprintf(stderr, "stage: unable to load Bevy and Avian: %s\n", dlerror());
-            return 0;
-        }
-        renderer = [[Renderer alloc] initWithEngine:engine];
+        renderer = [[Renderer alloc] init];
         if (!renderer) return 0;
         deckDirs = [NSMutableArray new];
         for (int i = 0; i < VIEW_COUNT; i++) {
@@ -1001,7 +975,7 @@ int32_t sg_init(void) {
 void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foreground) {
     @autoreleasepool {
         const char *setting = getenv("STAGE_FRAME_STATS");
-        stats = setting || getenv("STAGE_BEVY_STATS");
+        stats = setting != NULL;
         traceFrames = setting && !strcmp(setting,"trace");
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -1023,10 +997,6 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
                               : NSMakeRect(NSMaxX(r) - pw - 24, NSMinY(r) + 24, pw, ph);
             uiPane = [[Pane alloc] initWithView:VIEW_UI title:[@"Presenter: " stringByAppendingString:name] frame:ui];
         }
-        if (renderer.hasEnvironments) {
-            NSView *content = stagePane.window.contentView;
-            [renderer prepareEnvironment:[content convertSizeToBacking:content.bounds.size]];
-        }
         [NSApp finishLaunching];
         if (foreground) {
             [uiPane.window makeKeyAndOrderFront:nil];
@@ -1038,8 +1008,7 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
         }
         if (other && foreground) [stagePane.window toggleFullScreen:nil];
         displayLink = [stagePane.window.contentView displayLinkWithTarget:ticker selector:@selector(tick:)];
-        displayLink.preferredFrameRateRange = renderer.hasEnvironments
-            ? CAFrameRateRangeMake(60, 60, 60) : CAFrameRateRangeMake(60, 120, 120);
+        displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
         [displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
 }
@@ -1088,6 +1057,10 @@ int32_t sg_deck_load(const uint8_t *path, size_t n, const uint8_t *dir, size_t d
         NSString *folder = str(dir, dn);
         [deckDirs addObject:folder];
         d.dir = folder;
+        NSString *models = [NSString stringWithContentsOfFile:[p stringByAppendingString:@".models"]
+                                                   encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        [deckDirs addObject:models];
+        d.models = models;
         decks[deckCount] = d;
         return deckCount++;
     }
@@ -1100,7 +1073,7 @@ void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
         View *v = &views[which];
         v->rendered = false;
         if (which == VIEW_LIVE && simulate && (!keep || deck < 0)) {
-            v->in.n_body = simulate(0, NULL, 0, v->in.bodies[0]);
+            v->in.n_body = simulate(worlds, 0, NULL, 0, v->in.bodies[0], 32*11);
         }
         if (deck < 0) {
             v->deck = -1;
@@ -1118,6 +1091,7 @@ void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
         v->deck = deck;
         resources[which] = [ViewResources new];
         resources[which].directory = d->dir;
+        resources[which].models = d->models;
         resources[which].viewID = which;
     }
 }
@@ -1216,8 +1190,8 @@ void sg_view_render(uint32_t which, uint32_t height) {
 
 int32_t sg_view_png(uint32_t which, uint32_t height, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        // Environments smooth their picture over frames, so let a still settle.
-        int frames = renderer.hasEnvironments ? 24 : 1;
+        // Reuse the command buffer for all samples without stepping physics.
+        int frames = hasScene(commandsOf(which)) ? 24 : 1;
         for (int i = 0; i < frames; i++) sg_view_render(which, height);
         id<MTLTexture> t = renderer.views[@(which)];
         if (!t) return 0;

@@ -1,0 +1,121 @@
+/// SI units. +Y is up. Flight is parallel to the shore, towards +Z.
+namespace coast
+
+priv const PI: f32 = 3.141592654
+priv const G: f32 = 9.81
+priv const SPAN: f32 = 14.0
+
+@derive(Copy)
+priv struct Vortices { spacing: f32, circulation: f32, sink: f32 }
+
+/// Elliptic loading, steady level flight. The shader uses the same circulation
+/// for induced surface wind and vortex descent. The water response is one-way.
+priv fn vortices(mass: f32, speed: f32) -> Vortices {
+    let b = PI * SPAN / 4.0
+    let circulation = mass * G / (1.225 * speed * b)
+    Vortices { spacing: b, circulation, sink: circulation / (2.0 * PI * b) }
+}
+
+const PATCH: u32 = 72
+const GRASS_LOW: u32 = 73
+const GRASS_MEDIUM: u32 = 74
+const GRASS_HIGH: u32 = 75
+const GRASS_FAR: u32 = 76
+const BREAKER: u32 = 78
+
+const HDR: u32 = 2
+const DEPTH: u32 = 3
+
+fn beach(mut space: stage.Space, time: f32, pass: f32, height: f32, plane: bool) {
+    let wake = vortices(2320.0,36.0)
+    let y = std.num.clamp(height,3.4,150.0)
+    for tier in 0..3u32 {
+        let p = stage.GpuLayer {}
+        let q = tier.to_f32()
+        let near = if tier == 0 { 128u32 } else if tier == 1 { 192u32 } else { 256u32 }
+        let size = near*2
+        let shadow = if tier == 0 { 768u32 } else if tier == 1 { 1280u32 } else { 2048u32 }
+        let wing = if tier == 0 { 256u32 } else { 512u32 }
+        let blades = if tier == 0 { GRASS_LOW } else if tier == 1 { GRASS_MEDIUM } else { GRASS_HIGH }
+        p.grid(PATCH,16,16,1)
+        p.grid(BREAKER,12,16,1)
+        p.grid(blades,1,4,if tier == 0 { 36 } else if tier == 1 { 72 } else { 128 })
+        p.grid(GRASS_FAR,1,2,14)
+        let tiles = near*3/16
+        let pines = if q < 0.5 { 1700u32 } else if q < 1.5 { 3850u32 } else { 6144u32 }
+        let drops = if q < 0.5 { 3000u32 } else if q < 1.5 { 12000u32 } else { 28000u32 }
+        let tufts = 16u32*42
+        let far = 9u32*108
+
+        // The shore solver and wind field belong to the world. The color and
+        // depth buffers belong to the view. Neither advances presentation time.
+        p.target(4, HDR, size, size)
+        p.target(7, HDR, 0, 0)
+        p.target(8, DEPTH, 0, 0)
+        p.target(68, HDR, size, 8)
+        p.target(10, 4, shadow, shadow*2)
+        p.target(11, DEPTH, shadow, shadow*2)
+        let wide = near*6
+        p.target(46, 4, wide, wide)
+        p.target(47, DEPTH, wide, wide)
+        p.target(28, 4, wing, wing)
+        p.target(29, DEPTH, wing, wing)
+        p.target(22, HDR, near, near)
+        p.target(55, HDR, near, near)
+        p.target(59, HDR, near, size)
+        p.target(62, HDR, near, near)
+        p.target(71, HDR, near, size)
+        p.target(77, HDR, tiles, tiles*3)
+        p.compute(45, 77, (tiles+7)/8, (tiles*3+7)/8, [0, 2])
+        p.compute(33, 55, near/8, near/8, [0, 2])
+        p.compute(15, 22, near/8, near/8, [0, 2])
+        p.compute(4, 4, size/8, size/8, [0, 2, 15, 16, 19, 67])
+        p.compute(41, 68, size/8, 1, [0, 2, 15, 19, 67])
+        p.compute(37, 59, near/8, size/8, [0, 1, 2, 4, 15, 16, 19, 67])
+        p.compute(44, 71, near/8, size/8, [0, 2, 15, 16, 19])
+        p.compute(38, 62, near/8, near/8, [0, 2])
+        let shadow_tiles = (near/32)*(near/32)
+        let strips = 6*(size/16)
+        p.mesh(28, 46, 47, 0, PATCH, shadow_tiles, [0, 15, 19])
+        p.mesh(29, 46, 47, 1, PATCH, shadow_tiles*2, [0, 1, 4, 19, 22, 55, 70])
+        p.mesh(30, 46, 47, 1, 38, 1, [0, 1, 4, 15, 19, 34, 35])
+        p.mesh(18, 10, 11, 0, PATCH, shadow_tiles*2, [0, 15, 19])
+        p.mesh(19, 10, 11, 1, PATCH, shadow_tiles*2, [0, 1, 4, 15, 19, 22, 55, 70])
+        p.mesh(43, 10, 11, 1, BREAKER, strips, [0, 1, 4, 15, 19, 22, 55, 68, 70])
+        p.mesh(9, 10, 11, 1, blades, tufts*2, [0, 15, 19])
+        p.mesh(31, 10, 11, 1, 51, 2, [0, 1, 4, 15, 19, 48, 49, 53])
+        p.mesh(21, 10, 11, 1, 37, 2, [0, 1, 4, 15, 19, 34, 35])
+        p.mesh(12, 28, 29, 0, 21, 1, [0, 20])
+        p.mesh(14, 7, 8, 2, 21, 1, [0, 12, 15, 19, 20, 29, 31, 56])
+        p.mesh(25, 7, 8, 1, 42, 1, [0, 12, 15, 19, 30, 41, 43, 44, 52, 56])
+        p.draw(27, 7, 8, 1, 6, pines, [0, 1, 12, 15, 19, 45, 56, 63, 64])
+        p.mesh(23, 7, 8, 1, 38, 1, [0, 1, 4, 11, 12, 15, 19, 29, 30, 31, 34, 35, 39, 40, 43, 47, 56])
+        p.mesh(24, 5, 6, 1, 42, 1, [0, 12, 15, 19, 30, 41, 43, 44, 52, 56])
+        p.draw(26, 5, 6, 1, 6, pines, [0, 1, 12, 15, 19, 45, 56, 63, 64])
+        p.mesh(6, 5, 6, 1, PATCH, tiles*tiles, [0, 1, 7, 11, 12, 13, 14, 15, 17, 19, 24, 25, 26, 27, 29, 30, 31, 32, 47, 56, 59, 77])
+        p.mesh(22, 5, 6, 1, 36, 1, [0, 1, 4, 11, 12, 15, 19, 29, 30, 31, 34, 35, 39, 40, 43, 47, 56])
+        p.mesh(10, 5, 6, 1, blades, tufts, [0, 11, 12, 15, 19, 29, 31, 47, 56])
+        p.mesh(11, 5, 6, 1, GRASS_FAR, far, [0, 11, 12, 15, 19, 29, 31, 47, 56])
+        p.mesh(32, 5, 6, 1, 50, 1, [0, 1, 4, 11, 12, 15, 19, 29, 31, 47, 48, 49, 53, 54, 56])
+        p.mesh(13, 5, 6, 1, 21, 1, [0, 12, 15, 19, 20, 29, 31, 56])
+        p.draw(16, 5, 6, 17, 6, 1, [0])
+        p.translucent()
+        p.mesh(7, 9, 6, 6, PATCH, tiles*tiles*2, [0, 1, 4, 5, 7, 11, 12, 15, 19, 22, 29, 30, 31, 32, 47, 55, 56, 59, 62, 70, 71, 77])
+        p.mesh(42, 9, 6, 17, BREAKER, strips, [0, 1, 4, 11, 12, 15, 19, 22, 29, 30, 31, 32, 47, 55, 56, 62, 68, 70])
+        p.draw(39, 9, 6, 17, 6, drops, [0, 12, 15, 16, 19, 32, 56, 67])
+        space.procedural(tier,[
+            14.0,y,(time-pass)*36.0,36.0,
+            wake.spacing,wake.circulation,4.0/(wake.spacing*wake.spacing)+1.0/(y*y),0.6,
+            if plane { 1.0 } else { 0.0 },near.to_f32(),size.to_f32(),shadow.to_f32(),
+            0.0,0.0,0.0,0.0,
+        ],p)
+    }
+}
+
+test "a heavier aircraft generates more circulation, doubling speed halves it" {
+    let v = vortices(2320.0, 36.0)
+    assert v.circulation > 46.0 && v.circulation < 48.0
+    assert v.sink > 0.64 && v.sink < 0.70
+    assert vortices(2320.0,72.0).sink == v.sink*0.5
+    assert vortices(1160.0,36.0).circulation == v.circulation*0.5
+}

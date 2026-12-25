@@ -121,6 +121,9 @@ function checkTurn(result) {
   input.events.set(control(result, "Left"), 1);
   let previous,
     heading,
+    departureSpeed,
+    departureDirection,
+    lastHeading,
     firstAirAngle,
     lastSpin = 0,
     samples = 0;
@@ -153,11 +156,18 @@ function checkTurn(result) {
     const vx = val("guess.duck.vx"),
       vz = val("guess.duck.vz");
     const yaw = val("guess.duck.yaw");
-    assert(Math.abs(yaw - Math.atan2(vx, vz)) < 0.001);
+    // The flat footprint transmits torque even when the center slides.
+    // In flight linear velocity and angular velocity are independent.
     if (val("guess.duck.off")) {
       heading ??= yaw;
-      assert(Math.abs(yaw - heading) < 0.001, "Duck turned in midair");
+      departureSpeed ??= yaw - lastHeading;
+      departureDirection ??= Math.atan2(vx, vz);
+      assert(Math.abs(Math.atan2(vx, vz) - departureDirection) < 0.001);
+      assert(Math.abs(yaw - lastHeading - departureSpeed) < 0.003, "Airborne torque");
+    } else {
+      assert(Math.abs(yaw - val("guess.truck.yaw")) < 0.06, "No torque from the bed");
     }
+    lastHeading = yaw;
     // Measure where the actual rubber duck moves, independently of the arrow.
     const duck = model("models/duck.glb", "rubber");
     const [x, y] = project([duck[9], duck[10] + 0.65, duck[11]], camera);
@@ -189,7 +199,8 @@ function checkTurn(result) {
     samples++;
   }
   assert(samples > 200 && heading !== undefined);
-  assert(val("guess.truck.yaw") - heading > 0.8);
+  assert(heading - departureDirection > 0.5, "Heading follows travel instead of contact");
+  assert(lastHeading - heading > 0.2, "Lost angular momentum on takeoff");
 }
 function checkReplay(result) {
   assert(val("recording.ready") && val("alternate.ready"));
@@ -208,20 +219,21 @@ function checkReplay(result) {
     assert.deepEqual(ducks[0][1].slice(0, 12), ducks[1][1].slice(0, 12));
     return ducks[0][1].slice(0, 12);
   }
-  const open = seek(1.8);
+  // A wide footprint stays supported longer than a single point.
+  const open = seek(1.95);
   assert(open[10] < 0.8);
   seek(0.5);
-  assert.deepEqual(seek(1.8), open);
+  assert.deepEqual(seek(1.95), open);
   input.events.set(control(result, "Sides on the truck"), 1);
   frame();
   result = frame();
-  const enclosed = seek(1.8);
+  const enclosed = seek(1.95);
   assert(Math.abs(enclosed[10] - 0.98) < 0.01 && enclosed[9] > open[9] + 1);
   input.events.set(control(result, "Sides on the truck"), 0);
   frame();
   result = frame();
   assert.equal(deck.count, 0, "Toggling sides restarted the recording");
-  assert.deepEqual(seek(1.8), open);
+  assert.deepEqual(seek(1.95), open);
 }
 // Pilot the same road with and without slowing for bends.
 function road(distance) {

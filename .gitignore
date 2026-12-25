@@ -5,9 +5,8 @@ proposal.json
 preview*.png
 .stage/
 !/stage
-/bevy/target/
+/*/target/
 __pycache__/
-# The beach scene stays local. Its asset file is over GitHub's size limit.
-/decks/coast/
-/engine/assets/
+# GPU asset packs are generated locally from pinned sources.
+*.stagepack
 .DS_Store

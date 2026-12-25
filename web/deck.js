@@ -129,12 +129,12 @@ export class Deck {
             firstPhysics = Math.min(start, firstPhysics);
             endPhysics = j;
           }
-          // Bevy reads the raw stream. During playback avoid creating a
+          // Stage reads the raw stream. During playback avoid creating a
           // typed array and tuple for every model, mesh instance and light.
           // Validation and inspection still receive every command.
           if (
             canvasOnly &&
-            (op === 31 || op === 32 || (op >= 36 && op <= 38) || physics)
+            (op === 31 || op === 32 || (op >= 36 && op <= 39) || physics)
           ) continue;
           const a = words.subarray(start + 2, j);
           if (op === 1) {

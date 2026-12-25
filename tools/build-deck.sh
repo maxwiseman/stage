@@ -7,7 +7,7 @@ set -eu
 root=$1 deck=$2 work=$3 out=$4 proposal=${5:-}
 mkdir -p "$work"
 rsync -a --delete --exclude .blood "$root/sdk/" "$work/sdk/"
-rsync -a --delete --exclude .blood --exclude proposals "$deck/" "$work/deck/"
+rsync -a --delete --exclude .blood --exclude proposals --exclude /gpu "$deck/" "$work/deck/"
 cp "$root/package.lock" "$work/package.lock"
 printf 'Workspace { members: ["sdk", "deck"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
 if [ -n "$proposal" ]; then
@@ -21,9 +21,9 @@ if [ -n "$proposal" ]; then
     done
 fi
 name=$(sed -n 's/^ *name: *"\([^"]*\)".*/\1/p' "$deck/package.blood" | head -1)
+python3 "$root/tools/gpu/models.py" "$work/deck" "$root/.stage/models" "$out.models"
 cd "$work"
-# Always from nothing. Blood 0.0.19 reuses an earlier build when all that changed is the order of similar calls, so
-# moving a slide in the running order would do nothing. A whole build takes about a second.
+# Rebuild even when an edit only reorders similar slide calls.
 rm -rf .blood objs && mkdir objs
 BLOOD_OBJ_CACHE="$work/objs" blood --no-color build "$name" --emit cdylib --emit-header deck.h -o "$out"
 # How the running state is laid out, which decides whether another build can go on from it.

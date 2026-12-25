@@ -33,7 +33,7 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: 
         sun: stage.v3(-0.52, 0.70, -0.52), sun_power: 5.3, sun_color: stage.rgb(0xffeed1), sun_soft: 0.05, drift
         sky: stage.rgb(0x218ae9).mix(stage.rgb(0x050a1f), high), horizon: stage.rgb(0xc6edff).mix(stage.rgb(0x0c1638), high)
         ground: stage.rgb(0xb9b795).mix(stage.rgb(0x46549c), high), ambient: stage.mix(0.84, 1.1, high), fog: stage.mix(0.0056, 0.013, high)
-        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.6, bloom: 0.08
+        focus: shot.focus, reach: shot.reach, crease: 1.0, crease_radius: 0.6
     }
     let cam = stage.Camera { blur: 5.0, sharp: shot.cam.eye.distance(shot.focus), ..shot.cam }
     g.scene_card(r, radius, cam, air) { mut s =>

@@ -2,7 +2,6 @@
 // aircraft's contact edges sharp as it crosses the edge of the beach tile.
 @group(0) @binding(11) var shadowDepth: texture_depth_2d;
 @group(0) @binding(29) var wingDepth: texture_depth_2d;
-@group(0) @binding(31) var compareLight: sampler_comparison;
 @group(0) @binding(47) var distanceDepth: texture_depth_2d;
 const TERRAIN_SIZE = vec2f(23,20);
 const TERRAIN_CENTER = vec3f(-3.1,.43,0);
@@ -17,7 +16,7 @@ fn fromUV(uv:vec3f) -> vec4f {return vec4f((uv.xy-0.5)*vec2f(2,-2),uv.z,1);}
 // One texture holds two square tiles. The upper covers the beach. The lower
 // follows the camera over a few metres of ground, fine enough for one leaf.
 const GROVE = 8.5;
-fn shadowSize() -> f32 {return view.data[6].w;}
+fn shadowSize() -> f32 {return view.data[13].w;}
 // A low sun sees the ground edge-on, so the tile needs less height.
 fn groveSize() -> vec2f {return vec2f(GROVE,GROVE*sun().y+1.8*sqrt(1.0-sq(sun().y)));}
 fn groveCenter() -> vec3f {
@@ -64,10 +63,10 @@ const DISK = array<vec2f,8>(
 // stem. Search a small ring for occluders before filtering comparisons.
 fn airplaneLight(p: vec3f, n: vec3f) -> f32 {
     let texel = 1.0/f32(textureDimensions(wingDepth).x);
-    let plane = p-view.data[2].xyz;
+    let plane = p-view.data[11].xyz;
     let uv = lightPosition(plane+(n*0.97+sun()*0.65)*texel*PLANE_SIZE.x,PLANE_SIZE);
     let bound = max(abs(uv.x-0.5),abs(uv.y-0.5));
-    if bound>0.496 || view.data[4].w<0.5 {return 1.0;}
+    if bound>0.496 || view.data[13].x<0.5 {return 1.0;}
     let search = max(1.0*texel,.00465*max(0.0,(uv.z-0.42)*96.0)/PLANE_SIZE.x);
     var separation = 0.0;
     var count = 0.001;
@@ -182,12 +181,12 @@ fn cover(p:vec3f) -> f32 {
 fn visibility(p:vec3f,n:vec3f) -> f32 {return coastLight(p,n)*airplaneLight(p,n)*clouds(p);}
 
 @vertex fn vs28(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> @builtin(position) vec4f {
-    let n = u32(view.data[5].x)/2u;
+    let n = u32(view.data[13].y)/2u;
     return farClip(beachPoint(patchUV(i,id,n,n)));
 }
 @fragment fn fs28() -> @location(0) f32 {return 1.0;}
 @vertex fn vs29(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> @builtin(position) vec4f {
-    let uv = patchUV(i,id,u32(view.data[5].x)/2u,u32(view.data[5].y)/2u);
+    let uv = patchUV(i,id,u32(view.data[13].y)/2u,u32(view.data[13].z)/2u);
     let xz = (uv-0.5)*vec2f(42,88)+vec2f(13,0);
     return farClip(vec3f(xz.x,waves(xz).x,xz.y));
 }

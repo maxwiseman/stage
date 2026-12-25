@@ -1,17 +1,9 @@
-/// Small immutable meshes shared by the native and browser adapters.
-/// Their vertices still come from the procedural shaders every frame.
+/// Shared immutable grid topology for procedural geometry.
 namespace stage_engine
 
-const PATCH: u32 = 72
-const GRASS_LOW: u32 = 73
-const GRASS_MEDIUM: u32 = 74
-const GRASS_HIGH: u32 = 75
-const GRASS_FAR: u32 = 76
-const BREAKER: u32 = 78
-
-/// Generate once on first use. Preserve the original cell diagonal and
-/// triangle order. Separate ribbons must not share their end vertices.
-priv fn grid_indices(w: u32, h: u32, copies: u32, mut out: [u32]) -> u32 {
+@export("stage_indices")
+pub fn stage_indices(w: u32, h: u32, copies: u32, mut out: [u32]) -> u32 {
+    if w == 0 || h == 0 || copies == 0 || w > 512 || h > 512 || copies > 512 { return 0 }
     let n = w*h*copies*6
     if n.to_u64() > out.len() { return 0 }
     let j = 0u64
@@ -34,25 +26,11 @@ priv fn grid_indices(w: u32, h: u32, copies: u32, mut out: [u32]) -> u32 {
     n
 }
 
-@export("stage_indices")
-pub fn stage_indices(slot: u32, mut out: [u32]) -> u32 {
-    if slot == PATCH { return grid_indices(16,16,1,mut out) }
-    if slot == BREAKER { return grid_indices(12,16,1,mut out) }
-    if slot == GRASS_LOW { return grid_indices(1,4,36,mut out) }
-    if slot == GRASS_MEDIUM { return grid_indices(1,4,72,mut out) }
-    if slot == GRASS_HIGH { return grid_indices(1,4,128,mut out) }
-    if slot == GRASS_FAR { return grid_indices(1,2,14,mut out) }
-    0
-}
-
-test "indexed grids join adjacent cells and keep separate blades apart" {
-    let indices = [0u32; 3072]
-    assert stage_indices(PATCH,mut indices) == 16*16*6
-    assert indices[1] == indices[6] && indices[2] == indices[16*6]
-    assert indices[16*16*6-2] == 17*17-1
-    assert stage_indices(GRASS_HIGH,mut indices) == 3072
+test "indexed grids join adjacent cells and keep separate ribbons apart" {
+    let indices = [0u32;3072]
+    assert stage_indices(16,16,1,mut indices) == 1536
+    assert indices[1] == indices[6] && indices[2] == indices[96]
+    assert stage_indices(1,4,128,mut indices) == 3072
     assert indices[22] == 9 && indices[24] == 10
-    assert stage_indices(BREAKER,mut indices) == 12*16*6
-    assert indices[12*16*6-2] == 13*17-1
-    assert stage_indices(21,mut indices) == 0
+    assert stage_indices(400,400,1,mut indices) == 0
 }

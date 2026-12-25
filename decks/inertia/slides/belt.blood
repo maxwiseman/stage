@@ -39,7 +39,7 @@ fn belt_tick(mut st: State, in: stage.Input, begin: bool) {
     st.belt = p
 }
 /// A spring and damper tether the rider's centre to the moving seat.
-/// Avian advances the rider under that force. Lean is the extension at a
+/// Stage advances the rider under that force. Lean is the extension at a
 /// half-metre lever arm. Both extensions and relative velocities use the same sample time.
 fn belt_physics(mut s: State, mut g: stage.Gfx, reset: bool) {
     let p = s.belt

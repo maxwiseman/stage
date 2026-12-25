@@ -1,5 +1,6 @@
 // Replay Inertia's inputs through the native Mac C ABI and compare every command.
 #include "inertia-native.h"
+#include "engine.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,10 +14,17 @@ int main(void) {
     uint32_t header[3], tested=0, lengths=0, textdiff=0, diffs=0, structural=0;
     size_t values=0, changed=0, bytes=0, commands=0;
     float worst=0;
+    static stage_engine_Worlds worlds;
+    float poses[32*11];
+    uint32_t count=0;
     deck_init(&state);
     while (fread(&in,sizeof in,1,stdin)) {
         if(fread(header,sizeof header,1,stdin)!=1 || header[1]>N || header[2]>T) return 2;
         if(fread(expected,sizeof(float),header[1],stdin)!=header[1] || fread(strings,1,header[2],stdin)!=header[2]) return 2;
+        if (count != in.n_body || memcmp(poses,in.bodies,count*11*sizeof(float))) {
+            fprintf(stderr,"Different physics poses on call %u\n", tested+1);
+            return 7;
+        }
         inertia_State saved=state;
         stage_Out o={0};
         deck_frame(&state,&in,words,N,text,T,&o);
@@ -46,7 +54,8 @@ int main(void) {
             }
             diffs+=diff;
         }
-        if(header[0])state=saved;
+        if(header[0]) state=saved;
+        else count=stage_simulate(&worlds,in.dt,words,o.words,poses,32*11);
     }
     printf("%u calls, %zu commands, %zu text bytes, %zu numeric arguments.\n",tested,commands,bytes,values);
     printf("%u length mismatches, %u command header mismatches, %u text mismatches.\n",lengths,structural,textdiff);

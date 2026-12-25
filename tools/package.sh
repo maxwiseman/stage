@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the release CLI after web.engine() has built the shared web runtime.
+# Package the release CLI with the shared Blood runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "$(uname -sm):$1" in
@@ -7,28 +7,29 @@ case "$(uname -sm):$1" in
     *) echo "Build $1 on a matching runner" >&2; exit 1 ;;
 esac
 name="stage-$1"
-work=$(mktemp -d .stage/package.XXXXXX)
 mkdir -p .stage/dist
+work=$(mktemp -d .stage/package.XXXXXX)
+if [[ "$1" == windows-* ]]; then python tools/gpu/build.py web
+else python3 tools/gpu/build.py web
+fi
 bundle="$work/$name"
 mkdir -p "$bundle"/{sdk,web,runtime,engine}
 cp sdk/*.blood "$bundle/sdk/"
 cp package.lock "$bundle/"
 printf 'Workspace { members: ["sdk"], toolchain: "0.0.22" }\n' > "$bundle/workspace.blood"
 cp web/*.{html,css,js} "$bundle/web/"
-cp .stage/distribution/{engine.js,engine_bg.wasm} "$bundle/runtime/"
-cp -R engine/*.blood engine/shaders "$bundle/engine/"
+cp .stage/gpu/{engine.wasm,stage.wgsl} "$bundle/runtime/"
 
 case "$1" in
     macos-arm64)
         mkdir -p "$bundle"/{libexec,tools/gpu}
         blood --no-color pkg fetch
         blood --no-color build host.main --release -o "$PWD/$bundle/libexec/stage"
-        cargo build --release --locked --manifest-path bevy/Cargo.toml --target-dir bevy/target
-        cp bevy/target/release/libstage_bevy.dylib "$bundle/libexec/"
+        python3 tools/gpu/build.py native
+        cp .stage/gpu/{engine.dylib,renderer.dylib,stage.wgsl} .stage/gpu/native/lib/libwgpu_native.dylib "$bundle/libexec/"
         cp stage "$bundle/"
         cp tools/{build-deck.sh,web.py} "$bundle/tools/"
-        cp tools/gpu/build.py "$bundle/tools/gpu/"
-        cp -R engine/native "$bundle/engine/"
+        cp tools/gpu/{build,models}.py "$bundle/tools/gpu/"
         COPYFILE_DISABLE=1 tar -czf ".stage/dist/$name.tar.gz" -C "$work" "$name"
         ;;
     linux-x86_64|windows-x86_64)

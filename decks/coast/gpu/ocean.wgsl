@@ -203,9 +203,9 @@ fn incoming(xz:vec2f) -> vec4f {
 // d(A/H-H/A)/dt = circulation*K/(4*pi). Exponential decay limits age.
 // A finite core regularizes the tangential velocity at the boundary.
 fn wash(xz:vec2f) -> f32 {
-    let plane = view.data[2];
-    let params = view.data[3];
-    if xz.y>=plane.z || view.data[4].w<.5 {return 0.0;}
+    let plane = view.data[11];
+    let params = view.data[12];
+    if xz.y>=plane.z || view.data[13].x<.5 {return 0.0;}
     let t = (plane.z-xz.y)/plane.w;
     let decay = exp(-0.18*t);
     let integrated = params.y*(1.0-decay)/0.18;
@@ -218,7 +218,7 @@ fn wash(xz:vec2f) -> f32 {
     let dx = xz.x-plane.x+t*params.w;
     let hh = h*h+sq(0.35+0.13*t);
     let u = params.y*h/PI*(1.0/(hh+sq(dx-sep))-1.0/(hh+sq(dx+sep)));
-    return u*smoothstep(0.0,0.49,t)*decay*view.data[4].w;
+    return u*smoothstep(0.0,0.49,t)*decay*view.data[13].x;
 }
 
 fn waves(xz:vec2f) -> vec4f {
@@ -255,7 +255,7 @@ fn seaXZ(uv:vec2f) -> vec2f {
 }
 @vertex fn vs7(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> OceanPoint {
     if hiddenPatch(id,true) {return OceanPoint(vec4f(-2,-2,2,1),vec3f(0),vec3f(0));}
-    let uv = patchUV(i,id,u32(view.data[5].x)*3u,u32(view.data[5].y)*3u);
+    let uv = patchUV(i,id,u32(view.data[13].y)*3u,u32(view.data[13].z)*3u);
     var xz = seaXZ(uv);
     xz.x += bend(xz.y);
     let wave = waves(xz);
@@ -264,7 +264,7 @@ fn seaXZ(uv:vec2f) -> vec2f {
 }
 
 @vertex fn vs19(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32) -> Shade {
-    let uv = patchUV(i,id,u32(view.data[5].x)/2u,u32(view.data[5].y)/2u);
+    let uv = patchUV(i,id,u32(view.data[13].y)/2u,u32(view.data[13].z)/2u);
     let xz = (uv-.5)*vec2f(27,32)+vec2f(5.5,0);
     return shade(vec3f(xz.x,waves(xz).x,xz.y),0u);
 }
@@ -335,7 +335,7 @@ fn mirroredObject(p:vec3f, v:vec3f, n:vec3f, spread:f32) -> vec4f {
     let ray = reflect(-v,bent);
     let range = length(eye()-p);
     let size = vec2f(textureDimensions(reflectedObjects));
-    let flying = view.data[4].w>.5;
+    let flying = view.data[13].x>.5;
     let poolHeight = select(0.0,max(0.0,p.y),p.y>0.0 && elevation(p.xz)>-.30);
     // A ray is a straight line in homogeneous clip space. Project the
     // origin and direction once, not once for every possible distance.
@@ -366,8 +366,8 @@ fn mirroredObject(p:vec3f, v:vec3f, n:vec3f, spread:f32) -> vec4f {
     if !flying {return vec4f(0);}
     // Nothing in the way. The edge of the aircraft may still cover part of
     // the pixel.
-    let plane = max(1.0,dot(view.data[2].xyz-p,ray));
-    let near = length(p+ray*plane-view.data[2].xyz);
+    let plane = max(1.0,dot(view.data[11].xyz-p,ray));
+    let near = length(p+ray*plane-view.data[11].xyz);
     if near>9.0 {return vec4f(0);}
     return smeared(p,v,bent,plane,0.0,spread,1.0+(range+plane+9.0)/64.0);
 }
@@ -466,7 +466,7 @@ fn travelled(p:vec3f, pool:f32) -> f32 {
         below = mix(volume,bed*vec3f(.90,.95,.94)*max(.5,caustic),clear*(1.0-smoothstep(2.2,4.6,depth)));
     }
     let spec = sunlight(n0,v,max(.0011,unresolved+.0016));
-    let color = mix(below,mirrored,f*mix(.25,1.0,smoothstep(0.0,.03,depth)))+light*sunE()*mix(1.0,.42,dusk())*spec/(1.0+.02*spec);
+    let color = mix(below,mirrored,f*mix(.25,1.0,smoothstep(0.0,.03,depth)))+light*sunE()*mix(1.0,.42,probeIndex())*spec/(1.0+.02*spec);
 
     // Two textures of foam. One rides the front, the other lies on the water
     // and is stretched as the back of the wave slides away.
