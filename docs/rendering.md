@@ -42,6 +42,15 @@ The [shadow cache](../engine/shadows.blood) checks each map separately against t
 
 To diagnose a stale shadow, repeat the same `./stage shot` with `STAGE_SHADOW_CACHE=0`. On native builds `STAGE_SHADOW_STATS=1` prints active and reused masks per view. Bits 1, 2, 4, 8 and 16 represent wide, near, far, sun-based canopy and directional sky. On macOS `STAGE_SHOT_TIMING=1` measures each batch of render samples through readback, excluding PNG encoding. Warm up with a first `snap` before comparing matching poses. The browser adapter exposes the same masks in `gpu.shadowStats` and accepts `gpu.shadowCache = false`.
 
+On macOS, [benchmark shadow reuse](../tools/renderer/benchmark.py) on a still, then on a scene that changes between pictures.
+
+```sh
+python3 tools/renderer/benchmark.py decks/inertia_real "step 60" --pairs 10
+python3 tools/renderer/benchmark.py decks/inertia_real "go push, step 180" --advance 1 --batches 12
+```
+
+Each pair starts two fresh players, alternating which one uses the cache first. The benchmark compares every picture, excludes the first picture from each timing run, then reports the median time per batch and the median percentage saved across pairs. A still takes 24 samples per batch. With `--advance 1` the deck steps one tick between batches and takes one sample each time. Wind moves the leaves, so sun maps can require a redraw even when the camera stays still. Check live display gaps separately with `STAGE_FRAME_STATS=trace ./stage present decks/inertia_real` at a fixed quality and window size.
+
 [History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. For a stationary floor you reposition under the camera each frame, set `recentered: true` on its material. This excludes horizontal recentering from motion vectors. `Space.lawn` and `Space.meadow` do that automatically. Leave the default on moving platforms. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
 ## Lighting assets
