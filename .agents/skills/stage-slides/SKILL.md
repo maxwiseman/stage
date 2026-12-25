@@ -38,7 +38,7 @@ For dark patches on flat painted panels, try the same frame with the model’s `
 
 For soft materials, check Inertia’s opening and braking slides in the exported player. A point light combined with transmission and clearcoat used to make Duck a silhouette. Verify that Duck stays yellow when braking and the truck keeps its highlights. The physics test alone cannot catch this.
 
-Shadows can look blocky when the light covers too large a region. Move closer and widen the lens to keep the framing, as `view` in [Respiration's world.blood](../../../decks/respiration/world.blood) does. Shadows also land behind words standing on the same floor. Pass `casts: false` for small floating things, and check the lower labels in a full slide.
+Models and meshes cast sun shadows by default. If a shadow is missing, check for `casts: false` on each part and check that the object and its shadow fall inside `World.reach` around `focus`. Inertia's flowers used to opt out on both the model and the separate leaf mesh. Check the white flowers on the right of the opening drive at one second. Shadows can look blocky when the light covers too large a region. Move closer and widen the lens to keep the framing, as `view` in [Respiration's world.blood](../../../decks/respiration/world.blood) does. Use `casts: false` for deliberate exceptions like floating labels.
 
 When a slider moves scenery, such as the sun in Respiration's `day`, take a picture at both ends and at several values between. Its moon used to cross the copy only around 20:30, which the opening picture never showed.
 
@@ -57,6 +57,19 @@ Choose extras only where they help. Use `crease: 0.8` for contact with the floor
 For a blank procedural scene, check the GPU log and the deck’s pack. A Blood build cannot validate WGSL. Run `python3 tools/gpu/bindings.py --write` and test both `./stage shot decks/coast /tmp/coast.png "wait 2"` and `./stage web decks/coast`. Check all three cameras and both skies. A binding type mismatch between vertex and fragment stages occurred when reading the probe texture dimensions from a vertex shader that needed only an index. Read the index from view uniforms and sample the filtered texture in the fragment stage.
 
 When the grass or road shows diagonal stripes, inspect Inertia’s opening slide. A periodic wave in `mottle` used to create visible bands. Keep the grain nonperiodic and compare the surface during motion and in a still.
+
+Long trails behind stationary bushes and flowers on a moving camera used to come from counting the lawn mesh's recentering as ground motion. `s.lawn` and `s.meadow` handle this automatically. Set `recentered: true` on the material of a stationary floor that follows the camera horizontally. Leave it off for moving platforms. To check temporal history on Mac or Linux, use one sample per picture and draw consecutive frames. A single settled shot hides the trails. Check the grass behind the left bush and right flowers in `drive.png`.
+
+```sh
+out=$(mktemp -d /tmp/stage-drive.XXXXXX) || exit 1
+steps="wait 0.5"
+for i in $(seq 1 29); do steps="$steps, snap $out/frame.png, wait 0.017"; done
+STAGE_SHOT_SAMPLES=1 ./stage shot decks/inertia "$out/drive.png" "$steps"
+```
+
+If the truck itself looks smeared, repeat the sequence starting with `steps="go stop, wait 2, use brake, wait 0.1"` and inspect the rear wheel. Temporal antialiasing used to carry old colours through motion even with the default `shutter: 0`. Now it fades out over half a pixel of motion per frame. Keep `shutter` at zero for sharp motion. `./tools/check-renderer.sh` compares the same moving view after red and green panels. Both final frames should be identical.
+
+For pale tracks behind the truck as the camera settles overhead, start with `steps="go guess, wait 2.5, use left, wait 2.68"` and run 50 iterations. Repeat from 4.65 seconds for 60 iterations to inspect the bend. The exposed road barely moves, so a speed check alone kept colours from the tailgate and shadow. The renderer now checks depth even at zero speed and rejects stale lighting. The renderer probe also checks that a newly uncovered surface and a patch that goes dark turn black on the next render. Restart the native player after changing WGSL.
 
 The browser is stricter than the Mac player, so a shader that works in `shot` can still fail there. Known cases:
 

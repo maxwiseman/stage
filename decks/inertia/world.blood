@@ -109,7 +109,7 @@ fn verge(mut s: stage.Space, x: f32, z: f32, seed: u32) {
         let a = dice(seed + 10 + i) * stage.TAU
         let r = std.f32.sqrt(dice(seed + 20 + i)) * 0.87
         s.group(x: x + sin(a) * r, z: z + cos(a) * r, yaw: a * 5.0, scale: 1.05 + dice(seed + 30 + i) * 0.95) { mut s =>
-            s.model("models/garden.glb", part, soft: 0.4, casts: false)
+            s.model("models/garden.glb", part, soft: 0.4)
             if far < 32.0 { leaves(mut s) }
         }
     }

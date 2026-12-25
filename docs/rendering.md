@@ -29,11 +29,15 @@ g.scene(g.full(), camera, world) { mut space =>
 | `shafts` and `fog` | Quarter-resolution light shafts in mist. With `far_shadows` they are measured through the shadow maps, and otherwise read from the picture |
 | `bloom` | Three downsampled glare levels, with halation when film is enabled |
 | `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
-| `shutter` | Camera and object motion blur, in seconds of exposure |
+| `shutter` | Motion blur is off by default. Set a positive exposure in seconds to opt in. |
 | `Camera.blur` and `Camera.sharp` | Aperture sampling outside the focus distance |
 | `probe` | HDR sky, diffuse irradiance and rough reflections |
 
-[History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
+With `shutter: 0`, the renderer fades out temporal antialiasing as motion approaches half a display pixel per frame. Faster motion uses only samples from the current frame. Even at rest, opaque views check the previous depth against the current surface to catch newly exposed ground. A large change in colour also reduces the contribution of earlier frames when shadows move. `Camera.blur` controls depth of field independently.
+
+Models and meshes cast sun shadows by default. Set `casts: false` on a model or its material to omit it from the shadow map. It can still receive shadows if shaded. The map covers the area around `World.focus` set by `reach`. A larger reach spreads the same pixels over more ground, so thin or distant details can disappear. Point lamps add light without casting shadows.
+
+[History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. For a stationary floor you reposition under the camera each frame, set `recentered: true` on its material. This excludes horizontal recentering from motion vectors. `Space.lawn` and `Space.meadow` do that automatically. Leave the default on moving platforms. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
 ## Lighting assets
 

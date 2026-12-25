@@ -39,7 +39,7 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, paper: 
     }
     let cam = stage.Camera { near: 1.0, far: 600.0, ..shot.cam }
     g.scene_card(r, radius, cam, air) { mut s =>
-        s.floor(stage.v3(cam.at.x, 0.0, cam.at.z), 900.0, 900.0, stage.Mat { color: paper, rough: 1.0, casts: false })
+        s.floor(stage.v3(cam.at.x, 0.0, cam.at.z), 900.0, 900.0, stage.Mat { color: paper, rough: 1.0, casts: false, recentered: true })
         set(mut s)
     }
 }

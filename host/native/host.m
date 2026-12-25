@@ -1192,6 +1192,8 @@ int32_t sg_view_png(uint32_t which, uint32_t height, const uint8_t *path, size_t
     @autoreleasepool {
         // Reuse the command buffer for all samples without stepping physics.
         int frames = hasScene(commandsOf(which)) ? 24 : 1;
+        const char *samples = getenv("STAGE_SHOT_SAMPLES");
+        if (samples) frames = MAX(1, MIN(frames, atoi(samples)));
         for (int i = 0; i < frames; i++) sg_view_render(which, height);
         id<MTLTexture> t = renderer.views[@(which)];
         if (!t) return 0;

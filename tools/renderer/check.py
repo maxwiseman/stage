@@ -1,5 +1,6 @@
 """Render an animated layer and an embedded GLB map with the production launcher."""
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -51,7 +52,7 @@ def swatch():
             + header + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
 
 
-def check_frame(path, top, shift=0):
+def check_frame(path, top, shift=0, markers=None):
     # Read the same uncompressed 24-bit BMP on both hosts. Rows may be top-down.
     with tempfile.TemporaryDirectory() as temp:
         bmp = Path(temp) / "frame.bmp"
@@ -69,11 +70,11 @@ def check_frame(path, top, shift=0):
     if (width, abs(height), bits, compression) != (1920, 1080, 24, 0):
         raise SystemExit(f"{path}: unexpected BMP layout")
 
-    def expect(x, y, expected):
+    def expect(x, y, expected, tolerance=45):
         row = y if height < 0 else height - y - 1
         start = offset + (row * width + x) * 3
         rgb = tuple(data[start:start + 3][::-1])
-        if any(abs(actual - target) > 45 for actual, target in zip(rgb, expected)):
+        if any(abs(actual - target) > tolerance for actual, target in zip(rgb, expected)):
             raise SystemExit(f"{path}: pixel ({x}, {y}) expected near {expected}, got {rgb}")
 
     expect(960 + shift, 540, (255, 0, 255))  # The procedural triangle
@@ -86,6 +87,34 @@ def check_frame(path, top, shift=0):
     expect(1390 + shift, 650, (210, 210, 30))
     if shift:
         expect(70 if shift > 0 else 1850, 540, (255, 255, 255))
+    if markers is not None:
+        for x, level in zip((850, 1070), markers):
+            expect(x, 190, (level,) * 3, tolerance=1)
+    return data[offset:offset + width * abs(height) * 3]
+
+
+def check_motion(deck, out):
+    # End on the same green panel after the same camera pan. Only the
+    # previous frame differs. A settled shot would hide any trails.
+    frames = []
+    for color, rgb in [("red", (255, 0, 0)), ("green", (0, 255, 0))]:
+        before = out / f"before-{color}.png"
+        after = out / f"after-{color}.png"
+        steps = f"snap {before}, wait 0.65" if color == "red" else f"wait 0.65, snap {before}"
+        subprocess.run(["./stage", "shot", deck, after, steps + ", tap 2"],
+                       env=dict(os.environ, STAGE_SHOT_SAMPLES="1"), check=True)
+        check_frame(before, rgb)
+        frames.append(check_frame(after, (0, 255, 0), -240))
+    if frames[0] != frames[1]:
+        raise SystemExit("A previous frame leaked into the moving view with shutter off")
+
+    # Zero camera motion. Both previously lit pixels should turn black on
+    # the very next render, even though the revealed surface has no velocity.
+    before, after = out / "covered.png", out / "revealed.png"
+    subprocess.run(["./stage", "shot", deck, after, f"snap {before}, wait 0.65"],
+                   env=dict(os.environ, STAGE_SHOT_SAMPLES="1"), check=True)
+    check_frame(before, (255, 0, 0), markers=(24, 153))
+    check_frame(after, (0, 255, 0), markers=(0, 0))
 
 
 def render(out):
@@ -111,7 +140,8 @@ def render(out):
     check_frame(out / "left.png", (255, 0, 0), 240)
     check_frame(out / "right.png", (0, 255, 0), -240)
     check_frame(out / "center.png", (0, 255, 0))
-    print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps and shifted camera edges.")
+    check_motion(deck, out)
+    print("WebGPU passed shared procedural depth, panel updates, alpha, resize, GLB base color maps, camera shifts and motion history.")
 
 
 if __name__ == "__main__":

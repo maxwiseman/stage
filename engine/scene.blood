@@ -8,16 +8,19 @@ priv const PART: u64 = 48
 // Row flags. The first six belong to the SDK. Masked surfaces need their
 // texture in a shadow pass, and each shadow map skips what lies outside it.
 priv const NO_CAST: u32 = 1
+priv const LAWN: u32 = 16
 priv const MASKED: u32 = 64
 priv const OUTSIDE_WIDE: u32 = 256
 priv const OUTSIDE_NEAR: u32 = 512
 priv const OUTSIDE_FAR: u32 = 1024
+priv const RECENTERED: u32 = 4096
 
 priv struct Draw {
     row: [f32;28] = [0.0f32;28]
     // Tile size in metres for a mapped surface, sway, normal strength, spare.
     more: [f32;4] = [0.0f32,0.0,1.0,0.0]
     source: u64 = 0
+    recentered: bool = false
     order: f64 = 0.0
 }
 
@@ -100,6 +103,10 @@ priv fn item(m: [f32], paint: [f32], geo: f32, image: f32) -> Draw {
 
 priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
     let obj = Draw { row: d.row, more: d.more, source: draws.len() }
+    // Recentering affects motion only. Keep it out of the GPU material and sort key.
+    let material = d.row[19].to_u32()
+    obj.recentered = (material & (LAWN | RECENTERED)) != 0
+    if (material & RECENTERED) != 0 { obj.row[19] -= RECENTERED.to_f32() }
     let eye = read3(view,0)
     let p = read3(d.row,9)
     if bounds.len() == 4 {
@@ -233,7 +240,39 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
             previous[src+j] = row[j]
         }
         for j in 0..4u64 { out[dest+40+j] = draws[k].more[j] }
+        // The bounds slide under the camera. Keep real changes in height.
+        if draws[k].recentered {
+            out[dest+28+9] = row[9]
+            out[dest+28+11] = row[11]
+        }
         previous[src+12] = row[24]
     }
     need.to_u32()
+}
+
+test "recentered ground keeps world motion separate from camera motion" {
+    // A single MESH, first at the origin and then translated along all axes.
+    let words = [0.0f32;93]
+    words[SCENE_WORDS] = 31.0
+    words[SCENE_WORDS+1] = 24.0
+    let pose = SCENE_WORDS+3
+    for flags in [17.0f32,4097.0,65.0,1.0] {
+        let prior = [0.0f32;14]
+        let out = [0.0f32;252]
+        words[pose+19] = flags
+        for step in [0.0f32,1.0] {
+            words[pose+9] = step
+            words[pose+10] = step*0.5
+            words[pose+11] = step*2.0
+            assert stage_scene(words,[],[],[],mut prior,mut out) == 252
+        }
+        let old = HEADER+28
+        assert out[old+10] == 0.0
+        assert out[HEADER+19] == (if flags == 4097.0 { 1.0 } else { flags })
+        if flags == 1.0 || flags == 65.0 {
+            assert out[old+9] == 0.0 && out[old+11] == 0.0
+        } else {
+            assert out[old+9] == 1.0 && out[old+11] == 2.0
+        }
+    }
 }

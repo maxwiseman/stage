@@ -201,6 +201,9 @@ pub struct Mat {
     pub mirror: bool = false
     /// Photographed texture for ground, roads and walls. Start from `stage.skinned`.
     pub skin: Option<Skin> = .None
+    /// For a stationary floor whose mesh follows the camera. Ignore X/Z
+    /// translation between frames. Automatic for lawn and meadow.
+    pub recentered: bool = false
 }
 /// The maps of a material in a `.glb`, laid over the world itself every `tile` metres. `part` names an
 /// outermost object that wears it. Like `mottle`, it stays put in the world. `World.probe` brings out its relief.
@@ -310,6 +313,7 @@ priv fn put(mut s: Space, id: u32, at: math.Vec3, size: math.Vec3, p: Mat) {
 }
 priv fn put_axes(mut s: Space, id: u32, x: math.Vec3, y: math.Vec3, z: math.Vec3, t: math.Vec3, p: Mat) {
     let flags: f32 = (if p.casts { 0.0f32 } else { 1.0f32 }) + (if p.shaded { 0.0f32 } else { 2.0f32 }) + (if p.fogged { 0.0f32 } else { 4.0f32 }) + (if p.bare { 8.0f32 } else { 0.0f32 }) + (if p.hill { 128.0f32 } else { 0.0f32 }) + (if p.mirror { 2048.0f32 } else { 0.0f32 })
+    if p.recentered { flags += 4096.0 }
     let c = p.color
     let size: f32 = if p.skin is .Some(_) { 28.0 } else { 24.0 }
     let row = [stage.wire.MESH, size, id.to_f32(), x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, t.x, t.y, t.z, c.r, c.g, c.b, c.a, p.rough, p.metal, p.glow, flags, p.mottle, p.soft, p.coat]
@@ -461,7 +465,7 @@ pub fn Space.meadow(mut s: Space, y: f32, floor: Mat, look: Meadow = Meadow {}) 
     let id = ensure(mut s, "floor") { mut m => m.floor() }
     let world = s.m
     s.m = Affine {}
-    put(mut s, id, v3(s.cam.eye.x, y, s.cam.eye.z), v3(1600.0, 1.0, 1600.0), Mat { casts: false, ..floor })
+    put(mut s, id, v3(s.cam.eye.x, y, s.cam.eye.z), v3(1600.0, 1.0, 1600.0), Mat { casts: false, recentered: true, ..floor })
     s.m = world
     let row = [stage.wire.GRASS, 14.0, y, look.height, look.color.r, look.color.g, look.color.b, look.dry.r, look.dry.g, look.dry.b,
         look.density, look.sway, look.flowers, look.stems, look.gaps, look.rise]

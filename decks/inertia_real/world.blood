@@ -54,7 +54,7 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: 
         s.meadow(-0.3, earth(), stage.Meadow { color: stage.rgb(0x7b9a3c), dry: stage.rgb(0xa2a657), height: 0.27, density: 1.15, flowers: 2.6, stems: 0.5, gaps: 0.33, rise: HIGHEST + 0.3 })
         forest(mut s, drift)
         // Beyond the last tree the ground still has its colour.
-        s.mesh("far floor", stage.v3(s.cam.eye.x, 0.6, s.cam.eye.z), math.Vec3.ONE, stage.Mat { casts: false, color: stage.rgb(0x7f8d5c), ..stage.skinned(stage.skin("models/ground.glb", "earth", 9.0)) }) { mut m =>
+        s.mesh("far floor", stage.v3(s.cam.eye.x, 0.6, s.cam.eye.z), math.Vec3.ONE, stage.Mat { casts: false, recentered: true, color: stage.rgb(0x7f8d5c), ..stage.skinned(stage.skin("models/ground.glb", "earth", 9.0)) }) { mut m =>
             m.lathe([math.Vec2.new(1500.0, 0.0), math.Vec2.new(150.0, 0.0), math.Vec2.new(105.0, 0.0)], [math.Vec2.Y, math.Vec2.Y, math.Vec2.new(0.0, 0.02)], 64)
         }
         if close(s.cam.eye, ICE_X, ICE_Z, 200.0) { push_place(mut s) }

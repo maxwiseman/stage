@@ -21,7 +21,7 @@ fn world(mut g: stage.Gfx, shot: stage.Shot, set: (mut stage.Space) -> ()) {
     }
     let cam = stage.Camera { near: 0.6, far: 1400.0, blur: 1.6, sharp: shot.cam.eye.distance(shot.focus), ..shot.cam }
     g.scene(g.full(), cam, air) { mut s =>
-        s.floor(stage.v3(s.cam.eye.x, 0.0, s.cam.eye.z), 2600.0, 2600.0, stage.Mat { color: SALT, rough: 0.9, mottle: 0.05, casts: false })
+        s.floor(stage.v3(s.cam.eye.x, 0.0, s.cam.eye.z), 2600.0, 2600.0, stage.Mat { color: SALT, rough: 0.9, mottle: 0.05, casts: false, recentered: true })
         crust(mut s)
         hills(mut s)
         course(mut s)

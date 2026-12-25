@@ -268,6 +268,7 @@ fn sharpHistory(uv:vec2f) -> vec4f {
     var sum = vec4f(0);
     var weight = 0.0;
     var nearest = 0.0;
+    var farthest = 65504.0;
     var front = pixel;
     let clear = view.data[5].y>.5;
     for (var y=-1; y<=1; y++) { for (var x=-1; x<=1; x++) {
@@ -280,9 +281,10 @@ fn sharpHistory(uv:vec2f) -> vec4f {
         sum += vec4f(c,s.a)*w;
         weight += w;
         // The color taps already contain depth. No second 3x3 depth gather.
+        farthest = min(farthest,s.a);
         if !clear && s.a>nearest {nearest = s.a; front = q;}
     } }
-    let fresh = sum/weight;
+    var fresh = sum/weight;
     let area = 9.;
     mean /= area;
     let spread = sqrt(max(vec3f(0),square/area-mean*mean));
@@ -290,17 +292,42 @@ fn sharpHistory(uv:vec2f) -> vec4f {
     let previous = traced(front,1./max(.000001,nearest));
     let uv = previous.xy+(at-vec2f(front)-.5+offset)/grid;
     let motion = length(uv*filmSize()-pos.xy);
-    if any(abs(uv-.5)>vec2f(.5)) {return vec4f(expand(additive(fresh.rgb)),fresh.a);}
+    // With the shutter closed, use spatial reconstruction alone in motion.
+    // Fade out history over the first half pixel to keep still edges stable.
+    let moving = select(smoothstep(.05,.5,motion),0.,view.data[2].y>0.);
+    // Give high-contrast edges a little more coverage from the same nine
+    // taps when they lose temporal antialiasing. Keep depth untouched.
+    if !clear {
+        let edge = smoothstep(.035,.14,spread.x);
+        fresh = vec4f(mix(fresh.rgb,mean,.22*edge*moving),fresh.a);
+    }
+    if moving>=1. || any(abs(uv-.5)>vec2f(.5)) {
+        // Store the depth of the surface that supplied motion. Averaging
+        // across a silhouette can make the last sliver of a wheel read as road.
+        return vec4f(max(vec3f(0),expand(additive(fresh.rgb))),select(nearest,fresh.a,clear));
+    }
     var old = textureLoad(before,vec2i(pos.xy),0);
     if motion>.015 {old = max(vec4f(0),sharpHistory(uv));}
+    // A moving object can uncover a stationary pixel. Compare inverse depths
+    // even at zero velocity. Allow the local depth range for sloping surfaces
+    // and jittered edges, plus a small margin for half-float storage.
+    if !clear {
+        let tolerance = .003*previous.z+.000001;
+        let back = previous.z*farthest/max(nearest,.000001);
+        if old.a>previous.z+tolerance || old.a<back-tolerance {
+            return vec4f(max(vec3f(0),expand(additive(fresh.rgb))),fresh.a);
+        }
+    }
     let kept = opponent(squash(old.rgb));
     // Hold a still picture tightly. Trust history less as the scene moves.
     let still = 1.0-smoothstep(.0,1.5,motion+60.0*abs(view.viewport.z-view.last[0].z));
     let room = spread*mix(1.15,2.6,still)+.0015;
     let clipped = clamp(kept,mean-room,mean+room);
     let frames = min(view.data[10].x+1.0,mix(13.0,48.0,still));
-    let revealed = !clear && motion>.1 && abs(old.a-previous.z)>.12*previous.z+.0005;
-    let weightNow = select(1./frames,1.,revealed);
+    // Moving shadows change the light without changing depth. Reject stale
+    // light instead of dragging the clipped colour along behind the shadow.
+    let changed = smoothstep(.002,.025,length(kept-clipped));
+    let weightNow = mix(1./frames,1.,max(moving,changed));
     let color = mix(clipped,fresh.rgb,weightNow);
     let alpha = select(fresh.a,mix(clamp(old.a,fresh.a-.3,fresh.a+.3),fresh.a,weightNow),clear);
     return vec4f(max(vec3f(0),expand(additive(color))),alpha);

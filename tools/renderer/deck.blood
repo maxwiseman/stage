@@ -8,7 +8,8 @@ fn picture(mut s: State, mut g: stage.Gfx) {
     if g.in.hit(.Digit(1)) { s.shift = 0.25 }
     if g.in.hit(.Digit(2)) { s.shift = -0.25 }
     if g.in.hit(.Digit(3)) { s.shift = 0.0 }
-    let color = if g.t < 0.5 || s.shift > 0.0 { stage.rgb(0xff0000) } else { stage.rgb(0x00ff00) }
+    let covered = g.t < 0.5
+    let color = if covered || s.shift > 0.0 { stage.rgb(0xff0000) } else { stage.rgb(0x00ff00) }
     let size: f32 = if g.t < 1.0 || s.shift < 0.0 { 256.0 } else { 512.0 }
     g.layer("board", size, size) { mut layer =>
         layer.rect(stage.rect(0.0, 0.0, size, size * 0.5), fill: color)
@@ -31,6 +32,15 @@ fn picture(mut s: State, mut g: stage.Gfx) {
         let white = stage.Mat { color: stage.WHITE, shaded: false, casts: false, fogged: false }
         scene.block(stage.v3(-5.2, 0.0, 0.0), stage.v3(0.22, 0.32, 0.1), 0.0, white)
         scene.block(stage.v3(5.2, 0.0, 0.0), stage.v3(0.22, 0.32, 0.1), 0.0, white)
+        // Above the panels, a dim marker moves off a black surface while
+        // a bright patch on that same surface goes dark without moving.
+        let dark = stage.Mat { color: stage.BLACK, ..white }
+        let size3 = stage.v3(0.4, 0.4, 0.1)
+        scene.block(stage.v3(-0.5, 1.6, 0.0), size3, 0.0, dark)
+        scene.block(stage.v3(if covered { -0.5 } else { -1.4 }, 1.6, 0.2), size3, 0.0,
+            stage.Mat { color: stage.rgb(0x181818), ..white })
+        let lit = stage.Mat { color: stage.rgb(0x999999), ..white }
+        scene.block(stage.v3(0.5, 1.6, 0.0), size3, 0.0, if covered { lit } else { dark })
     }
 }
 

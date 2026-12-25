@@ -84,7 +84,7 @@ fn world(st: State, mut g: stage.Gfx, shot: stage.Shot, depth: u32, set: (mut st
 /// The floor and sky of the garden.
 fn garden(mut s: stage.Space, night: f32) {
     let floor = stage.rgb(0xcfe4e6).mix(stage.rgb(0x1d3a57), night)
-    s.floor(stage.v3(s.cam.at.x, FLOOR, s.cam.at.z), 700.0, 700.0, stage.Mat { color: floor, rough: 1.0, casts: false })
+    s.floor(stage.v3(s.cam.at.x, FLOOR, s.cam.at.z), 700.0, 700.0, stage.Mat { color: floor, rough: 1.0, casts: false, recentered: true })
     if night > 0.02 {
         for i in 0..90u32 {
             // Keep the left clear for words.

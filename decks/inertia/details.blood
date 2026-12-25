@@ -32,7 +32,7 @@ fn hills(mut s: stage.Space) {
 /// Folded leaves around each of the three stems in a flower model.
 fn leaves(mut s: stage.Space) {
     s.mesh("flower leaves", math.Vec3.ZERO, math.Vec3.ONE,
-        stage.Mat { color: stage.rgb(0x428039), rough: 0.8, soft: 0.28, casts: false }) { mut m =>
+        stage.Mat { color: stage.rgb(0x428039), rough: 0.8, soft: 0.28 }) { mut m =>
         for root in [math.Vec3.ZERO, stage.v3(0.17, 0.0, 0.09), stage.v3(-0.12, 0.0, 0.15)] {
             for i in 0..5u32 {
                 let a = 2.4 * i.to_f32()
