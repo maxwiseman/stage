@@ -921,6 +921,11 @@ static void photograph(void) {
     return NSTerminateCancel;
 }
 - (void)showPresenter:(id)sender { [uiPane.window makeKeyAndOrderFront:nil]; }
+- (void)chooseQuality:(NSMenuItem *)sender {
+    renderer.qualityOverride = sender.representedObject;
+    for (NSMenuItem *item in sender.menu.itemArray)
+        if (!item.isSeparatorItem) item.state = item == sender ? NSControlStateValueOn : NSControlStateValueOff;
+}
 @end
 
 static Ticker *ticker;
@@ -933,6 +938,18 @@ static void buildMenu(void) {
     [app.submenu addItemWithTitle:@"Hide Stage" action:@selector(hide:) keyEquivalent:@"h"];
     [app.submenu addItem:NSMenuItem.separatorItem];
     [app.submenu addItemWithTitle:@"Quit Stage" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenuItem *quality = [bar addItemWithTitle:@"Quality" action:nil keyEquivalent:@""];
+    quality.submenu = [[NSMenu alloc] initWithTitle:@"Quality"];
+    NSMenuItem *follow = [quality.submenu addItemWithTitle:@"Deck Default" action:@selector(chooseQuality:) keyEquivalent:@""];
+    follow.target = ticker;
+    follow.state = NSControlStateValueOn;
+    [quality.submenu addItem:NSMenuItem.separatorItem];
+    NSArray *modes = @[@"Auto", @"Low", @"Medium", @"High"];
+    for (NSInteger i = 0; i < (NSInteger)modes.count; i++) {
+        NSMenuItem *item = [quality.submenu addItemWithTitle:modes[i] action:@selector(chooseQuality:) keyEquivalent:@""];
+        item.target = ticker;
+        item.representedObject = @(i - 1);
+    }
     NSMenuItem *win = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
     win.submenu = [[NSMenu alloc] initWithTitle:@"Window"];
     NSMenuItem *full = [win.submenu addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];

@@ -197,23 +197,29 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         if geometry || grass {
             p.target(81,4,side,side)
             p.target(82,DEPTH,side,side)
-            p.draw(48,81,82,32,0,0,[80])
-            if real { p.draw(59,81,82,33,0,0,[80]) }
+            p.draw(48,81,82,32,0,0,[0, 80])
+            if real { p.draw(59,81,82,33,0,0,[0, 80]) }
             let near = if a[60] > 0.0 { side } else { 1u32 }
             p.target(88,DEPTH,near,near)
             if near > 1 {
                 p.target(87,4,near,near)
-                p.draw(54,87,88,32,0,0,[80])
-                if real { p.draw(62,87,88,33,0,0,[80]) }
+                p.draw(54,87,88,32,0,0,[0, 80])
+                if real { p.draw(62,87,88,33,0,0,[0, 80]) }
             }
             if real {
                 let far = if a[63] > 0.0 { side } else { 1u32 }
                 p.target(89,DEPTH,far,far)
                 if far > 1 {
-                    p.draw(60,81,89,32,0,0,[80])
-                    p.draw(63,81,89,33,0,0,[80])
+                    p.draw(60,81,89,32,0,0,[0, 80])
+                    p.draw(63,81,89,33,0,0,[0, 80])
                 }
             }
+        }
+        // Four heights of broad tree shade, shared by the scene and its reflection.
+        if real {
+            let canopy = if a[65] > 0.0 && (geometry || grass) { 128u32 } else { 1u32 }
+            p.target(97,HDR,canopy,canopy)
+            if canopy > 1 { p.draw(74,97,0,0,3,1,[0, 31, 80, 82, 88, 89]) }
         }
         // A panorama of what stands around the subject, and two blurred copies for rougher surfaces.
         let around = if real && geometry && a[66] > 0.0 { if quality < 0.5 { 256u32 } else { 512u32 } } else { 1u32 }
@@ -223,7 +229,7 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         p.target(96,HDR,if around > 1 { 16 } else { 1 },if around > 1 { 16 } else { 1 })
         if around > 1 {
             p.target(93,DEPTH,around,around)
-            p.draw(70,92,93,34,0,0,[0, 12, 19, 31, 56, 80, 82, 88, 89, 94])
+            p.draw(70,92,93,34,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 94, 97])
             p.draw(71,94,0,2,3,1,[1, 92])
             p.draw(72,95,0,2,3,1,[1, 94])
             p.draw(73,96,0,0,3,1,[0, 1, 12, 19, 56, 80, 92, 94, 95])
@@ -240,17 +246,20 @@ pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32],
         }
         p.draw(50,5,6,2,3,1,[0, 12, 19, 56, 80])
         if !layer(mut p,a[start..split],w,h,false) { return 0 }
-        if geometry && real { p.draw(57,5,6,33,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96]) }
+        if geometry && real { p.draw(57,5,6,33,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
         if geometry && !real { p.draw(51,5,6,33,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
         if meadow {
-            // Blade counts for rings of increasing distance and coarser shape.
-            let share = if h <= 360 { 6u32 } else if quality < 0.5 { 3u32 } else if quality < 1.5 { 2u32 } else { 1u32 }
-            p.draw(56,5,6,1,33,120000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
-            p.draw(65,5,6,1,21,120000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
-            p.draw(66,5,6,1,9,160000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
-            p.draw(67,5,6,1,9,160000/share,[0, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91])
+            // Each layer covers every tile in its ring. Keep the tile counts
+            // in sync with meadowBlade so Auto can add whole layers in place.
+            let layers = if h <= 360 { 1u32 } else if quality < 0.5 { 2u32 } else if quality < 1.5 { 3u32 } else { 6u32 }
+            let close = 141 * 141 * layers
+            let distant = 163 * 163 * layers
+            p.draw(56,5,6,1,33,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
+            p.draw(65,5,6,1,21,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
+            p.draw(66,5,6,1,9,distant,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
+            p.draw(67,5,6,1,9,distant,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
         } else if grass { p.draw(52,5,6,1,3,if h <= 360 { 16000 } else { 98000 },[0, 31, 80, 82, 85, 88]) }
-        if geometry && real { p.draw(58,5,6,49,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96]) }
+        if geometry && real { p.draw(58,5,6,49,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
         if geometry && !real { p.draw(53,5,6,49,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
         if !layer(mut p,a[split..end],w,h,true) { return 0 }
         // With a far shadow map the mist is lit by the real shape of the trees.

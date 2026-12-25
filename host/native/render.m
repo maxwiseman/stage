@@ -999,8 +999,9 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
             return nil;
         }
     }
-    BOOL automatic = a[52] < 0;
-    float quality = automatic ? (res.live ? _autoQuality : 2) : a[52];
+    float requested = res.live && _qualityOverride ? _qualityOverride.floatValue : a[52];
+    BOOL automatic = requested < 0;
+    float quality = automatic ? (res.live ? _autoQuality : 2) : requested;
     if (!res.live && ph < 540) quality = 0;
     float scale = res.live ? (automatic ? _autoScale : _fixedScaleGPU(pw,ph,quality)) : 1;
     float outputScale = fminf(1,scale/.76f);

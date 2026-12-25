@@ -114,8 +114,8 @@ fn flight_shot(p: stage.Shot, q: stage.Shot, u: f32, climb: bool, drift: math.Ve
     cam.at = cam.at.add(drift)
     cam.eye.y += hop
     cam.at.y += hop * 0.8
-    let near = if u < 0.5 { p } else { q }
-    stage.Shot { cam, focus: near.focus, reach: near.reach + hop }
+    // The shadow maps, reflection capture and lens all follow this point.
+    stage.Shot { cam, focus: p.focus.lerp(q.focus, u).add(drift), reach: stage.mix(p.reach, q.reach, u) + hop }
 }
 
 fn fly(mut s: State, from: stage.Slide<State>, to: stage.Slide<State>, mut g: stage.Gfx) -> f32 {
@@ -196,6 +196,14 @@ priv fn travel(mut s: State, dt: f32, hits: u32) {
     let route: Vec<stage.Slide<State>> = [hook_slide(), stop_slide(), guess_slide()]
     s.nav.step(route, mut g)
     direct(mut s, route, mut g)
+}
+
+test "shadow focus and reach travel through the middle of a flight" {
+    let p = stage.Shot { cam: stage.Camera {}, focus: math.Vec3.ZERO, reach: 18.0 }
+    let q = stage.Shot { cam: stage.Camera {}, focus: stage.v3(80.0, 0.0, 120.0), reach: 24.0 }
+    let mid = flight_shot(p, q, 0.5, false, stage.v3(1.0, 0.0, 0.0))
+    assert mid.focus == stage.v3(41.0, 0.0, 60.0)
+    assert mid.reach == 21.0
 }
 
 test "another press redirects the actual flight without flashing the skipped slide" {

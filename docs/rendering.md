@@ -24,9 +24,9 @@ g.scene(g.full(), camera, world) { mut space =>
 | `contact_shadows` | Short rays toward the sun to shade small gaps |
 | `near_shadows` | A second shadow map around the central third of `reach` |
 | `far_shadows` | A third shadow map six times as wide as `reach`, for trees and buildings around the subject |
-| `canopy` | Four wide shadow taps that hide the sky wherever something keeps the sun out |
+| `canopy` | A world-space grid that estimates sky visibility at four heights and shares it across surfaces, grass and reflections. Enabling it also filters distant tree shadows across gaps in the leaves while keeping contact shadows tight. |
 | `surroundings` | The scene drawn once more around `focus`, for reflections and shade that match it |
-| `shafts` and `fog` | Quarter-resolution light shafts in mist. With `far_shadows` they are measured through the shadow maps, and otherwise read from the picture |
+| `shafts` and `fog` | Quarter-resolution light shafts in mist. With `far_shadows` they are measured through shadow maps and filtered across nearby rays of similar length. Otherwise they are read from the picture |
 | `bloom` | Three downsampled glare levels, with halation when film is enabled |
 | `film`, `vignette`, `grain` | AgX tone mapping, edge falloff and adjustable film texture |
 | `shutter` | Motion blur is off by default. Set a positive exposure in seconds to opt in. |
@@ -59,7 +59,7 @@ let air = stage.World {
 
 - **Models** keep their normal, roughness, metal and occlusion maps, clear coat and masked leaves. Put `"extras": {"soft": 0.9, "sway": 1}` on a glTF material to let light through its leaves and to let the wind move it. Use one UV map for all textures of a material.
 - **Ground** wears the maps of a model. `stage.skinned(stage.skin("models/ground.glb", "gravel", 2.6))` repeats the material of the part named `gravel` every 2.6 m. A second, turned copy hides the repeat. `Mesh.ribbon` takes `fade` to break up the edges of a road and `cover` below 1 for worn paint.
-- **Grass** is `Space.meadow`: blades in four rings around the camera that sway, dry out in patches and leave gaps. To grow it on banks, mark the land mesh `hill: true` and give `Meadow.rise`, the highest it gets. Land takes on the color of its grass from afar.
+- **Grass** is `Space.meadow`: blades in four overlapping rings that taper into one another. The presets share a world grid, so increasing detail fills the gaps between existing blades. To grow it on banks, mark the land mesh `hill: true` and give `Meadow.rise`, the highest it gets. Land takes on the color of its grass from afar.
 - **Reflections.** `surroundings` captures the scene from 1.3 m above `focus`, out to 126° from straight up, and blurs it for rough surfaces. A second product is the light that arrives from every side, which shades the subject. It leaves out whatever stands within 3.7 m, so a car does not reflect itself. Things up to 12 m away shift as a reflection moves across the subject, and beyond that the capture is used as it is.
 - **Mirrors.** `Mat.mirror` suits water, ice and polish that lie level. The composite follows each reflected ray through the depth picture, and takes the capture where the ray leaves the screen.
 - **Exposure** is yours to set. A camera that turns from the sun towards it needs about twice as much. See `world` in [the forest deck](../decks/inertia_real/world.blood).
@@ -76,6 +76,8 @@ Use regular models, meshes, lights and panels first. For geometry generated on t
 - Run `python3 tools/gpu/bindings.py --write` after changing shader dependencies. Restart native playback after editing WGSL or the pack. Web preview follows both. Test on both devices, since WGSL validation happens when the device creates pipelines.
 
 ## Quality and pacing
+
+In the macOS player, use **Quality** in the menu bar to switch the audience view between **Auto**, **Low**, **Medium** and **High** during playback. **Deck Default** restores each scene’s own setting. The override lasts for the current presentation and leaves thumbnails and exported stills alone.
 
 Ordinary decks use `stage.Gfx.new(in)`. An optional constant `render_cost` multiplier between 0.5 and 4 estimates how much 3D work a frame will need relative to a typical deck. For a heavy scene use `stage.Gfx.new(in, render_cost: 2.0)`. The SDK writes a short optional header. This seeds the initial setting at a given display size and has no effect on fixed presets, text, controls, physics or captured stills.
 

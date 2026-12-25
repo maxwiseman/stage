@@ -1,6 +1,6 @@
 // Meadow grass for scenes lit by a captured sky. Four rings of blades grow
-// coarser with distance. Each ring fills only the ground the camera can see,
-// on a grid fixed to the world, so nothing slides as the camera moves.
+// coarser with distance. Every grid is fixed to the world. Neighbouring
+// rings overlap and taper so neither exposes a hard border.
 @group(0) @binding(84) var bareFar: texture_2d<f32>;
 
 @vertex fn vs64(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
@@ -38,54 +38,6 @@ fn bareAt(p:vec2f) -> f32 {
     return 0.;
 }
 
-struct Patch { corner:array<vec2f,4>, low:f32, high:f32 }
-// The visible ground as a quadrilateral. Rays that miss the ground stop at
-// the limit. x runs along the axis closest to the view. Hills reach up to
-// `high`, where the picture's lower edge meets them sooner.
-fn groundSeen(limit:f32, swap:bool, eyeAt:vec2f, y:f32, high:f32) -> Patch {
-    var out:Patch;
-    let m = basis();
-    var middle = vec2f(0);
-    let shape = array<vec2f,4>(vec2f(-1,-1),vec2f(1,-1),vec2f(1,1),vec2f(-1,1));
-    let ahead = normalize(m[2].xz+m[1].xz*.001+1.e-6);
-    for (var k=0;k<4;k++) {
-        let xy = shape[k]*vec2f(1.04,1.06)-vec2f(view.data[1].w,0);
-        let d = m*vec3f(xy*scale(),1);
-        var t = limit/max(.0001,length(d.xz));
-        if d.y<0. {t = min(t,max(0.,eye().y-y)/-d.y);}
-        var at = d.xz*t;
-        if xy.y<0. && d.y<0. && high>y {
-            // Keep the sides where low ground needs them, and start where high ground does.
-            let nearer = d.xz*min(t,max(0.,eye().y-high)/-d.y);
-            at += ahead*min(0.,dot(nearer-at,ahead));
-        }
-        if swap {at = at.yx;}
-        out.corner[k] = at;
-        middle += at*.25;
-    }
-    out.low = 1.e9;
-    out.high = -1.e9;
-    let origin = select(eyeAt,eyeAt.yx,swap);
-    for (var k=0;k<4;k++) {
-        let away = out.corner[k]-middle;
-        out.corner[k] += away/max(.001,length(away))*.6+origin;
-        out.low = min(out.low,out.corner[k].x);
-        out.high = max(out.high,out.corner[k].x);
-    }
-    return out;
-}
-fn acrossAt(q:Patch, u:f32) -> vec2f {
-    var hit = vec2f(1.e9,-1.e9);
-    for (var k=0;k<4;k++) {
-        let a = q.corner[k];
-        let b = q.corner[(k+1)%4];
-        if (a.x-u)*(b.x-u)>0. {continue;}
-        let v = mix(a.y,b.y,select((u-a.x)/(b.x-a.x),0.,abs(b.x-a.x)<1.e-5));
-        hit = vec2f(min(hit.x,v),max(hit.y,v));
-    }
-    return hit;
-}
-
 struct Blade4 {
     @builtin(position) clip:vec4f, @location(0) p:vec3f, @location(1) n:vec3f,
     @location(2) albedo:vec3f, @location(3) shape:vec3f, @location(4) delta:vec3f,
@@ -113,54 +65,55 @@ fn overgrown(soil:vec3f, p:vec3f) -> vec3f {
     let grown = grownAt(at,clump);
     let field = cloudNoise(at*.085+31.);
     let green = sceneLinear(vec3f(scene.lawn.zw,scene.counts.x))*mix(vec3f(.80,.92,.70),vec3f(1.22,1.08,1.05),clump);
-    let turf = mix(green,sceneLinear(scene.padding[0].xyz),smoothstep(.50,.95,field*.75+.27)*.65)*(.34+.50*valueNoise(at*9.))*.72;
     let far = smoothstep(5.,34.,distance(p,scene.eye.xyz));
+    // Preserve the larger clumps as the fine turf texture becomes grain.
+    let fine = .59+mix(.50,.24,far)*(valueNoise(at*9.)-.5);
+    let turf = mix(green,sceneLinear(scene.padding[0].xyz),smoothstep(.50,.95,field*.75+.27)*.65)*fine*.72;
     return mix(soil*mix(1.,.42,grown),turf,grown*mix(.35,.85,far));
 }
 
-// near and far bound the ring, in metres. s is the spacing of its blades.
-fn meadowBlade(i:u32, j:u32, segments:u32, near:f32, far:f32, spacing:f32, width:f32, budget:f32) -> Blade4 {
+// Six interleaved cells per tile. Each layer visits the entire field before
+// the next one starts, so Low, Medium and High share the same roots. Moving
+// the camera only adds tiles outside the radius where blades fade to zero.
+fn meadowBlade(i:u32, j:u32, segments:u32, inner:f32, outer:f32, baseWidth:f32, side:u32) -> Blade4 {
+    let layer = j/(side*side);
+    let tile = vec2f(f32(j%side),f32((j/side)%side))-floor(.5*f32(side));
+    let density = clamp(scene.padding[0].w,.2,4.);
+    let reach = inverseSqrt(density);
+    let near = inner*reach;
+    let far = outer*reach;
+    if scene.eye.y>scene.lawn.x+scene.padding[2].w+far {return noBlade();}
+    let s = 2.*far/f32(side-1u);
     let drift = vec2f(0.,scene.detail.w);
     let eyeAt = scene.eye.xz+drift;
-    let f = scene.forward.xyz;
-    let swap = abs(f.z)>abs(f.x);
+    let origin = floor(eyeAt/s)+tile;
+    let stride = vec2f(3.,2.);
+    let start = floor(stride*vec2f(hash(origin+3.7),hash(origin.yx+17.)));
+    let cell = origin*stride+(start+f32(layer))%stride;
     let tall = scene.lawn.y;
-    let q = groundSeen(far*1.1,swap,eyeAt,scene.lawn.x+tall,scene.lawn.x+tall+scene.padding[2].w);
-    let here = select(eyeAt,eyeAt.yx,swap);
-    let u0 = max(q.low,here.x-far);
-    let u1 = min(q.high,here.x+far);
-    if u1<=u0 {return noBlade();}
-    var widest = 0.;
-    for (var k=0;k<4;k++) {
-        let row = acrossAt(q,clamp(q.corner[k].x,u0,u1));
-        widest = max(widest,row.y-row.x);
-    }
-    widest = max(widest,max(acrossAt(q,u0+.001).y-acrossAt(q,u0+.001).x,acrossAt(q,u1-.001).y-acrossAt(q,u1-.001).x));
-    widest = min(widest,2.*far);
-    // A very wide view would run out of blades. Thin the whole ring in steps.
-    var s = spacing/sqrt(max(.2,scene.padding[0].w));
-    let load = widest*(u1-u0)/(s*s*budget);
-    s *= exp2(.5*max(0.,ceil(2.*log2(max(load,1.e-4)))*.5));
-    let columns = u32(ceil(widest/s))+2u;
-    let row = j/columns;
-    let u = floor(u0/s)+f32(row);
-    if u*s>u1 {return noBlade();}
-    let span = acrossAt(q,clamp((u+.5)*s,q.low+.001,q.high-.001));
-    let v = floor(max(span.x,here.y-far)/s)+f32(j%columns);
-    if v*s>span.y {return noBlade();}
-    let cell = select(vec2f(u,v),vec2f(v,u),swap);
     // From afar a blade is one triangle, so three of them share each square.
     let one = segments==1u;
     let which = select(vec2f(0.),f32(i/3u)*vec2f(.137,.419),one);
     let seed = hash(cell+.5+which);
     let seed2 = hash(cell.yx*1.37+19.1+which);
     let seed3 = hash(cell*.73+vec2f(71.3,5.9)+which);
-    let at = (cell+vec2f(seed,seed2))*s;
+    let at = (cell+vec2f(seed,seed2))*(s/stride);
     let pos = at-drift;
+    let delta = at-eyeAt;
+    if dot(delta,delta)>=far*far {return noBlade();}
     let ground = landAt(pos);
-    let gone = distance(vec3f(pos.x,ground,pos.y),scene.eye.xyz);
-    let ragged = 1.+.42*(seed3-.5);
-    if gone<near*ragged || gone>=far*ragged {return noBlade();}
+    let root = vec3f(pos.x,ground,pos.y);
+    let clip = project(root);
+    if any(abs(clip.xy)>vec2f(clip.w+6.*tall)) {return noBlade();}
+    let gone = distance(root,scene.eye.xyz);
+    if gone<near*.65 || gone>=far {return noBlade();}
+    let enter = smoothstep(.65*near,max(.001,near),gone);
+    let leave = 1.-smoothstep(.65*far,far,gone);
+    let fade = select(enter,1.,inner==0.)*leave;
+    // As blades become subpixel, let the shaded turf take over. Coarser
+    // presets use wider blades to preserve coverage with fewer instances.
+    let weight = select(select(1.,1.18,view.viewport.w<1.5),1.31,view.viewport.w<.5);
+    let width = baseWidth*weight*pow(fade,.7);
     if bareAt(pos)>.5 {return noBlade();}
     // Grass is lower and thinner where something else begins.
     let step = .16+.22*seed;
@@ -177,7 +130,7 @@ fn meadowBlade(i:u32, j:u32, segments:u32, near:f32, far:f32, spacing:f32, width
     let stem = segments>2u && !bloom && seed2>1.-.10*scene.padding[1].z;
     if bloom {h = tall*(.75+.5*seed);}
     if stem {h *= 1.55;}
-    h *= 1.-smoothstep(far*.8,far,gone)*select(0.,1.,far>100.);
+    h *= pow(fade,.3);
     // Shape: a bent ribbon that leans with its clump and the wind.
     let spinAngle = TAU*seed3;
     let clumpAngle = TAU*2.*valueNoise(at*.7+5.);
@@ -236,7 +189,7 @@ fn meadowBlade(i:u32, j:u32, segments:u32, near:f32, far:f32, spacing:f32, width
         let kind = hash(floor(at*.45)+9.);
         albedo = select(select(vec3f(.80,.56,.03),vec3f(.80,.80,.76),kind>.42),vec3f(.42,.22,.62),kind>.86);
         let petal = array<vec3f,3>(vec3f(-1,0,0),vec3f(1,0,0),vec3f(0,0,1.7));
-        let size = select(.026,.017,segments>4u)*(.7+.6*seed);
+        let size = select(.026,.017,segments>4u)*(.7+.6*seed)*sqrt(fade);
         let turn = select(0.,PI,(tri&1u)==1u)+spinAngle;
         let pc = petal[corner]*size;
         let c = vec2f(cos(turn),sin(turn));
@@ -246,44 +199,78 @@ fn meadowBlade(i:u32, j:u32, segments:u32, near:f32, far:f32, spacing:f32, width
     }
     return Blade4(project(p),p,n,albedo,vec3f(t,min(1.,h/max(.01,tall)),(1.-.85*crowd)*select(1.,.25+.75*grown,gaps>0.)),vec3f(swing.x,0.,swing.y));
 }
-@vertex fn vs56(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,5u,0.,7.,.026,.0032,120000.);}
-@vertex fn vs65(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,3u,7.,20.,.052,.0095,120000.);}
-@vertex fn vs66(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,1u,20.,60.,.135,.0125,160000.);}
-@vertex fn vs67(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,1u,60.,190.,.42,.038,160000.);}
+@vertex fn vs56(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,5u,0.,4.5,.0032,141u);}
+@vertex fn vs65(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,3u,4.5,10.,.0095,141u);}
+@vertex fn vs66(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,1u,10.,22.,.0105,163u);}
+@vertex fn vs67(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Blade4 {return meadowBlade(i,j,1u,22.,54.,.016,163u);}
 
-fn quickShadow(p:vec3f, turn:f32) -> f32 {
-    // One dithered tap from the best map that covers the point.
-    let reach = scene.focus.w;
-    let q = sceneLight(p);
-    let side = f32(textureDimensions(sceneShadow).x);
-    let offset = vec2f(cos(turn*TAU),sin(turn*TAU))*sqrt(fract(turn*7.13))*2.2/side;
-    let far = max(abs(q.x),abs(q.y));
-    if q.z>0. && q.z<1. {
-        if view.data[5].w>.5 && far<.32 {
-            return textureSampleCompareLevel(nearShadow,compareLight,q.xy*vec2f(1.5,-1.5)+.5+offset,q.z-.0001);
+// One bilinear comparison in the finest available map. Blend into the
+// next coarser map only in the overlap so a moving boundary stays invisible.
+fn quickShadow(p:vec3f) -> f32 {
+    var lit = 0.;
+    var left = 1.;
+    if view.data[5].w>.5 {
+        let q = sceneLight(p,3.);
+        let edge = max(abs(q.x),abs(q.y));
+        if edge<.99 && q.z>0. && q.z<1. {
+            left = smoothstep(.90,.99,edge);
+            lit = (1.-left)*textureSampleCompareLevel(nearShadow,compareLight,q.xy*vec2f(.5,-.5)+.5,q.z-.0001);
+            if left==0. {return lit;}
         }
-        if far<.97 {return textureSampleCompareLevel(sceneShadow,compareLight,q.xy*vec2f(.5,-.5)+.5+offset,q.z-.0002);}
+    }
+    let q = sceneLight(p,1.);
+    let edge = max(abs(q.x),abs(q.y));
+    if edge<.99 && q.z>0. && q.z<1. {
+        let fade = smoothstep(.90,.99,edge);
+        lit += left*(1.-fade)*textureSampleCompareLevel(sceneShadow,compareLight,q.xy*vec2f(.5,-.5)+.5,q.z-.0002);
+        left *= fade;
+        if left==0. {return lit;}
     }
     if scene.padding[2].x>.5 {
         let k = farLight(p);
-        if max(abs(k.x),abs(k.y))<.98 && k.z>0. && k.z<1. {
-            return textureSampleCompareLevel(shadowFar,compareLight,k.xy*vec2f(.5,-.5)+.5+offset,k.z-.0004);
+        let outside = max(abs(k.x),abs(k.y));
+        if outside<.99 && k.z>0. && k.z<1. {
+            let far = textureSampleCompareLevel(shadowFar,compareLight,k.xy*vec2f(.5,-.5)+.5,k.z-.0004);
+            return lit+left*mix(far,1.,smoothstep(.90,.99,outside));
         }
     }
-    return 1.;
+    return lit+left;
 }
-// What keeps the sun off a place also hides part of its sky. A few wide taps
-// tell a clearing from the floor of a wood.
-fn canopy(p:vec3f, turn:f32) -> f32 {
+
+// Broad shade changes slowly over a clearing. Measure it on a fixed two
+// metre grid, with four heights packed into RGBA, instead of throwing a
+// different handful of rays at every blade of grass on every frame.
+@group(0) @binding(97) var skyAccess: texture_2d<f32>;
+const CELL = 2.;
+fn canopyCenter() -> vec2f {
+    let drift = vec2f(0.,scene.detail.w);
+    return round((scene.focus.xz+drift)/CELL)*CELL-drift;
+}
+@vertex fn vs74(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {return screen(i);}
+@fragment fn fs74(@builtin(position) pos:vec4f) -> @location(0) vec4f {
+    let at = canopyCenter()+(pos.xy-64.)*CELL;
+    let turn = hash(at+vec2f(0.,scene.detail.w))*TAU;
+    var open = vec4f(0.);
+    for (var i=0;i<24;i++) {
+        let angle = turn+f32(i)*2.39996;
+        let xz = at+vec2f(cos(angle),sin(angle))*4.5*sqrt((f32(i)+.5)/24.);
+        for (var j=0;j<4;j++) {
+            let y = scene.focus.y+1.2+(f32(j)-1.)*3.;
+            open[j] += quickShadow(vec3f(xz.x,y,xz.y));
+        }
+    }
+    return open/24.;
+}
+fn canopy(p:vec3f) -> f32 {
     let amount = scene.padding[2].z;
     if amount<=0. {return 1.;}
-    var open = 0.;
-    for (var i=0;i<4;i++) {
-        let angle = TAU*(turn+f32(i)*.25);
-        let r = 4.5*sqrt((f32(i)+fract(turn*5.17+f32(i)*.61))/4.);
-        open += quickShadow(p+vec3f(cos(angle)*r,1.2,sin(angle)*r),fract(turn+f32(i)*.37));
-    }
-    return mix(1.,open*.25,amount);
+    let uv = (p.xz-canopyCenter())/(128.*CELL);
+    let edge = smoothstep(.44,.5,max(abs(uv.x),abs(uv.y)));
+    let open = textureSampleLevel(skyAccess,linearClamp,uv+.5,0.);
+    let h = (p.y-scene.focus.y)/3.+1.;
+    let k = clamp(i32(h),0,2);
+    let shade = mix(open[k],open[k+1],sat(h-f32(k)));
+    return mix(1.,shade,amount*(1.-edge)*(1.-smoothstep(3.,6.,h)));
 }
 
 // Mist between the eye and what it sees, lit wherever the sun gets through.
@@ -295,7 +282,9 @@ const MIST = 110.;
     let ray = basis()*viewRay(pixel,scale());
     let stretch = length(ray);
     let z = min(viewZ(textureLoad(depthBuffer,pixel,0)),MIST/stretch);
-    let turn = dither(pos.xy);
+    // Keep the stratification fixed between frames. Neighbouring rays
+    // sample different parts of each step for the spatial filter.
+    let turn = fract(52.9829189*fract(dot(floor(pos.xy),vec2f(.06711056,.00583715))));
     let count = select(14,24,view.viewport.w>1.5);
     var lit = 0.;
     var total = 0.;
@@ -304,21 +293,20 @@ const MIST = 110.;
         let a = (f32(i)+turn)/f32(count);
         let p = eye()+ray*z*a*a;
         let w = a*exp(-max(p.y,0.)/9.);
-        lit += w*quickShadow(p,fract(turn+f32(i)*.618));
+        lit += w*quickShadow(p);
         total += w;
     }
-    return vec4f(lit/max(total,1.e-4),0.,0.,2.);
+    return vec4f(lit/max(total,1.e-4),z*stretch,0.,2.);
 }
 fn grass4(f:Blade4) -> Surface {
-    let turn = dither(f.clip.xy);
     let v = normalize(scene.eye.xyz-f.p);
     let l = sun();
     let n = normalize(f.n);
     let t = f.shape.x;
     // Neighbours hide the roots from both the sun and the sky, where there are any.
     let depth = (1.-t*f.shape.y)*f.shape.z;
-    let sunlit = quickShadow(f.p+vec3f(0,.02,0),turn)*mix(1.,.22,smoothstep(.15,.98,depth));
-    let open = mix(1.,.30,smoothstep(.10,1.,depth))*canopy(f.p,turn);
+    let sunlit = quickShadow(f.p+vec3f(0,.02,0))*mix(1.,.22,smoothstep(.15,.98,depth));
+    let open = mix(1.,.30,smoothstep(.10,1.,depth))*canopy(f.p);
     let nl = dot(n,l);
     let beam = sunE()*sunlit;
     let bright = f.albedo;
@@ -382,8 +370,8 @@ struct Round {
     var n = normalize(f.n);
     if dot(n,ray)>0. {n = -n;}
     let nl = dot(n,sun());
-    let beam = sunE()*quickShadow(f.p+n*.04,.5)*(max(nl,0.)+o.extra.y*.8*max(-nl,0.))/PI;
-    let rgb = base*(beam+irradiance(n)*canopy(f.p,.5)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
+    let beam = sunE()*quickShadow(f.p+n*.04)*(max(nl,0.)+o.extra.y*.8*max(-nl,0.))/PI;
+    let rgb = base*(beam+irradiance(n)*canopy(f.p)*scene.sky.w*min(1.,view.data[6].w)+o.material.z);
     let d = far*scene.horizon.w;
     return vec4f(mix(haze(ray),rgb,exp(-d*sqrt(d))),1.);
 }

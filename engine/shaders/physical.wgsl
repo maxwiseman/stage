@@ -46,8 +46,8 @@ fn placed(i:u32, j:u32) -> vec3f {
 // The far map covers six times the reach and needs the same extra depth.
 const FAR = 6.;
 fn farLight(p:vec3f) -> vec3f {
-    let q = sceneLight(p);
-    return vec3f(q.xy/FAR,.5+(q.z-.5)/FAR);
+    let q = sceneLight(p,1./FAR);
+    return vec3f(q.xy,.5+(q.z-.5)/FAR);
 }
 struct Cutout { @builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(1) @interpolate(flat) cut:f32 }
 fn cutout(clip:vec3f, i:u32, j:u32) -> Cutout {
@@ -57,18 +57,73 @@ fn keep(f:Cutout) -> f32 {
     if textureSample(baseMap,baseFilter,f.uv).a<f.cut*.8 {discard;}
     return 1.;
 }
-@vertex fn vs59(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j)),i,j);}
+@vertex fn vs59(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j),1.),i,j);}
 @fragment fn fs59(f:Cutout) -> @location(0) f32 {return keep(f);}
-@vertex fn vs62(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j))*vec3f(3,3,1),i,j);}
+@vertex fn vs62(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j),3.),i,j);}
 @fragment fn fs62(f:Cutout) -> @location(0) f32 {return keep(f);}
 @vertex fn vs63(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(farLight(placed(i,j)),i,j);}
 @fragment fn fs63(f:Cutout) -> @location(0) f32 {return keep(f);}
 @vertex fn vs60(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> @builtin(position) vec4f {return vec4f(farLight(placed(i,j)),1.);}
 @fragment fn fs60() -> @location(0) f32 {return 1.;}
 
+// A gap between leaves can clear the entire contact search. Still sample
+// the sun's disc on the wide map, with the same footprint in both cascades.
+// Use a representative distance along the light ray to keep the footprint
+// steady even when the nearest leaf changes.
+fn canopySun(p:vec3f, slope:f32, bias:f32, soft:f32, cover:f32) -> f32 {
+    let q = sceneLight(p,1.);
+    let uv = q.xy*vec2f(.5,-.5)+.5;
+    let reach = scene.focus.w;
+    let span = min(16.,.05*reach/soft);
+    let radius = soft*span;
+    // A nearby object off the ray cannot cast a broad shadow. Relax this
+    // limit under dense cover, where foliage hides nearer casters in the map.
+    let cone = span*(1.-smoothstep(.4,1.,cover));
+    let side = f32(textureDimensions(sceneShadow).x);
+    // On Low, isolated samples repeat the silhouette of a leaf across
+    // the ground. Cover the whole 10x10 neighbourhood with 25 bilinear
+    // comparisons. Pair adjacent texels at their weighted centre on each
+    // axis so the filter slides continuously with the receiver.
+    if side<=1024. {
+        let phase = fract(uv*side-.5);
+        let texels = radius*side/(2.*reach);
+        let width2 = sq(clamp(texels,1.,5.));
+        var taps:array<vec4f,5>;
+        for (var i=0;i<5;i++) {
+            let x = vec2f(f32(i*2-4))-phase;
+            let a = max(vec2f(0.),1.-x*x/width2);
+            let b = max(vec2f(0.),1.-(x+1.)*(x+1.)/width2);
+            taps[i] = vec4f(x+b/max(a+b,vec2f(.00001)),a+b);
+        }
+        var total = 0.;
+        var light = 0.;
+        for (var i=0;i<5;i++) {
+            for (var j=0;j<5;j++) {
+                let offset = vec2f(taps[i].x,taps[j].y);
+                let weight = taps[i].z*taps[j].w;
+                let r = length(offset)/texels;
+                let plane = max(r*cone,bias+r*radius*slope)/(8.*reach);
+                light += weight*textureSampleCompareLevel(sceneShadow,compareLight,uv+offset/side,q.z-plane);
+                total += weight;
+            }
+        }
+        return light/total;
+    }
+    let samples = select(20u,36u,view.viewport.w>1.5);
+    var lit = 0.;
+    for (var i=0u;i<samples;i++) {
+        let r = sqrt((f32(i)+.5)/f32(samples));
+        let angle = f32(i)*2.39996;
+        let tap = uv+vec2f(cos(angle),sin(angle))*r*radius/(2.*reach);
+        let plane = max(r*cone,bias+r*radius*slope)/(8.*reach);
+        lit += textureSampleCompareLevel(sceneShadow,compareLight,tap,q.z-plane);
+    }
+    return lit/f32(samples);
+}
+
 // Find what blocks the light, then blur by its distance from this point. The
 // sun is a disc, so an edge is crisp at a tyre and soft under a treetop.
-fn softShadow(map:texture_depth_2d, p:vec3f, n:vec3f, zoom:f32, bias:f32, turn:f32, outside:f32) -> f32 {
+fn softShadow(map:texture_depth_2d, p:vec3f, n:vec3f, zoom:f32, bias:f32, outside:f32) -> f32 {
     let reach = scene.focus.w/zoom;
     let side = f32(textureDimensions(map).x);
     let texel = 2.*reach/side;
@@ -78,42 +133,63 @@ fn softShadow(map:texture_depth_2d, p:vec3f, n:vec3f, zoom:f32, bias:f32, turn:f
     let slope = min(3.,sqrt(max(0.,1.-sq(dot(n,sun()))))/max(.08,abs(dot(n,sun()))));
     let at = p+n*texel*(1.2+.8*slope);
     if zoom<1. {q = farLight(at); range *= FAR;}
-    else {q = sceneLight(at)*vec3f(zoom,zoom,1.);}
+    else {q = sceneLight(at,zoom);}
     let edge = max(abs(q.x),abs(q.y));
     let feather = 1.-smoothstep(.90,.99,edge);
     if feather<=0. || q.z<=0. || q.z>=1. {return outside;}
     let uv = q.xy*vec2f(.5,-.5)+.5;
     let soft = max(.004,scene.east.w);
+    // Stable spirals keep the same penumbra when history is rejected in motion.
     let count = select(6u,10u,view.viewport.w>1.5);
     let find = clamp(soft*3.2/reach*.5,1.5/side,24./side);
+    // In a forest, only the first ten metres of the ray determine contact
+    // softness. Distant leaves would inflate the penumbra under a vehicle.
+    let trees = scene.padding[2].z>0. && zoom>=1.;
+    var cover = 0.;
     var near = 0.;
     var hits = 0.;
     for (var i=0u;i<count;i++) {
-        let r = sqrt((f32(i)+turn)/f32(count));
-        let angle = f32(i)*2.39996+turn*TAU*7.;
+        let r = sqrt(f32(i)/f32(count));
+        let angle = f32(i)*2.39996;
         let offset = vec2f(cos(angle),sin(angle))*r*find;
         let d = textureLoad(map,clamp(vec2i((uv+offset)*side),vec2i(0),vec2i(i32(side)-1)),0);
         let plane = (bias+r*find*2.*reach*slope*.8)/range;
-        if d<q.z-plane {near += d; hits += 1.;}
+        if d<q.z-plane {
+            cover += 1.;
+            if !trees || (q.z-d)*range<10. {near += d; hits += 1.;}
+        }
     }
-    if hits==0. {return mix(outside,1.,feather);}
+    if hits==0. {
+        if trees {return mix(outside,canopySun(p,slope,bias,soft,cover/f32(count)),feather);}
+        let center = textureSampleCompareLevel(map,compareLight,uv,q.z-bias/range);
+        return mix(outside,center,feather);
+    }
     let gap = max(0.,(q.z-near/hits)*range);
     let radius = clamp(soft*gap*.5/reach,.7/side,24./side);
+    let taps = select(count,2u*count,radius*side>3.);
     var lit = 0.;
-    for (var i=0u;i<count;i++) {
-        let r = sqrt((f32(i)+1.-turn)/f32(count));
-        let angle = f32(i)*2.39996+turn*TAU*7.+1.7;
+    for (var i=0u;i<taps;i++) {
+        let r = sqrt((f32(i)+.5)/f32(taps));
+        let angle = f32(i)*2.39996+1.7;
         let offset = vec2f(cos(angle),sin(angle))*r*radius;
         let plane = (bias+r*radius*2.*reach*slope*.8)/range;
         lit += textureSampleCompareLevel(map,compareLight,uv+offset,q.z-plane);
     }
-    return mix(outside,lit/f32(count),feather);
+    return mix(outside,lit/f32(taps),feather);
 }
-fn daylight(p:vec3f, n:vec3f, turn:f32) -> f32 {
+fn daylight(p:vec3f, n:vec3f) -> f32 {
+    // Only visit coarser maps in the overlap or beyond the finer map.
+    // Leave room for the normal offset used by softShadow.
+    let q = sceneLight(p,1.);
+    let edge = max(abs(q.x),abs(q.y));
+    let inside = q.z>.01 && q.z<.99;
+    if inside && view.data[5].w>.5 && edge<.29 {
+        return softShadow(nearShadow,p,n,3.,.006,1.);
+    }
     var lit = 1.;
-    if scene.padding[2].x>.5 {lit = softShadow(shadowFar,p,n,1./FAR,.05,turn,1.);}
-    lit = softShadow(sceneShadow,p,n,1.,.012,turn,lit);
-    if view.data[5].w>.5 {lit = softShadow(nearShadow,p,n,3.,.006,turn,lit);}
+    if scene.padding[2].x>.5 && (!inside || edge>.88) {lit = softShadow(shadowFar,p,n,1./FAR,.05,1.);}
+    lit = softShadow(sceneShadow,p,n,1.,.012,lit);
+    if view.data[5].w>.5 {lit = softShadow(nearShadow,p,n,3.,.006,lit);}
     return lit;
 }
 
@@ -284,7 +360,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     let side = select(-ng,ng,dot(ng,l)>=0. || soft<=0.);
     let faces = dot(side,l);
     var vis = 0.;
-    if faces>0. {vis = daylight(f.p,side,turn);}
+    if faces>0. {vis = daylight(f.p,side);}
     let beam = sunE()*vis;
     let fresnel = f0+(1.-f0)*schlick(vh);
     let onto = sat(nl);
@@ -307,7 +383,7 @@ fn physical(f:Surface3, pixel:vec2f, over:bool) -> Lit {
     let cavity = sat(pow(nv+m.ao,exp2(-16.*rough-1.))-1.+m.ao);
     let mirrored = mirroredLight(f.p,normalize(mix(r,n,rough*rough*.5)),rough)*horizon*cavity;
     var spec = mirrored*(f0*ab.x+ab.y)*(1.+f0*(1./max(.2,ab.x+ab.y)-1.));
-    let roof = canopy(f.p,turn);
+    let roof = canopy(f.p);
     // The captured surroundings already hide the sky behind trees.
     let veil = mix(1.,roof,select(.7,.25,surrounded()));
     spec *= veil;

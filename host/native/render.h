@@ -47,6 +47,8 @@ static inline float renderCost(Commands c) {
 @end
 
 @interface Renderer : NSObject
+// Live audience views only. nil follows each scene's setting, -1 forces Auto.
+@property(nonatomic, copy) NSNumber *qualityOverride;
 @property(nonatomic, readonly) id<MTLDevice> device;
 @property(nonatomic, readonly) id<MTLCommandQueue> queue;
 // Textures that OP_VIEW can show: other decks' most recent frames.

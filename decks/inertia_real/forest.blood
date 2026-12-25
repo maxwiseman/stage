@@ -165,13 +165,32 @@ fn plot(a: i32, b: i32, k: u32) -> f32 {
     let n = ((a + 20000).to_u64() * 73856093 + (b + 20000).to_u64() * 19349663 + k.to_u64() * 83492791) % 4294967296
     dice(n.to_u32())
 }
-/// How far away a point is, unless it is too far to matter or behind the camera and out of reach.
-priv fn seen(eye: math.Vec3, view: math.Vec3, x: f32, z: f32, limit: f32, close: f32) -> Option<f32> {
+/// Distance for choosing detail, including trees whose shadows reach the foreground.
+priv fn seen(eye: math.Vec3, view: math.Vec3, x: f32, z: f32, limit: f32, close: f32, tree: bool) -> Option<f32> {
     let far = std.f32.hypot(x - eye.x, z - eye.z)
     if far > limit { return .None }
+    let shade = far
+    if tree {
+        // A 25 m crown can shade the road even after the trunk leaves the view.
+        // Use the closest point on its possible shadow for culling and keep
+        // detailed branches while that shadow is near the camera.
+        let dx = sin(SUN_TURN)
+        let dz = cos(SUN_TURN)
+        let along = std.f32.clamp((x - eye.x) * dx + (z - eye.z) * dz, 0.0, 25.0 * cos(SUN_HIGH) / sin(SUN_HIGH))
+        shade = std.f32.hypot(x - eye.x - along * dx, z - eye.z - along * dz)
+    }
     // Looking down, everything around the camera is in view.
-    if far > close && (x - eye.x) * view.x + (z - eye.z) * view.z < far * (view.x * view.x + view.z * view.z) * 0.62 { return .None }
-    .Some(far)
+    if shade > close && (x - eye.x) * view.x + (z - eye.z) * view.z < far * (view.x * view.x + view.z * view.z) * 0.62 { return .None }
+    .Some(std.f32.max(far * 0.60, shade))
+}
+
+test "a tree behind the camera stays while its shadow reaches the foreground" {
+    let sun = stage.v3(sin(SUN_TURN), 0.0, cos(SUN_TURN))
+    let view = sun.scale(-1.0)
+    let tree = sun.scale(44.0)
+    assert seen(math.Vec3.ZERO, view, tree.x, tree.z, 128.0, 26.0, true) is .Some(_)
+    assert seen(math.Vec3.ZERO, view, tree.x, tree.z, 128.0, 26.0, false) is .None
+    assert seen(math.Vec3.ZERO, view, tree.x * 2.0, tree.z * 2.0, 128.0, 26.0, true) is .None
 }
 
 const TILE: f32 = 24.0
@@ -188,7 +207,7 @@ priv fn ground(mut s: stage.Space, all: Vec<Way>, eye: math.Vec3, view: math.Vec
         let b = j0 + j
         let x = a.to_f32() * TILE
         let z = b.to_f32() * TILE
-        if seen(eye, view, x + TILE * 0.5, z + TILE * 0.5, 125.0, 45.0) is .None { continue }
+        if seen(eye, view, x + TILE * 0.5, z + TILE * 0.5, 125.0, 45.0, false) is .None { continue }
         s.mesh("land $a $b", stage.v3(x, 0.0, z), math.Vec3.ONE, earth) { mut m => plot_land(mut m, all, x, z, false) }
         s.mesh("stones $a $b", stage.v3(x, 0.012, z), math.Vec3.ONE, stones) { mut m => plot_land(mut m, all, x, z, true) }
     } }
@@ -373,7 +392,9 @@ fn forest(mut s: stage.Space, drift: f32) {
     } }
     scatter(mut s, all, drift, view, TREE, 128.0, 26.0, 0)
     scatter(mut s, all, drift, view, BUSH, 74.0, 20.0, 1)
-    scatter(mut s, all, drift, view, FERN, 24.0, 5.0, 2)
+    // The ground behind the eye is visible during the overhead shot.
+    let overhead = soft(0.0 - d.y, 0.45, 0.85)
+    scatter(mut s, all, drift, view, FERN, 24.0, stage.mix(5.0, 24.0, overhead), 2)
 }
 /// One plant at most in every square of `cell` metres.
 priv fn scatter(mut s: stage.Space, all: Vec<Way>, drift: f32, view: math.Vec3, cell: f32, limit: f32, close: f32, kind: u32) {
@@ -386,14 +407,22 @@ priv fn scatter(mut s: stage.Space, all: Vec<Way>, drift: f32, view: math.Vec3, 
         let b = j0 + j
         let x = (a.to_f32() + 0.1 + 0.8 * plot(a, b, kind * 40 + 1)) * cell
         let z = (b.to_f32() + 0.1 + 0.8 * plot(a, b, kind * 40 + 2)) * cell - drift
-        let .Some(far) = seen(eye, view, x, z, limit, close) else { continue }
+        let .Some(far) = seen(eye, view, x, z, limit, close, kind == 0) else { continue }
         let at = near(all, x, z)
         if at.gap < 0.7 || kind == 0 && sunbeam(all, x, z, z + drift) { continue }
         let y = land(at, x, z)
-        let far = std.f32.hypot(far, eye.y - y)
-        if kind == 0 { tall(mut s, a, b, x, y, z, far, at.gap) }
-        if kind == 1 && at.gap > 1.5 { bush(mut s, a, b, x, y, z, far, at.gap) }
-        if kind == 2 { floor_plant(mut s, all, a, b, x, y, z, at.gap) }
+        if kind == 2 {
+            floor_plant(mut s, all, a, b, x, y, z, at.gap)
+            continue
+        }
+        // On a climb the lens can be beside the crown but far from the
+        // trunk's foot. Measure to the nearest height on the plant and
+        // stagger changes so a whole stand never swaps meshes at once.
+        let high: f32 = if kind == 0 { 18.0 } else { 4.0 }
+        let dy = eye.y - y
+        let distance = std.f32.hypot(far, dy - std.f32.clamp(dy, 0.0, high)) * (0.90 + 0.20 * plot(a, b, 95))
+        if kind == 0 { tall(mut s, a, b, x, y, z, distance, at.gap) }
+        if kind == 1 && at.gap > 1.5 { bush(mut s, a, b, x, y, z, distance, at.gap) }
     } }
 }
 /// Gaps in the wood that let the low sun through to the road, every so often. `along` counts from the forest's own start.

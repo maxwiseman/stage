@@ -42,7 +42,7 @@ fn world(mut g: stage.Gfx, r: stage.Rect, radius: f32, shot: stage.Shot, drift: 
         probe: .Some(stage.Probe { index: 0, sun_u: 0.600220, sky_gain: 1.0 - space }), ambient: 1.0
         fog: stage.mix(haze, 0.05, cloud) * (1.0 - space), exposure: stage.mix(bright * stage.mix(1.0, 2.4, cloud), 1.15, space)
         focus: shot.focus, reach: shot.reach, near_shadows: true, far_shadows: true, surroundings: true, contact_shadows: true, canopy: 0.90 * (1.0 - space)
-        crease: 0.9, crease_radius: 1.5, film: true, bloom: 0.06, vignette: 0.12, grain: 0.5, time: g.t, shafts: 1.6 * (1.0 - space)
+        crease: 0.9, crease_radius: 1.5, film: true, bloom: 0.06, vignette: 0.12, time: g.t, shafts: 1.6 * (1.0 - space)
     }
     let cam = stage.Camera { blur: 2.5, sharp: shot.cam.eye.distance(shot.focus), far: 1500.0, ..shot.cam }
     g.scene_card(r, radius, cam, air) { mut s =>

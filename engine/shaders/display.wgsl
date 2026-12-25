@@ -188,10 +188,22 @@ fn mirrored(pixel:vec2i, z:f32, rough:f32) -> vec3f {
         if view.data[6].y>=0. {radiance = sunE();}
         let scattered = radiance*phase*(1.-exp(-view.data[3].w*haze*range))*view.data[2].z;
         let air = textureSampleLevel(shafts,linearClamp,pos.xy/view.viewport.xy,0);
-        let lit = air.r;
+        var lit = air.r;
         if air.a>1.5 {
+            // Pool neighbouring rays without carrying any light between
+            // frames. Reject different path lengths at foreground edges.
+            let path = min(range,MIST);
+            var total = 1.;
+            for (var i=0u;i<4u;i++) {
+                let offset = (vec2f(f32(i&1u),f32(i>>1u))-.5)*1.6;
+                let tap = textureSampleLevel(shafts,linearClamp,(pos.xy+offset*4.)/view.viewport.xy,0.);
+                let weight = 1.-smoothstep(.05,.25,abs(tap.g-path)/max(path,1.));
+                lit += tap.r*weight;
+                total += weight;
+            }
+            lit /= total;
             // Measured shafts. Broad scattering keeps them visible from the side.
-            let share = 1.-exp(-view.data[3].w*haze*min(range,110.));
+            let share = 1.-exp(-view.data[3].w*haze*path);
             light += radiance*mix(phase,.0796,.3)*share*view.data[2].z*lit*(1.-layer.a);
         } else {
             let far = max(select(smoothstep(150.,900.,range),1.,depth>=1.),layer.a);

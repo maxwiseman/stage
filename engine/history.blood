@@ -56,6 +56,12 @@ test "temporal history follows gentle camera motion and resets on turns, cuts, l
     next[4] = 0.1
     stage_history(mut next,last,0.016)
     assert next[41] == 1.0 && next[42] != 0.0 && next[43] != 0.0
+    // A tier change replaces the shadow maps even at the same resolution.
+    let low = next
+    let medium = last
+    medium[3] = 1.0
+    stage_history(mut low,medium,0.016)
+    assert low[41] == 0.0 && low[42] == 0.0 && low[43] == 0.0 && low[44] == 0.0
     for k in [0u64,2,4,8,25,28,29,46] {
         let cut = next
         cut[k] += 30.0

@@ -29,13 +29,22 @@ fn sceneLinear(c: vec3f) -> vec3f {
 fn basis3(o: Object3) -> mat3x3f {
     return mat3x3f(o.a.xyz,vec3f(o.a.w,o.b.xy),vec3f(o.b.zw,o.c.x));
 }
-fn sceneLight(p: vec3f) -> vec3f {
+// Anchor each shadow map to its own texel grid in the light plane. The
+// unsnapped focus still drives reflections, the lens and depth along the sun.
+fn sceneLight(p: vec3f, zoom:f32) -> vec3f {
     let q = (p-scene.focus.xyz)/scene.focus.w;
-    return vec3f(dot(q,scene.east.xyz),dot(q,scene.north.xyz),0.5-dot(q,scene.sun.xyz)*.125);
+    let center = scene.focus.xyz+vec3f(0.,0.,scene.detail.w);
+    // Match stage_plan. The depth attachment cannot be bound for reading
+    // in the vertex passes which draw it.
+    let tier = select(select(1024.,1536.,view.viewport.w>=.5),2048.,view.viewport.w>=1.5);
+    let halfSide = select(.5*tier,256.,view.viewport.y<=360.);
+    let cells = vec2f(dot(center,scene.east.xyz),dot(center,scene.north.xyz))*(halfSide*zoom/scene.focus.w);
+    let xy = vec2f(dot(q,scene.east.xyz),dot(q,scene.north.xyz))*zoom+(cells-round(cells))/halfSide;
+    return vec3f(xy,0.5-dot(q,scene.sun.xyz)*.125);
 }
 fn visibilityMap(map:texture_depth_2d, p:vec3f, normal:vec3f, zoom:f32, outside:f32) -> f32 {
     let span = scene.focus.w/f32(textureDimensions(map).x);
-    let q = sceneLight(p+normal*span*1.6/zoom)*vec3f(zoom,zoom,1);
+    let q = sceneLight(p+normal*span*1.6/zoom,zoom);
     let uv = q.xy*vec2f(.5,-.5)+.5;
     let feather = 1.0-smoothstep(.92,1.,max(abs(q.x),abs(q.y)));
     if feather == 0. || q.z<=0. || q.z>=1. {return outside;}
@@ -54,13 +63,13 @@ fn sceneVisibility(p: vec3f, normal: vec3f) -> f32 {
 }
 @vertex fn vs54(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
     let o = scene.items[j];
-    return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw)*vec3f(3,3,1),1.);
+    return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw,3.),1.);
 }
 @fragment fn fs54() -> @location(0) f32 {return 1.;
 }
 @vertex fn vs48(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
     let o = scene.items[j];
-    return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw),1.);
+    return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw,1.),1.);
 }
 @fragment fn fs48() -> @location(0) f32 {return 1.;}
 @vertex fn vs49(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
