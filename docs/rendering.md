@@ -103,6 +103,8 @@ Live scenes aim for 60 frames per second. On macOS the Metal presentation schedu
 
 ## Native host integration
 
+Stage keeps wgpu-native for the [native backend](gpu-backend.md). The comparison with bgpu includes the Metal compatibility checks, measured frame costs and criteria for revisiting that choice.
+
 The [C interface](../engine/native/gpu.h) has no AppKit dependency. On the target machine run `python tools/gpu/build.py engine` to generate the Blood library, `engine.h` and shader files in `.stage/gpu`. Compile [gpu.c](../engine/native/gpu.c) as C11 with those headers, wgpu-native v27.0.4.1 and zlib, and link the engine. The Mac-only [bridge](../engine/native/bridge.c) exposes Metal objects to AppKit. A Windows host can use the WebGPU device, queue and textures directly. The WinUI 3 adapter and native Windows packaging still need integration and testing.
 
 On [Linux](linux.md), `./stage shot` and `./stage present` build and load `renderer.so` on demand. The [scene adapter](../host/linux/scene.c) copies the final BGRA8 texture into Cairo, using a 256-byte-aligned staging buffer. The [compositor](../host/linux/render.c) draws text, shapes and overlays for both offscreen PNGs and [GTK windows](../host/linux/window.c). The command host can compile decks and run the agent clients without loading GTK or initializing a graphics device.
