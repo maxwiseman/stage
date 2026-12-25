@@ -99,10 +99,11 @@ static bool viewRun(int which) {
         if (pass) memcpy(v->state, v->saved, d->bytes);
         v->out = (StageOut){0, 0};
         d->frame(v->state, &v->in, v->words, WORDS, v->text, TEXT, &v->out);
-        if (d->trapped && d->trapped()) {
+        if ((d->trapped && d->trapped()) || !v->out.words || v->out.words > WORDS || v->out.text > TEXT) {
             // The slide crashed inside its own sandbox: keep the last good state and say so.
             memcpy(v->state, v->saved, d->bytes);
-            const char *m = d->trapMessage ? d->trapMessage() : "";
+            const char *m = d->trapMessage ? d->trapMessage() : NULL;
+            if (!m || !*m) m = "invalid frame";
             NSString *msg = @(m ? m : "");
             if (![msg isEqual:lastTrap]) fprintf(stderr, "stage: slide trapped: %s\n", m);
             lastTrap = msg;
@@ -1154,7 +1155,12 @@ void sg_view_click(uint32_t which, float x, float y) {
     in->pressed |= 1;
     in->released |= 1;
 }
-void sg_view_control(uint32_t which, uint32_t id, float value) { control(&views[which].in, id, value); }
+int32_t sg_view_control(uint32_t which, uint32_t id, float value) {
+    View *v = &views[which];
+    if (!stage_control_ready(v->words, v->out, id)) return 0;
+    control(&v->in, id, value);
+    return 1;
+}
 
 // Preview decks can animate, but many emit the exact same still for a
 // whole slide. Compare both streams, including labels and asset names.

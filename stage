@@ -4,6 +4,10 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export STAGE_ROOT="$here"
 case "${1:-}" in
+    run|start|inspect|replay|validate)
+        mkdir -p "$here/.stage"
+        if [ -x "$here/libexec/stage" ]; then (cd "$here" && blood --no-color pkg fetch >&2); fi
+        exec python3 "$here/tools/rehearsal" "$@" ;;
     web|export) exec python3 "$here/tools/web.py" "$@" ;;
     present|shot)
         export STAGE_DECK_GPU="${2:-}/gpu"

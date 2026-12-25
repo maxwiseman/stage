@@ -179,7 +179,12 @@ void sg_view_click(uint32_t which, float x, float y) {
     in->py = y;
     in->pressed = in->released = 1;
 }
-void sg_view_control(uint32_t which, uint32_t id, float value) { control(&views[which].in, id, value); }
+int32_t sg_view_control(uint32_t which, uint32_t id, float value) {
+    View *v = &views[which];
+    if (!stage_control_ready(v->words, v->out, id)) return 0;
+    control(&v->in, id, value);
+    return 1;
+}
 int32_t sg_view_failed(uint32_t which) { return views[which].failed; }
 void sg_view_render(uint32_t which, uint32_t height) {
     if (views[which].out.words) ui->draw(which, height, NULL);

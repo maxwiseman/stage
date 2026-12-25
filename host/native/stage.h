@@ -53,6 +53,14 @@ typedef struct {
 
 typedef struct { uint32_t words, text; } StageOut;
 
+// Scripted controls may only target enabled widgets on the committed frame.
+static inline bool stage_control_ready(const float *words, StageOut out, uint32_t id) {
+    for (size_t i = 0; i + 1 < out.words; i += 2 + (size_t)words[i+1])
+        if (words[i] == OP_CONTROL && words[i+1] >= 18 && words[i+2] == id)
+            return words[i+19] == 0;
+    return false;
+}
+
 typedef uint64_t (*DeckSize)(void);
 typedef void (*DeckInit)(void *state);
 typedef void (*DeckFrame)(void *state, const StageInput *in, float *words, size_t nwords, uint8_t *text, size_t ntext,

@@ -6,7 +6,7 @@ Keep reading replies during long builds. Stage queues writes to a slow reader wi
 
 ## Two ways to add a slide
 
-**When it is done.** Make the slide, then send `propose`. The presenter sees it once it compiles.
+**When it is done.** Make the slide, then send `propose`. The presenter sees it once it compiles and passes validation.
 
 **While they wait.** For a question that needs a picture now, send `offer` before making anything. If `wanted` comes back, start, send `progress` as you go, and finish with a `propose` that has the same `id`. A placeholder with your steps is on screen meanwhile, and the slide replaces it without being accepted again. If the talk has moved past the placeholder by then, the finished slide is suggested like any other.
 
@@ -25,6 +25,8 @@ Keep reading replies during long builds. Stage queues writes to a slow reader wi
 - `files` holds the whole text of each file. Allowed types are `.blood`, `.json` and `.csv`, inside the deck. A suggestion can place models that are already in the deck but cannot add new `.glb` files. `package.blood` is never allowed. Leave out `order.blood`; the app writes that line.
 - For a configured variant, replace `files` with `recipe` and `args`. This also works when answering an accepted offer.
 
+An optional `checks` array on `propose` supplies [rehearsal actions](rehearsal.md) for the merged slide. For a braking variant, try `"checks":["use brake","until stop.duck.off == true"]`. Checks run on two canvas widths in the scratch build, after the entrance. A failure is returned through `build_failed` and a corrected proposal may reuse the id.
+
 **`offer`** asks before making one: `id`, `title`, `why`, `tasks` (up to six short steps), `eta` in seconds, and `after`.
 
 **`progress`** has the `id` and any of `done` (steps finished), `tasks`, `eta` (seconds from now) and `progress` (0 to 1, if you would rather not go by steps).
@@ -40,8 +42,8 @@ Keep reading replies during long builds. Stage queues writes to a slow reader wi
 | `hello` | `protocol` | On connecting |
 | `slide` | `deck`, `index`, `count`, `title`, `notes`, `next`, `key`, `slides`, optional `sdk` | On connecting, and when the slide or the deck changes |
 | `wanted` | `id` | The presenter said yes to an offer. Start making it |
-| `built` | `id` | The suggestion compiled |
-| `build_failed` | `id`, `log` | It did not compile. The presenter is not told, and a placeholder stays up while you fix it |
+| `built` | `id`, `log` | The suggestion compiled and passed validation. The log includes layout warnings. |
+| `build_failed` | `id`, `log` | Compilation or validation failed. The presenter is not told, and a placeholder stays up while you fix it |
 | `accepted` | `id` | It is in the deck, on disk and in the talk |
 | `declined` | `id` | The presenter pressed Cancel |
 | `refused` | `id`, `log` | Invalid id, key, file path, recipe or arguments |
@@ -82,7 +84,7 @@ A deck without an `order.blood` places its own slides: send the file that lists 
 ## What happens to a suggestion
 
 1. The files are merged into the deck as it is now, so two suggestions can both add a slide.
-2. The result is compiled in a scratch folder. The deck is not touched.
+2. Stage compiles and rehearses the merged library in a background process. It checks the target, presenter preview and optional assertions before loading the library. The deck is not touched.
 3. The presenter sees a live preview and chooses.
 4. Accepting copies the merged files into the deck and swaps the running code. The talk stays on the same slide.
 

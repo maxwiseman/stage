@@ -22,7 +22,8 @@ cp .stage/gpu/{engine.wasm,stage.wgsl} "$bundle/runtime/"
 
 case "$1" in
     macos-arm64|linux-x86_64)
-        mkdir -p "$bundle"/{libexec,tools/gpu}
+        mkdir -p "$bundle"/{libexec,tools/gpu,tools/rehearsal}
+        cp tools/rehearsal/*.py "$bundle/tools/rehearsal/"
         blood --no-color pkg fetch
         blood --no-color build host.main --release -o "$PWD/$bundle/libexec/stage"
         python3 tools/gpu/build.py native

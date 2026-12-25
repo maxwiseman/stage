@@ -21,9 +21,12 @@ priv fn control(mut g: Gfx, name: str, kind: f32, r: Rect, value: f32, lo: f32, 
     if m.alpha < 0.6 { return Used {} }
     let (la, ln) = keep_text(mut g, label)
     let (sa, sn) = keep_text(mut g, p.symbol)
+    // Keep the source key for inspection. Hosts still dispatch by the numeric id.
+    let (ka, kn) = keep_text(mut g, name)
     emit(mut g, stage.wire.CONTROL, [
         id.to_f32(), kind, m.tx, m.ty, r.w * m.a, r.h * m.d, value, lo, hi, la, ln, sa, sn,
         p.tint.r, p.tint.g, p.tint.b, p.tint.a, if p.disabled { 1.0 } else { 0.0 },
+        ka, kn,
     ])
     used(g, id)
 }

@@ -5,6 +5,11 @@ const HELP: str = """
     stage present DECK                     show a deck, with the presenter view
     stage check DECK                       compile a deck and say what is wrong
     stage shot DECK OUT.png [ACTIONS]      draw a slide to a picture without opening a window
+    stage run DECK ACTIONS [--record FILE] rehearse with step, until, inspect and expect
+    stage start DECK                       rehearse interactively, one action per line
+    stage replay DECK FILE                 check a recording and report the first difference
+    stage inspect DECK [ACTIONS]           describe a frame or --path FIELD as JSON
+    stage validate DECK KEY                check a slide in two aspect ratios and preview
     stage web DECK [--port PORT]           serve a live browser player
     stage export DECK --web [--out DIR]    build a static browser player
     stage propose DECK ID FOLDER [TITLE] [WHY] [SLIDE] [AFTER]
@@ -14,6 +19,7 @@ const HELP: str = """
 
     ACTIONS happen in order, separated by commas:
       go KEY        jump to a slide            wait 1.5      let time pass
+      step 10       advance exactly ten frames
       tap space     press a key                hold right    keep a key down
       free right    let it go                  use NAME [V]  click a button or set a control
       click X Y     click the canvas           snap FILE     save a picture now
@@ -138,7 +144,7 @@ priv fn shot(p: Place, args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.sys
     let step: f32 = 1.0 / 60.0
     let keys: u32 = 0
     let letters: u32 = 0
-    let _ = Native.view_step(LIVE, step, wide, 0, 0)
+    if Native.view_step(LIVE, step, wide, 0, 0) == 0 { return 1 }
     let list = (args.get_cloned(3) ?? "wait 2").split(",")
     for raw in list {
         let w = raw.trim().split(" ")
@@ -146,9 +152,10 @@ priv fn shot(p: Place, args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.sys
         let a = w.get_cloned(1) ?? ""
         let v = std.num.parse_f32(w.get_cloned(2) ?? "1") ?? 1.0
         let bits = key_bits(a)
-        if word == "wait" {
-            let n = ((std.num.parse_f32(a) ?? 1.0) / step).to_u64()
+        if word == "wait" || word == "step" {
+            let n = if word == "step" { std.num.parse_u64(a) ?? return 2 } else { ((std.num.parse_f32(a) ?? 1.0) / step).to_u64() }
             for _ in 0..n { if Native.view_step(LIVE, step, wide, keys, letters) == 0 { return 1 } }
+            continue
         } else if word == "go" {
             Native.view_send(LIVE, stage.wire.id(a), 0)
         } else if word == "hold" {
@@ -158,18 +165,27 @@ priv fn shot(p: Place, args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.sys
             keys &= ~bits.0
             letters &= ~bits.1
         } else if word == "tap" {
-            let _ = Native.view_step(LIVE, step, wide, keys | bits.0, letters | bits.1)
+            if Native.view_step(LIVE, step, wide, keys | bits.0, letters | bits.1) == 0 { return 1 }
+            continue
         } else if word == "use" {
-            Native.view_control(LIVE, stage.wire.id(a), v)
+            if Native.view_control(LIVE, stage.wire.id(a), v) == 0 {
+                std.sys.Stdio.eprintln("stage: no enabled control named $a")
+                return 1
+            }
         } else if word == "click" {
             Native.view_click(LIVE, std.num.parse_f32(a) ?? 0.0, v)
         } else if word == "snap" {
             if Native.view_png(LIVE, 1080, a) == 0 { return 1 }
+            continue
         } else {
             std.sys.Stdio.eprintln("stage: unknown action: $raw")
             return 2
         }
-        if word != "wait" && word != "snap" && word != "tap" { let _ = Native.view_step(LIVE, step, wide, keys, letters) }
+        if Native.view_step(LIVE, step, wide, keys, letters) == 0 { return 1 }
+        if word == "go" && meta(LIVE).name != a {
+            std.sys.Stdio.eprintln("stage: no slide named $a")
+            return 1
+        }
     }
     if Native.view_png(LIVE, 1080, args[2]) == 0 { return 1 }
     let m = meta(LIVE)

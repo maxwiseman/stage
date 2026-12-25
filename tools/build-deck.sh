@@ -28,3 +28,12 @@ rm -rf .blood objs && mkdir objs
 BLOOD_OBJ_CACHE="$work/objs" blood --no-color build "$name" --emit cdylib --emit-header deck.h -o "$out"
 # How the running state is laid out, which decides whether another build can go on from it.
 sed -n '/^typedef struct/,/^}/p' deck.h > "$out.layout"
+if [ -n "$proposal" ]; then
+    # Run the exact merged library in this background job before the presenter can load it.
+    python3 "$root/tools/rehearsal" validate "$deck" --built "$out" "$work/deck.h" \
+        --checks "$proposal/checks.json" -- "$(cat "$proposal/slide")" || {
+        status=$?
+        if [ "$status" -eq 142 ]; then echo "stage: slide validation timed out" >&2; fi
+        exit "$status"
+    }
+fi

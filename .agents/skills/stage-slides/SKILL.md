@@ -170,7 +170,9 @@ After SDK or host changes, run `./tools/check-physics.sh`. It exports all seven 
 
 ## Verify in motion
 
-Run `blood check`, `blood test` and `./stage check decks/<name>`. Render with `./stage shot`, read the logs for `slide trapped`, missing assets and shader errors, and inspect the saved pictures. A zero exit code alone is insufficient. `use` ignores a control it can't find without a message, so a wrong name looks like a button that does nothing. Copy the name from the slide's `ui` and check that the picture changed.
+Run `blood check`, `blood test` and `./stage check decks/<name>`. Render with `./stage shot`, read the logs for `slide trapped`, missing assets and shader errors, and inspect the saved pictures. A zero exit code alone is insufficient. A wrong `use` name used to be silently ignored. Both `shot` and `run` now fail if the control is absent or disabled. Inspect the key with `./stage inspect decks/inertia "go stop, step 120" --path controls` and check the picture changed.
+
+[Headless rehearsal](../../../docs/rehearsal.md) runs the compiled deck and its solver. Use `./stage run decks/inertia "go stop, until visible.brake == true, use brake, until stop.duck.off == true, inspect stop.duck" --record /tmp/test.json` with a fresh filename and `./stage replay decks/inertia /tmp/test.json` to find the first divergent frame. Use `./stage validate DECK KEY` before proposing. Live proposals automatically rehearse the merged library with a preview and two aspect ratios. Include an optional `checks` array of actions to exercise new controls. A failed check returns `build_failed` before the suggestion is shown. Check approximate text and overlap warnings in a real shot.
 
 Root Blood commands load every deck in `workspace.blood`. If they report missing names in an unfinished sibling deck, use `./stage check decks/<name>` for the deck you're editing. `./stage` builds the player with only `host` and `sdk`. To check that isolation, omit a slide function in a scratch deck and verify that Inertia still launches while checking the scratch deck reports the missing function.
 

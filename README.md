@@ -57,6 +57,15 @@ Install the [Linux dependencies](docs/linux.md). The same command can capture a 
 
 Use the slide keys above. **F11** toggles full screen, **Ctrl+P** reopens the presenter window and **Ctrl+Q** ends the talk.
 
+## Rehearse without a GPU
+
+On macOS and Linux, [inspect the frame, check an interaction or replay a recording](docs/rehearsal.md). Each action returns JSON.
+
+```sh
+./stage run decks/inertia "go stop, until visible.brake == true, use brake, until stop.duck.off == true, inspect stop.duck"
+./stage validate decks/inertia stop
+```
+
 ## Example decks
 
 Pass any [deck folder](decks) to `./stage present` or `./stage web`. For example, `./stage present decks/lensing` opens *Behind a black hole*. Select a screenshot to see it at full size.

@@ -240,7 +240,7 @@ priv fn finish_builds(mut app: App) needs { Native, std.sys.Fs, std.sys.Stdio } 
             if b.load(app.place, status) is .Some(deck) {
                 app.waiting[i].deck = .Some(deck)
                 app.waiting[i].lib = b.out.clone()
-                if first { verdict(app.waiting[i].from, "built", app.waiting[i].id) }
+                if first { verdict_log(app.waiting[i].from, "built", app.waiting[i].id, b.log_text()) }
             } else {
                 // The presenter never hears about a slide that does not work; the agent does.
                 verdict_log(app.waiting[i].from, "build_failed", app.waiting[i].id, b.log_text())
@@ -488,6 +488,7 @@ priv fn progress(mut w: Work, c: std.json.Cursor, now: f32) fails { std.json.Bad
 priv fn propose_slide(mut app: App, who: i32, id: str, c: std.json.Cursor) needs { Native, std.sys.Fs } fails { std.json.Bad, std.sys.IoError } {
     let slide = c.str_or("slide", id)?
     if !safe_id(slide) { return verdict_log(who, "refused", id, "A slide's key may use a-z, 0-9 and dashes.") }
+    let checks = strings(c, "checks")?
     let files: Vec<FileEdit> = []
     let recipe = c.opt_str("recipe")?
     if recipe is .Some(name) {
@@ -503,6 +504,10 @@ priv fn propose_slide(mut app: App, who: i32, id: str, c: std.json.Cursor) needs
     p.recipe = recipe is .Some(_)
     let dir = "${app.place.scratch()}/suggest/$id"
     if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+    // Never copy validation inputs into the deck or pass them through a shell.
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/slide", p.slide)?
+    std.sys.write_text("$dir/checks.json", std.json.encode(checks))?
     for f in files {
         let to = "$dir/files/${f.path}"
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)?
