@@ -38,7 +38,8 @@ priv fn frame_art(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
     }
 }
 priv fn controls(mut s: State, slide: stage.Slide<State>, mut g: stage.Gfx) {
-    let ready = s.nav.from == 0 && !s.nav.waiting && !s.print
+    // Thumbnails use this space for a formula or a summary of the current step.
+    let ready = s.nav.from == 0 && !s.nav.waiting && !s.print && !g.in.preview()
     g.group(g.fit()) { mut g =>
         stage.show_ui(mut s, slide, ready, mut g)
     }

@@ -45,7 +45,7 @@ def field(value, path):
     for part in path.replace("[", ".").replace("]", "").split("."):
         if isinstance(value, C.Structure) and part in dict(value._fields_):
             value = getattr(value, part)
-        elif isinstance(value, C.Array) and part.isdecimal() and int(part) < len(value):
+        elif isinstance(value, (C.Array, list, tuple)) and part.isdecimal() and int(part) < len(value):
             value = value[int(part)]
         elif isinstance(value, dict) and part in value:
             value = value[part]
@@ -169,10 +169,10 @@ class Player:
         inp.t += inp.dt
         inp.go = key(go) if go else 0
         k, letters = bits(tap) if tap else (0, 0)
-        k |= self.held[0]
-        letters |= self.held[1]
-        inp.hits, inp.letter_hits = k & ~inp.keys, letters & ~inp.letters
-        inp.keys, inp.letters = k, letters
+        # Each tap is a distinct press, even on consecutive frames.
+        inp.hits = k | (self.held[0] & ~inp.keys)
+        inp.letter_hits = letters | (self.held[1] & ~inp.letters)
+        inp.keys, inp.letters = k | self.held[0], letters | self.held[1]
         inp.n_ctl = int(control is not None)
         if control:
             inp.ctl[0].id, inp.ctl[0].value, inp.ctl[0].event = key(control[0]), control[1], 1

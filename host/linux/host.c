@@ -169,9 +169,10 @@ int32_t sg_view_step(uint32_t which, float dt, float aspect, uint32_t keys, uint
     consume(in);
     return ok;
 }
-void sg_view_send(uint32_t which, uint32_t go, uint32_t hits) {
+void sg_view_send(uint32_t which, uint32_t go, uint32_t hits, uint32_t letter_hits) {
     views[which].in.go = go;
     views[which].in.hits |= hits;
+    views[which].in.letter_hits |= letter_hits;
 }
 void sg_view_click(uint32_t which, float x, float y) {
     StageInput *in = &views[which].in;

@@ -13,7 +13,7 @@ pub extern service Native {
     fn deck_load(path: [u8], dir: [u8]) -> i32 = "sg_deck_load"
     fn view_deck(view: u32, deck: i32, keep: u32) = "sg_view_deck"
     fn view_copy(to: u32, from: u32, same: u32) = "sg_view_copy"
-    fn view_send(view: u32, go: u32, hits: u32) = "sg_view_send"
+    fn view_send(view: u32, go: u32, hits: u32, letter_hits: u32) = "sg_view_send"
     fn view_step(view: u32, dt: f32, aspect: f32, keys: u32, letters: u32) -> i32 = "sg_view_step"
     fn view_control(view: u32, id: u32, value: f32) -> i32 = "sg_view_control"
     fn view_click(view: u32, x: f32, y: f32) = "sg_view_click"

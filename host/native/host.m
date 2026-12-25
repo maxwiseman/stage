@@ -1124,9 +1124,10 @@ void sg_view_copy(uint32_t to, uint32_t from, uint32_t same) {
     a->in.t = b->in.t;
 }
 
-void sg_view_send(uint32_t which, uint32_t go, uint32_t hits) {
+void sg_view_send(uint32_t which, uint32_t go, uint32_t hits, uint32_t letter_hits) {
     views[which].in.go = go;
     views[which].in.hits |= hits;
+    views[which].in.letter_hits |= letter_hits;
 }
 
 // Steps a view without a window. Used for previews and image export.

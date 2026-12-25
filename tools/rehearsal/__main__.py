@@ -22,6 +22,7 @@ from runtime import Player, bits, field, plain
 
 VERSION = 1
 MAX_TICKS = 100_000
+VALIDATION_SECONDS = 20
 OPS = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le,
        ">": operator.gt, ">=": operator.ge}
 
@@ -66,6 +67,7 @@ class Session:
         self.inspector = Inspector(deck, library)
         self.hz, self.limit = hz, limit
         self.trace, self.replay = trace, replay
+        self.validating = False
         self.action = "initial frame"
 
     def step(self, **inputs):
@@ -74,6 +76,8 @@ class Session:
             raise ValueError("Rehearsal step limit reached")
         p.advance(**inputs)
         self.inspector.meshes_in(p)
+        if self.validating:
+            self.inspector.frame(p, validate_only=True)
         if self.trace is None:
             return
         frames = self.trace["frames"]
@@ -89,17 +93,18 @@ class Session:
 
     def inspect(self, path):
         p = self.player
-        if path == "frame":
-            return self.inspector.frame(p, self.limit)
+        if path == "frame" or path.startswith("frame."):
+            report = self.inspector.frame(p, self.limit)
+            return report if path == "frame" else field(report, path[6:])
         if path == "state":
             return plain(p.state)
         if path == "poses":
             return [plain(body) for body in p.input.bodies[:p.input.n_body]]
         if path.startswith("pose."):
-            _, name, rest = path.split(".", 2)
+            name, sep, rest = path[5:].partition(".")
             for body in p.input.bodies[:p.input.n_body]:
                 if body.id == key(name):
-                    return field(body, rest)
+                    return field(body, rest) if sep else plain(body)
             raise ValueError(f"No active body {name!r}")
         if path.startswith("visible."):
             return path[8:] in p.controls
@@ -133,7 +138,13 @@ class Session:
             raise Failed(f"Expected {query}, got {actual!r} after {maximum} steps")
         p = self.player
         if verb in ("wait", "step"):
-            steps = count(args or "1") if verb == "step" else count(round(number(args) * self.hz))
+            if verb == "step":
+                steps = count(args or "1")
+            else:
+                seconds = number(args)
+                if seconds < 0:
+                    raise ValueError("Wait duration must be nonnegative")
+                steps = count(math.floor(seconds * self.hz + .5))
             for _ in range(steps):
                 self.step()
         elif verb == "go" and args:
@@ -172,6 +183,7 @@ def validate(factory, slide, checks):
     for width, preview in ((1920, False), (1440, False), (1920, True)):
         s = factory(width, preview)
         p = s.player
+        view = "preview" if preview else f"{width}x1080"
         try:
             if not preview:
                 s.step()
@@ -180,6 +192,8 @@ def validate(factory, slide, checks):
                     s.execute("tap right")
                     s.execute("step 12")
             s.action = f"go {slide}"
+            # Check even one-frame assets and shader passes during a transition or action.
+            s.validating = True
             s.step(go=slide)
             if not preview:
                 for i in range(3 * s.hz):
@@ -189,17 +203,33 @@ def validate(factory, slide, checks):
                     if p.slide["key"] != slide:
                         raise ValueError(f"Unexpected navigation to {p.slide['key']!r}")
             report = s.inspect("frame")
-            if not any(10 <= op <= 18 or op in (30, 50) for op, _ in p.ops):
+            if not any(10 <= op <= 19 or op in (30, 50) for op, _ in p.ops):
                 raise ValueError("Slide produced no drawing commands")
-            warnings.update(report["warnings"])
+            warnings.update(f"{view}: {w}" for w in report["warnings"])
             if not preview:
                 for cmd in checks:
                     s.execute(cmd)
                 if checks:
-                    warnings.update(s.inspect("frame")["warnings"])
+                    warnings.update(f"{view} after checks: {w}" for w in s.inspect("frame")["warnings"])
         except (Failed, ValueError) as e:
             raise Failed(f"{slide} at {width}x1080, preview={preview}, tick {p.tick}, {s.action}: {e}") from e
     return dict(slide=slide, warnings=sorted(warnings), checks=len(checks))
+
+
+def running_order(factory):
+    """Discover actual slide keys from the compiled deck, including generated slides."""
+    s = factory(1920, True)
+    s.step()
+    count = s.player.slide["count"]
+    seen = set()
+    for index in range(count):
+        if index:
+            s.step(tap="right")
+        slide = s.player.slide
+        if slide["index"] != index or slide["count"] != count or slide["key"] in seen:
+            raise Failed(f"Unexpected slide at position {index+1}: {slide}")
+        seen.add(slide["key"])
+        yield slide["key"]
 
 
 def save(path, trace):
@@ -248,12 +278,17 @@ def run(args, library, header, gpu):
         session.player.shaders = shaders
         return session
     if args.mode == "validate":
+        signal.alarm(VALIDATION_SECONDS)
         checks = json.loads(args.checks.read_text()) if args.checks else []
         if not isinstance(checks, list) or not all(isinstance(x, str) for x in checks):
             raise ValueError("Checks must be a JSON array of actions")
-        send(True, 0, data=validate(factory, args.actions, checks))
+        slides = running_order(factory) if args.all else [args.actions]
+        for slide in slides:
+            signal.alarm(VALIDATION_SECONDS)
+            send(True, 0, data=validate(factory, slide, checks))
+        signal.alarm(0)
         return 0
-    s = factory(args.width)
+    s = factory(args.width, args.preview)
     p = s.player
     try:
         s.step()
@@ -299,15 +334,23 @@ def main():
     parser.add_argument("actions", nargs="?", default="", help="comma-separated actions, a replay file, or a slide key")
     parser.add_argument("--path", default="frame", help="field to inspect after actions")
     parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--preview", action="store_true", help="inspect the presenter thumbnail")
     parser.add_argument("--hz", type=int, default=60)
-    parser.add_argument("--limit", type=int, default=100, help="maximum objects in a frame report")
+    parser.add_argument("--limit", type=int, default=100, help="maximum objects and shapes per list in a frame report")
     parser.add_argument("--record", type=Path)
     parser.add_argument("--checks", type=Path, help="JSON list of validation actions")
+    parser.add_argument("--all", action="store_true", help="validate every slide in the compiled running order")
     parser.add_argument("--built", nargs=2, type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not (args.deck/"package.blood").is_file():
         raise ValueError("Expected a deck folder with package.blood")
-    if args.mode in ("validate", "run", "replay") and not args.actions:
+    if args.all and (args.mode != "validate" or args.actions or args.checks):
+        raise ValueError("Use validate DECK --all without a key or slide-specific checks")
+    if args.checks and args.mode != "validate":
+        raise ValueError("Use --checks with validate")
+    if args.preview and args.mode != "inspect":
+        raise ValueError("Use --preview with inspect or shot")
+    if args.mode in ("validate", "run", "replay") and not args.actions and not args.all:
         raise ValueError("Missing actions, slide key or replay file")
     if args.record and args.mode not in ("run", "start"):
         raise ValueError("Use --record with run or start")
@@ -315,7 +358,6 @@ def main():
         # A broken proposal cannot hold up the build queue indefinitely.
         # Default termination also works if a native frame never returns to Python.
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
-        signal.alarm(20)
     if args.built:
         lib, header = args.built
         return run(args, lib, header.read_text(), Path(os.environ["STAGE_GPU_DIR"]))

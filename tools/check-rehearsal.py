@@ -45,9 +45,23 @@ def rehearsal(temp):
     assert "Unknown field" in invoke("run", "inspect stop.oops", status=2)[0]["error"]
     assert invoke("run", "until stop.phase == 2 --max 5", status=1)[0]["tick"] == 6
     assert invoke("start", stdin="go stop\nstep 120\nexpect slide.key == stop\nstop\n")[-1]["tick"] == 122
+    assert invoke("run", "tap right, tap right, expect slide.key == guess, wait 0.025")[-1]["tick"] == 5
+    assert "nonnegative" in invoke("run", "wait -0.001", status=2)[0]["error"]
+    assert invoke("run", "go stop, step 120, expect frame.cameras[0].viewport[2] > 0, "
+                  "expect frame.controls.brake.bounds[2] == 300")[-1]["data"]["met"]
+    diagram = invoke("inspect", "go equation, wait 3", "--limit", "2", deck=ROOT/"decks/respiration")[-1]["data"]
+    assert diagram["shape_count"] > 2 and diagram["shapes_truncated"] and len(diagram["shapes"]) == 2
+    assert all(len(s["bounds"]) == 4 for s in diagram["shapes"])
+    forge = ROOT/"decks/calculus_forge"
+    preview = invoke("inspect", "go challenge", "--preview", deck=forge)[-1]["data"]
+    assert not preview["controls"] and any("15 m" in item["text"] for item in preview["text"])
+    live = invoke("inspect", "go challenge, wait 1", "--width", "1440", deck=forge)[-1]["data"]
+    assert live["canvas"][2] == 1440 and "fifteen" in live["controls"]
     checks = temp/"checks.json"
     checks.write_text(json.dumps(["use brake", "until stop.duck.off == true", "expect stop.phase == 1"]))
     assert invoke("validate", "stop", "--checks", checks)[0]["data"]["checks"] == 3
+    slides = invoke("validate", "--all")
+    assert [r["data"]["slide"] for r in slides] == ["hook", "stop", "guess", "above", "push", "space", "game", "belt"]
     print(f"Rehearsal matched all {result['tick']-1} frames before a delayed brake. "
           f"Unchanged replay matched {replies[-1]['tick']} frames.")
 
@@ -71,6 +85,8 @@ def live(temp):
     deck = temp/("probe-" + temp.name[-8:])
     shutil.copytree(DECK, deck)
     addr = ROOT/".stage"/deck.name/"agent.sock"
+    if addr.parent.exists():
+        raise RuntimeError("Temporary presenter name already in use")
     order = (deck/"order.blood").read_text()
     with (temp/"live.log").open("w") as log:
         p = subprocess.Popen([ROOT/"stage", "present", deck, "--background"], cwd=ROOT, stderr=log)
@@ -99,18 +115,21 @@ def live(temp):
                 slide = (deck/"slides/stop.blood").read_text()
                 bad = propose(slide="stop", files=[dict(path="slides/stop.blood", text=slide.replace(
                     'fn stop_words(mut st: State, mut g: stage.Gfx) {',
-                    'fn stop_words(mut st: State, mut g: stage.Gfx) {\n    g.image(g.full(), "does-not-exist.png")'))])
+                    'fn stop_words(mut st: State, mut g: stage.Gfx) {\n'
+                    '    if g.t > 1.5 && g.t < 1.6 { g.image(g.full(), "does-not-exist.png") }'))])
                 assert bad["type"] == "build_failed" and "Missing image" in bad["log"], bad
                 good = propose(**base, checks=["use brake", "until stop.duck.off == true"])
                 assert good["type"] == "built", good
                 assert not (deck/"slides/probe.blood").exists()
                 assert (deck/"order.blood").read_text() == order
                 sock.sendall(b'{"type":"withdraw","id":"probe"}\n')
-                print("Presenter rejected a failed check and a missing asset, then offered the corrected slide.")
+                print("Presenter rejected a failed check and a transient missing asset, then offered the corrected slide.")
         finally:
             if p.poll() is None:
                 p.terminate()
                 p.wait(timeout=10)
+            if addr.parent.exists():
+                shutil.rmtree(addr.parent)
 
 
 if __name__ == "__main__":

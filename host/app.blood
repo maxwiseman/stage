@@ -48,7 +48,7 @@ pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sy
     while Native.poll() != 0 {
         app.frame += 1
         if app.fly != 0 {
-            Native.view_send(LIVE, app.fly, 0)
+            Native.view_send(LIVE, app.fly, 0, 0)
             app.fly = 0
             // It opens on the slide being gone to, so it is taken away in the same frame.
             if !any_showing(app) { app.standin.on = 0 }
@@ -75,7 +75,7 @@ pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sy
 priv fn aim_next(app: App) needs { Native } {
     let _ = app
     Native.view_copy(NEXT, LIVE, 1)
-    Native.view_send(NEXT, 0, 16)
+    Native.view_send(NEXT, 0, 16, 0)
 }
 
 priv fn previews(mut app: App, has_next: bool) needs { Native, std.sys.Fs } {
@@ -92,7 +92,7 @@ priv fn previews(mut app: App, has_next: bool) needs { Native, std.sys.Fs } {
             let same = if carries_over(app.live_lib, app.waiting[i].lib) { 1u32 } else { 0u32 }
             Native.view_deck(PROPOSAL, deck, 0)
             Native.view_copy(PROPOSAL, LIVE, same)
-            Native.view_send(PROPOSAL, stage.wire.id(app.waiting[i].slide), 0)
+            Native.view_send(PROPOSAL, stage.wire.id(app.waiting[i].slide), 0, 0)
         }
         if turn == 2 {
             let _ = Native.view_step(PROPOSAL, 0.05, 1.7777778, 0, 0)
@@ -194,7 +194,7 @@ priv fn go_live(mut app: App, lib: str, deck: i32) needs { Native, std.sys.Fs } 
     let keep = carries_over(app.live_lib, lib)
     let m = meta(LIVE)
     Native.view_deck(LIVE, deck, if keep { 1 } else { 0 })
-    if !keep { Native.view_send(LIVE, m.key, 0) }
+    if !keep { Native.view_send(LIVE, m.key, 0, 0) }
     Native.view_deck(NEXT, deck, 0)
     app.live_lib = lib.clone()
     app.live_deck = deck
