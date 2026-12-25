@@ -15,6 +15,8 @@ Both backends then ran the same [three-pass probe](../engine/shaders/probe.wgsl)
 
 Run order alternated between pairs. Each run used ten batches of 60 submissions per size, waiting for the GPU after each batch. The table summarizes 90 warmed batch averages per size and backend, excluding each run's first batch and the final pixel readback. The wgpu path called `stage_gpu_probe` through the normal [C renderer](../engine/native/gpu.c). The bgpu prototype directly encoded the three passes with cached bindings, bypassing the general planner and target management. These are throughput measurements for the probe. They do not predict live frame pacing.
 
+After merging the photoreal Respiration renderer, bgpu also created the six glass and lens pipelines 81–86. A second ten-pair run of the same probe again matched every final readback. At 1920 × 1080, wgpu-native took 392 µs per frame (middle 50% of batches 356–420 µs) and bgpu took 359 µs (341–419 µs). The 33 µs gap still includes the difference in work done by the two adapters.
+
 The [upstream core benchmarks](https://github.com/Joseluk/bgpu/tree/v0.1.1#performance) measure CPU overhead with an inactive GPU backend. Neither that benchmark nor the probe measures drawing a forest, transferring browser canvases, compositing native controls or showing multiple presenter views.
 
 ## What would justify a switch

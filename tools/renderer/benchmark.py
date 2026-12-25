@@ -1,6 +1,7 @@
 """Compare shadow reuse with a full redraw at matching poses on macOS."""
 import argparse
 from collections import Counter
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -40,18 +41,26 @@ def render(args, paths, cache):
     return median(map(float, times[1:])), masks
 
 
-def compare(paths, pair):
+def compare(paths, pair, seen, differences):
     for index, (off, on) in enumerate(zip(*paths)):
-        if off.read_bytes() == on.read_bytes():
+        # Track variants at the same simulation tick without retaining all the
+        # images. A full redraw can itself vary between fresh GPU processes.
+        a, b = off.read_bytes(), on.read_bytes()
+        seen[index][0].add(sha256(a).digest())
+        seen[index][1].add(sha256(b).digest())
+        if a == b:
             continue
         a, b = pixels(off), pixels(on)
-        if a != b:
+        if a == b:
+            continue
+        if not differences:
             delta = max(abs(x - y) for x, y in zip(a, b))
             failure = Path(tempfile.mkdtemp(dir=".stage", prefix="shadow-mismatch-"))
             off.rename(failure / "off.png")
             on.rename(failure / "on.png")
-            raise SystemExit(f"Pictures differ in pair {pair}, batch {index} (0 is warmup). "
-                             f"Maximum RGB channel difference {delta}/255. Images saved in {failure}.")
+            print(f"Pictures differ in pair {pair}, batch {index} (0 is warmup). "
+                  f"Maximum RGB channel difference {delta}/255. Images saved in {failure}.", file=sys.stderr)
+        differences[index] += 1
 
 
 def main():
@@ -76,6 +85,8 @@ def main():
     times = [[], []]
     savings = []
     counts = Counter()
+    seen = [(set(), set()) for _ in range(args.batches + 1)]
+    differences = Counter()
     print(f"{args.deck} at 1920×1080  warm batches={args.batches}  "
           f"samples per batch={args.samples}  ticks between batches={args.advance}", flush=True)
     for pair in range(1, args.pairs + 1):
@@ -87,7 +98,7 @@ def main():
                 ms, masks = render(args, paths[cache], cache)
                 times[cache].append(ms)
                 counts.update(masks)
-            compare(paths, pair)
+            compare(paths, pair, seen, differences)
         off, on = (runs[-1] for runs in times)
         savings.append(100 * (1 - on / off))
         print(f"Pair {pair}  off {off:.2f} ms  on {on:.2f} ms  saved {savings[-1]:+.1f}%", flush=True)
@@ -97,7 +108,16 @@ def main():
         print(f"Warm views  active={active} reused={reused}  {count}")
     if not any(int(reused) for _, reused in counts):
         print("No warm view reused a map. Treat the timing difference as a control.")
-    print(f"All {args.pairs * (args.batches + 1)} picture pairs matched.")
+    total = args.pairs * (args.batches + 1)
+    if differences:
+        for index, count in sorted(differences.items()):
+            off, on = seen[index]
+            label = "Warmup" if index == 0 else f"Batch {index}"
+            print(f"{label} differed in {count}/{args.pairs} pairs. "
+                  f"Full redraws produced {len(off)} distinct PNGs. "
+                  f"{len(on - off)} PNGs appeared only with caching.")
+        raise SystemExit(f"{sum(differences.values())} of {total} picture pairs differed.")
+    print(f"All {total} picture pairs matched.")
 
 
 if __name__ == "__main__":

@@ -51,6 +51,8 @@ python3 tools/renderer/benchmark.py decks/inertia_real "go push, step 180" --adv
 
 Each pair starts two fresh players, alternating which one uses the cache first. The benchmark compares every picture, excludes the first picture from each timing run, then reports the median time per batch and the median percentage saved across pairs. A still takes 24 samples per batch. With `--advance 1` the deck steps one tick between batches and takes one sample each time. Wind moves the leaves, so sun maps can require a redraw even when the camera stays still. Check live display gaps separately with `STAGE_FRAME_STATS=trace ./stage present decks/inertia_real` at a fixed quality and window size.
 
+A pixel mismatch saves the first differing pictures and makes the benchmark exit with an error after the remaining pairs finish. For each affected batch, check whether full redraws also produced the same PNGs. A difference with `reused=0` can occur even when every shadow pass ran. Recheck the pose before attributing it to the cache.
+
 [History](../engine/history.blood) tracks each view independently. The engine keeps previous transforms in source order before sorting by material and depth. Submit moving instances in a stable order. For a stationary floor you reposition under the camera each frame, set `recentered: true` on its material. This excludes horizontal recentering from motion vectors. `Space.lawn` and `Space.meadow` do that automatically. Leave the default on moving platforms. Camera cuts, seeks, changes of probe and resizes discard history. Stills repeat the same commands without advancing the script or physics.
 
 ## Lighting assets

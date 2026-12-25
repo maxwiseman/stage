@@ -42,6 +42,8 @@ Models and meshes cast sun shadows by default. If a shadow is missing, check for
 
 For a timing comparison on macOS, run `python3 tools/renderer/benchmark.py decks/inertia_real "step 60"`, then repeat with `"go push, step 180" --advance 1 --batches 12`. The first holds the pose for 24 samples per picture. In the second, leaves move between pictures and the sun maps must follow them. The benchmark alternates run order, checks the pictures and reports warm reuse masks. Measure audience frame gaps separately at a fixed quality and window size.
 
+For a small difference on the first picture, try `python3 tools/renderer/benchmark.py decks/inertia_real "step 12" --advance 1 --batches 6 --pairs 3`. On an M3 Pro, 49 pixels around the truck varied on the first single-sample picture. Both variants also appeared with the cache off, and the next six pictures matched. The cause is unknown. The check still fails on any RGB difference. Inspect the saved pair and the count of images seen only with caching, then compare a settled 24-sample picture.
+
 When a slider moves scenery, such as the sun in Respiration's `day`, take a picture at both ends and at several values between. Its moon used to cross the copy only around 20:30, which the opening picture never showed.
 
 Fonts chosen by name may lack subscript characters, so CO₂ falls back to another typeface. Set the digits smaller and lower in the same font, as `words` in [Respiration's type.blood](../../../decks/respiration/type.blood) does.
