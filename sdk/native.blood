@@ -31,7 +31,7 @@ priv fn control(mut g: Gfx, name: str, kind: f32, r: Rect, value: f32, lo: f32, 
 /// Extras for buttons. `symbol` is an SF Symbol name shown before the label.
 pub struct ButtonStyle { pub symbol: str = "", pub tint: Color = stage.CLEAR, pub disabled: bool = false }
 
-/// A push button: glass on the picture, a soft fill on a panel. True on the frame it is clicked.
+/// A push button: Liquid Glass, on a panel too, which swells and glows while it is pressed. True on the frame it is clicked.
 pub fn Gfx.button(mut g: Gfx, name: str, r: Rect, label: str, p: ButtonStyle = ButtonStyle {}) -> bool {
     control(mut g, name, 0.0, r, 0.0, 0.0, 1.0, label, p).yes
 }

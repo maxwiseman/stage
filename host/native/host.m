@@ -192,7 +192,6 @@ static CFTimeInterval lastTick;
 @end
 static const float kFadeIn = 0.28f, kFadeOut = 0.18f; // seconds
 static const CGFloat kTallest = 36; // points: AppKit draws no control taller than this, so bigger ones are magnified
-static const CGFloat kGive = 14;                 // points of a button's natural width that are only padding
 static const CGFloat kType = 14.5, kSmallest = 9; // points: a control's words, and as small as they shrink to fit
 
 @interface SurfaceView : NSView
@@ -746,7 +745,7 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
             v = s;
         } else {
             StageButton *b = [StageButton buttonWithTitle:label target:self action:@selector(clicked:)];
-            if (kind == 5) b.bezelStyle = NSBezelStyleAccessoryBarAction;
+            b.bezelStyle = kind == 5 ? NSBezelStyleAccessoryBarAction : NSBezelStyleGlass;
             b.borderShape = NSControlBorderShapeCapsule;
             if (kind == 1) b.tintProminence = NSTintProminencePrimary;
             if (kind == 5) b.showsBorderOnlyWhileMouseInside = YES;
@@ -767,8 +766,9 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
     NSRect r = NSMakeRect((a[2] - (under ? under[1] : 0)) * k, (a[3] - (under ? under[2] : 0)) * k, a[4] * k, a[5] * k);
     if (!NSEqualRects(v.frame, r)) {
         v.frame = r;
-        // Magnify by shrinking the bounds, which AppKit draws at full resolution.
-        CGFloat zoom = r.size.height / kTallest;
+        // Magnify by shrinking the bounds, which AppKit draws at full resolution. Not buttons: they fill any height
+        // with larger type, and a magnified one loses the swell and glow of pressed glass and has soft symbols.
+        CGFloat zoom = kind == 2 || kind == 3 || kind == 4 ? r.size.height / kTallest : 0;
         if (kind == 4) zoom = MIN(zoom, r.size.width / v.intrinsicContentSize.width);
         if (zoom > 0) [v setBoundsSize:NSMakeSize(r.size.width / zoom, r.size.height / zoom)];
     }
@@ -778,7 +778,7 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
     BOOL held = v.isHighlighted && (NSEvent.pressedMouseButtons & 1);
     BOOL busy = nested || held || controlEvent(&views[self.view].in, (uint32_t)v.tag);
     // Words that do not fit are set smaller, never cut off.
-    NSString *fit = kind == 2 || kind == 4 ? nil : [NSString stringWithFormat:@"%@\t%@\t%.1f", label, symbol, v.bounds.size.width];
+    NSString *fit = kind == 2 || kind == 4 ? nil : [NSString stringWithFormat:@"%@\t%@\t%.1f\t%.1f", label, symbol, v.bounds.size.width, v.bounds.size.height];
     if (v.enabled != (a[17] < 0.5)) v.enabled = a[17] < 0.5;
     if (kind == 2) {
         NSSlider *s = (NSSlider *)v;
@@ -824,9 +824,6 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
         if (!busy && s.state != state) s.state = state;
     } else {
         NSButton *b = (NSButton *)v;
-        // Glass on glass is muddy, so on a panel a button is a soft fill, like the track of a segmented control.
-        NSBezelStyle bezel = panel ? NSBezelStylePush : NSBezelStyleGlass;
-        if (kind != 5 && b.bezelStyle != bezel) b.bezelStyle = bezel;
         if (![b.accessibilityLabel isEqual:label]) {
             b.accessibilityLabel = label;
             // AppKit sets a symbol tight against the words; a thin space lets them breathe at this size.
@@ -834,13 +831,18 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
         }
         if (![p->fitted isEqual:fit]) {
             p->fitted = fit;
-            NSImage *img = symbol.length ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:symbol] : nil;
-            b.imagePosition = !img ? NSNoImage : label.length ? NSImageLeading : NSImageOnly;
+            b.imagePosition = !symbol.length ? NSNoImage : label.length ? NSImageLeading : NSImageOnly;
             b.imageHugsTitle = YES;
+            NSImage *img = symbol.length ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:symbol] : nil;
+            // Measured here because AppKit's own natural width allows for words it means to wrap or cut off.
+            CGFloat zoom = r.size.height / kTallest;
+            CGFloat room = r.size.width - (label.length ? MAX(28, r.size.height * 0.6) : r.size.width * 0.4);
             for (CGFloat size = kType;; size -= 0.5) {
-                b.font = [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
-                b.image = [img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightSemibold]];
-                if (b.intrinsicContentSize.width - kGive <= b.bounds.size.width || size <= kSmallest) break;
+                b.font = [NSFont systemFontOfSize:size * zoom weight:NSFontWeightSemibold];
+                b.image = [img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size * zoom weight:NSFontWeightSemibold]];
+                CGFloat need = ceil([b.title sizeWithAttributes:@{NSFontAttributeName: b.font}].width);
+                if (img) need += b.image.size.width + (label.length ? 4 : 0);
+                if (need <= room || size <= kSmallest) break;
             }
         }
         if (kind == 1) {
