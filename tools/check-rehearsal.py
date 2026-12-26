@@ -62,6 +62,10 @@ def rehearsal(temp):
     assert invoke("validate", "stop", "--checks", checks)[0]["data"]["checks"] == 3
     slides = invoke("validate", "--all")
     assert [r["data"]["slide"] for r in slides] == ["hook", "stop", "guess", "above", "push", "space", "game", "belt"]
+    for slide in slides:
+        data = slide["data"]
+        if data["slide"] in ("above", "push"):
+            assert not data["warnings"], data
     print(f"Rehearsal matched all {result['tick']-1} frames before a delayed brake. "
           f"Unchanged replay matched {replies[-1]['tick']} frames.")
 

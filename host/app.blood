@@ -211,7 +211,7 @@ priv fn watch(mut app: App) needs { Native, std.sys.Fs } {
     try {
         app.rebuild = .Some(Build.start(app.place, "live", app.serial, "")?)
         app.serial += 1
-    } catch { _ => announce(mut app, "The deck changed but could not be rebuilt") }
+    } catch { std.sys.IoError { .. } => announce(mut app, "The deck changed but could not be rebuilt") }
 }
 
 priv fn finish_builds(mut app: App) needs { Native, std.sys.Fs, std.sys.Stdio } {
@@ -340,7 +340,7 @@ priv fn start_build(mut app: App, i: u64) -> bool needs { Native, std.sys.Fs } {
             std.sys.write_text("$dir/files/order.blood", if adds { with_line(order, p.slide, p.spot) } else { order })?
         }
         Build.start(app.place, "try-${p.id}", app.serial, dir)?
-    } catch { _ => return false }
+    } catch { std.sys.IoError { .. } => return false }
     app.serial += 1
     app.waiting[i].adds = adds
     app.waiting[i].job = .Some(made)
@@ -360,7 +360,7 @@ priv fn put_in(mut app: App, i: u64, m: Meta) needs { Native, std.sys.Fs } {
             std.sys.Fs.make_dir_all(std.path.parent(to) ?? app.place.deck)?
             let _ = std.sys.Fs.copy_file("${app.place.scratch()}/work-try-${p.id}/deck/$path", to)?
         }
-    } catch { _ => announce(mut app, "The slide is showing but could not be saved to the deck") }
+    } catch { std.sys.IoError { .. } => announce(mut app, "The slide is showing but could not be saved to the deck") }
     app.seen = fingerprint(app.place)
     if p.deck is .Some(deck) { go_live(mut app, p.lib, deck) }
     if find_work(app.work, p.id) is .Some(w) {
@@ -432,7 +432,8 @@ priv fn hear(mut app: App, mut buf: Vec<u8>) needs { Native, std.sys.Fs } {
         }
         let line = buf.view_of()[0..n.to_u64()]
         try { obey(mut app, who, line)? } catch {
-            _ => tell(who, "{\"type\":\"error\",\"message\":\"That line was not a message this version understands.\"}")
+            std.sys.IoError { .. } => tell(who, "{\"type\":\"error\",\"message\":\"Stage could not access the files needed for this request.\"}")
+            std.json.Bad { .. } => tell(who, "{\"type\":\"error\",\"message\":\"That line was not a message this version understands.\"}")
         }
     }
 }

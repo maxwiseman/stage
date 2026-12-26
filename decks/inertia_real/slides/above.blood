@@ -162,12 +162,14 @@ fn above_words(mut st: State, mut g: stage.Gfx) {
     let a = st.above
     let (left, right) = above_cards(g, 1.0)
     let (_, duck) = replay(st)
+    // Keep the two columns at the same type scale as their cards narrow.
+    let scale = std.f32.min(1.0, g.w / 1920.0)
     let say = if duck.held { "The side pushes Duck around the corner." } else { "Duck goes straight. The truck turns." }
     g.fade(stage.span(a.open, 0.7, 0.3)) { mut g =>
         for k in 0..2 {
             let x = (if k == 0 { left.x } else { right.x }) + 12.0
-            g.text(x, 52.0, if k == 0 { "Riding along" } else { "Watching from above" }, size: 64.0, weight: 900.0, font: .Rounded, color: INK, tracking: -0.015)
-            g.text(x, 126.0, if k == 0 { "Duck slides to the side." } else { say }, size: 38.0, weight: 600.0, font: .Rounded, color: INK.fade(0.72))
+            column_text(mut g, x, 52.0, left.w - 24.0, if k == 0 { "Riding along" } else { "Watching from above" }, size: 64.0 * scale, weight: 900.0, font: .Rounded, color: INK, tracking: -0.015)
+            column_text(mut g, x, 126.0, left.w - 24.0, if k == 0 { "Duck slides to the side." } else { say }, size: 38.0 * scale, weight: 600.0, font: .Rounded, color: INK.fade(0.72))
         }
         g.text(g.w - 172.0, 954.0, "Sides on the truck", size: 36.0, weight: 700.0, font: .Rounded, color: INK, align: .Right, anchor: .Middle)
     }

@@ -124,8 +124,14 @@ fn going(mut s: stage.Space, r: Rider, y: f32) {
     let a = stage.v3(r.x, r.y + y, r.z)
     s.vector(a, stage.v3(r.vx, 0.0, r.vz), 0.1, stage.marker(stage.WHITE), scale: 0.42, threshold: 0.6)
 }
+/// Keep the original wide layout and measure only on narrower canvases.
+fn column_text(mut g: stage.Gfx, x: f32, y: f32, room: f32, words: str, look: stage.Type) {
+    if g.w < 1920.0 { g.fit_text(x, y, room, words, look) } else { g.text(x, y, words, look) }
+}
 /// Big words at the top left of a scene.
-fn headline(mut g: stage.Gfx, words: str, size: f32) { g.text(96.0, 78.0, words, size: size, weight: 900.0, font: .Rounded, color: INK, leading: 1.0, tracking: -0.02) }
+fn headline(mut g: stage.Gfx, words: str, size: f32) {
+    column_text(mut g, 96.0, 78.0, g.w - 192.0, words, size: size, weight: 900.0, font: .Rounded, color: INK, leading: 1.0, tracking: -0.02)
+}
 
 test "eased turns build steering gradually and preserve distance and exit heading" {
     for angle in [90.0f32, -90.0] {

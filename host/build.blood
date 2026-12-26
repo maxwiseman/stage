@@ -33,12 +33,19 @@ pub fn Build.load(b: Build, p: Place, status: i32) -> Option<i32> needs { Native
     if deck < 0 { .None } else { .Some(deck) }
 }
 pub fn Build.log_text(b: Build) -> str needs { std.sys.Fs } {
-    try { std.sys.Fs.read_text(b.log)? } catch { _ => "The build log could not be read." }
+    try { std.sys.Fs.read_text(b.log)? } catch {
+        std.sys.IoError { path, .. } => "Could not read the build log at $path."
+        std.Malformed { .. } => "The build log is not valid UTF-8."
+    }
 }
 /// True when a deck built as `new` can go on from the running state of `old`: the state is described the same way,
 /// or has only had fields added at its end.
 pub fn carries_over(old: str, new: str) -> bool needs { std.sys.Fs } {
-    try { extends(std.sys.Fs.read_text("$old.layout")?, std.sys.Fs.read_text("$new.layout")?) } catch { _ => false }
+    try { extends(std.sys.Fs.read_text("$old.layout")?, std.sys.Fs.read_text("$new.layout")?) } catch {
+        // A missing or corrupt layout cannot establish state compatibility.
+        std.sys.IoError { .. } => false
+        std.Malformed { .. } => false
+    }
 }
 priv fn extends(old: str, new: str) -> bool {
     if old.len() == 0 { return false }
@@ -73,13 +80,26 @@ pub fn fingerprint(p: Place) -> u64 needs { std.sys.Fs } {
 }
 priv fn stamp(dir: str, depth: u64, mut sum: u64) needs { std.sys.Fs } {
     if depth > 6 { return }
-    let list = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    let list = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
     for e in list {
         if e.name.starts_with(".") || e.name == "proposals" || e.name == "node_modules" { continue }
         let path = "$dir/${e.name}"
         if e.kind is .Dir { stamp(path, depth + 1, mut sum) } else {
-            let ns = try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 }
+            let ns = try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
             sum = sum.rotate_left(7) ^ ns.to_u64() ^ stage.wire.id(path).to_u64()
         }
+    }
+}
+
+test "missing and malformed build files give distinct diagnostics and prevent state adoption" {
+    provide { std.sys.MemFs } {
+        let b = Build { job: 0, out: "/new", log: "/build.log" }
+        assert b.log_text().contains("/build.log")
+        std.sys.Fs.write("/build.log", [255u8])?
+        assert b.log_text().contains("UTF-8")
+        std.sys.Fs.write("/old.layout", b"typedef struct State")?
+        assert !carries_over("/old", "/new")
+        std.sys.Fs.write("/new.layout", [255u8])?
+        assert !carries_over("/old", "/new")
     }
 }
