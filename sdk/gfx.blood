@@ -332,7 +332,7 @@ pub fn Gfx.show_view(mut g: Gfx, r: Rect, which: u32, radius: f32) {
 /// Fills `r` with a Metal shader. `source` defines
 /// `float4 shade(float2 uv, float2 px, constant Frame &f, texture2d<float> a, texture2d<float> b)`
 /// returning premultiplied sRGB. `f` has `size`, `time` and your numbers in `p[0]` to `p[15]`; `a` and
-/// `b` are the named layers, sampled with `smp`.
+/// `b` are the named layers, premultiplied too, sampled with `smp`.
 pub fn Gfx.shader(mut g: Gfx, r: Rect, source: str, params: [f32], a: str = "", b: str = "") {
     let m = origin(g, r.cx(), r.cy())
     let (at, n) = keep_text(mut g, source)

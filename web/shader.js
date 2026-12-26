@@ -46,6 +46,8 @@ export class Effects {
     this.programs = new Map();
     this.textures = [this.gl.createTexture(), this.gl.createTexture()];
     const gl = this.gl;
+    // Layers reach a shader premultiplied, as in the native players.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     for (const texture of this.textures) {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
