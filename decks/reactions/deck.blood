@@ -1,0 +1,36 @@
+/// Nothing disappears: balancing equations in stop-motion clay, for high school chemistry.
+namespace reactions
+
+/// Everything that moves in the clay world.
+@derive(Copy) @repr(C)
+pub struct Props {
+    pub t: f32 = 0.0
+    pub candle: Candle = Candle {}
+    pub burn: Burn = Burn {}
+    pub count: Count = Count {}
+    pub scale: Bench = Bench {}
+    pub lab: Bench = Bench { puzzle: 1 }
+    pub rocket: Rocket = Rocket {}
+}
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub view: View = View {}
+    pub live: Props = Props {}
+    /// What the scene shows. Clay is filmed 12 pictures a second, so this is a copy of `live` that is only
+    /// renewed that often. The camera and the controls stay smooth.
+    pub held: Props = Props {}
+    pub since: f32 = 0.0
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides = order()
+    s.nav.step(slides, mut g)
+    if !s.nav.covered() { direct(mut s, slides, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

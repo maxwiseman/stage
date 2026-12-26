@@ -1,0 +1,44 @@
+/// The Moon's orbit leans by five degrees, so it usually misses the shadow.
+namespace moon
+
+fn tilt_slide() -> stage.Slide<State> {
+    stage.Slide { key: "tilt", title: "Why no eclipse every month?", draw: tilt, ui: .Some(tilt_ui), notes: """
+        Now we look from the side. The Moon's path leans by about 5 degrees, so most full Moons pass above or below the shadow.
+
+        Move the slider slowly through the middle. The shadow slides over the Moon and turns it copper: a lunar eclipse. Sunlight bent through Earth's air is still reaching it.
+
+        Look at the edge of the shadow. It is round and very wide, much wider than the Moon. The edge we see at a crescent looks quite different.
+
+        Sizes and heights are to scale here. The distance is not: the Moon should be about 25 Earth widths further to the left, off the screen.
+        """ }
+}
+/// Heights in Earth radii. The Moon is about 60 Earth radii away.
+fn lifted(degrees: f32) -> f32 { 60.0 * std.f32.tan(degrees * stage.TAU / 360.0) }
+/// One Moon radius is 0.27 Earth radii. The shadow is 2.66 Moon radii wide out there.
+fn eclipse(degrees: f32) -> Shade { Shade { x: 0.0, y: lifted(degrees) / 0.27, on: 1.0 } }
+priv fn tilt(mut s: State, mut g: stage.Gfx) {
+    let off = std.f32.abs(lifted(s.height)) / 0.27
+    title(mut g, if off < 1.66 { "Total eclipse!" } else if off < 3.66 { "The shadow\ntouches it." } else { "Why no eclipse\nevery month?" }, CREAM, 92.0, 740.0)
+    let v = s.view
+    // Earth's own path, seen edge on, and the Moon's leaning one.
+    g.dashes(v.earth_x - v.reach - 90.0, v.earth_y, v.earth_x - v.earth_r - 14.0, v.earth_y, 2.5, 10.0, 12.0, 0.0, CREAM.fade(0.55))
+    let m = moon_at(s)
+    let lean = (m.y - v.earth_y) / v.reach
+    g.line(v.earth_x - 78.0, v.earth_y + lean * 78.0, m.x + 34.0, m.y + lean * -34.0, 3.0, MUSTARD.fade(0.8))
+    let say = if s.height > 0.05 { "${tenths(s.height)}° above" } else if s.height < -0.05 { "${tenths(0.0 - s.height)}° below" } else { "In line" }
+    g.text(m.x, m.y - 62.0, say, size: 34.0, weight: 700.0, color: MUSTARD, align: .Center, anchor: .Middle)
+}
+fn tenths(x: f32) -> str {
+    let n = std.f32.round(x * 10.0).to_u32()
+    "${n / 10}.${n % 10}"
+}
+priv fn tilt_ui(mut s: State, mut g: stage.Gfx) {
+    g.glass("tilt-panel", stage.rect(LEFT, 850.0, 700.0, 130.0), radius: 40.0) { mut g =>
+        g.text(LEFT + 36.0, 915.0, "Height", size: 34.0, weight: 700.0, color: stage.WHITE, anchor: .Middle)
+    }
+    s.height = std.f32.round(g.slider("height", stage.rect(LEFT + 190.0, 885.0, 474.0, 60.0), s.height, -5.1, 5.1, "Height of the full Moon in degrees", MUSTARD) * 10.0) / 10.0
+}
+test "a full Moon meets the shadow only when it is nearly in line" {
+    assert lifted(5.1) > 5.3 && lifted(5.1) < 5.4
+    assert eclipse(0.4).y < 1.66 && eclipse(1.0).y > 3.66
+}

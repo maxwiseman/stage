@@ -1,0 +1,32 @@
+/// Moth hunt: natural selection as an 8-bit game, for high school biology. The class plays the predator.
+namespace moths
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    pub shown: u32 = 0
+    /// How much of the screen has dissolved to black, 0 to 1.
+    pub veil: f32 = 1.0
+    /// What the shader paints behind the sprites: 0 a dark screen, 1 bark, 2 a town at dusk.
+    pub scenery: f32 = 0.0
+    /// How sooty the bark is, 0 to 1.
+    pub soot: f32 = 0.0
+    pub entered: u32 = 0
+    pub dice: u32 = 20190217
+    pub hunt: Hunt = Hunt {}
+    pub vote: u32 = 0
+    pub pop: Pop = Pop {}
+    pub traces: [Trace; 4] = [Trace {}; 4]
+    pub guess: Guess = Guess {}
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides = order()
+    s.nav.step(slides, mut g)
+    if !s.nav.covered() { direct(mut s, slides, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

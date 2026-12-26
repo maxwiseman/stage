@@ -1,0 +1,52 @@
+namespace moon
+
+fn guess_slide() -> stage.Slide<State> {
+    stage.Slide { key: "guess", title: "Which Moon will we see?", draw: guess, ui: .Some(guess_ui), notes: """
+        The Moon is in a new place. Give everyone ten seconds, then have them hold up one, two or three fingers. Click the answer.
+
+        Look for the reason, not just the answer: which side is the Sun on when you stand on Earth and look at the Moon?
+
+        Six rounds. The wrong answers include the mirror image, so left and right matter.
+        """ }
+}
+/// Three Moons to choose from, and which is right.
+@derive(Copy)
+priv struct Round { phase: f32, a: f32, b: f32, c: f32, answer: u32 }
+const ROUNDS: [Round; 6] = [
+    Round { phase: 0.25, a: 0.75, b: 0.25, c: 0.5, answer: 2 }
+    Round { phase: 0.5, a: 0.5, b: 0.02, c: 0.25, answer: 1 }
+    Round { phase: 0.87, a: 0.13, b: 0.63, c: 0.87, answer: 3 }
+    Round { phase: 0.38, a: 0.38, b: 0.62, c: 0.12, answer: 1 }
+    Round { phase: 0.75, a: 0.25, b: 0.5, c: 0.75, answer: 3 }
+    Round { phase: 0.64, a: 0.36, b: 0.64, c: 0.86, answer: 2 }
+]
+priv fn guess(mut s: State, mut g: stage.Gfx) {
+    let r = ROUNDS[(s.round % 6).to_u64()]
+    if s.nav.at == stage.wire.id("guess") && !g.in.preview() { turn_to(mut s.phase, r.phase, g.dt) }
+    let right = s.pick == r.answer
+    title(mut g, if s.pick == 0 { "Which Moon\nwill we see?" } else if right { "Yes!\n${name(r.phase)}." } else { "Not from there.\nWhere is the Sun?" })
+    let all = [r.a, r.b, r.c]
+    for i in 0..3u32 {
+        let x = 215.0 + i.to_f32() * 232.0
+        let y: f32 = 560.0
+        let chosen = s.pick == i + 1
+        if chosen { g.circle(x, y, 112.0, fill: if right { FOAM } else { MUSTARD }) }
+        face(mut g, x, y, 98.0, all[i.to_u64()], s.view.tone)
+        g.text(x, y + 158.0, "${i + 1}", size: 44.0, weight: 800.0, color: CREAM, align: .Center, anchor: .Middle)
+        if g.in.hit(.Digit(i + 1)) { s.pick = i + 1 }
+        if g.in.pressed != 0 && !g.in.preview() {
+            if g.local(g.in.px, g.in.py) is .Some(p) { if std.f32.hypot(p.x - x, p.y - y) < 112.0 { s.pick = i + 1 } }
+        }
+    }
+}
+/// The short way round.
+fn turn_to(mut phase: f32, to: f32, dt: f32) {
+    let d = std.f32.rem_euclid(to - phase + 0.5, 1.0) - 0.5
+    phase = std.f32.rem_euclid(phase + d * (1.0 - std.f32.exp(0.0 - dt * 6.0)), 1.0)
+}
+priv fn guess_ui(mut s: State, mut g: stage.Gfx) {
+    if g.main_button("next-round", stage.rect(LEFT, 850.0, 330.0, 92.0), "Another one", symbol: "arrow.right", tint: BRICK) {
+        s.round += 1
+        s.pick = 0
+    }
+}

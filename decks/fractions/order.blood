@@ -1,0 +1,15 @@
+namespace fractions
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        share_slide()
+        fair_slide()
+        friends_slide()
+        count_slide()
+        hop_slide()
+        fold_slide()
+        compare_slide()
+        add_slide()
+        whole_slide()
+    ]
+}

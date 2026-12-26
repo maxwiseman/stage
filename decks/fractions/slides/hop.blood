@@ -1,0 +1,81 @@
+/// A number line across a pond. The frog's hops are all the same length.
+namespace fractions
+
+fn hop_slide() -> stage.Slide<State> {
+    stage.Slide { key: "hop", title: "Where do five hops land?", draw: hop, ui: .Some(hop_ui), notes: """
+        Each hop is one fourth. Ask everyone to point to where five hops will land, then hop and count together: one fourth, two fourths, three fourths, four fourths...
+
+        Four fourths and 1 are the same rock. The fifth hop goes past 1, so five fourths is more than one whole. A fraction is a number with a place on the line, just like 1 and 2.
+
+        Try thirds and halves. Longer hops, fewer of them to reach 1.
+        """ }
+}
+/// `at` is where the frog is heading, `shown` where it is and `far` the furthest pad it has named.
+@derive(Copy) @repr(C)
+pub struct Hop { pub at: u32 = 0, pub shown: f32 = 0.0, pub far: u32 = 0, pub size: u32 = 2 }
+priv fn hop_parts(size: u32) -> u32 { match size { 0 => 2, 1 => 3, _ => 4 } }
+const POND_L: f32 = 190.0
+const POND_W: f32 = 1540.0
+const POND_Y: f32 = 640.0
+
+priv fn hop(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "hop") { s.hop = Hop {} }
+    let n = hop_parts(s.hop.size)
+    let step = g.dt * 2.1
+    let to = s.hop.at.to_f32()
+    s.hop.shown = if s.hop.shown < to { std.f32.min(s.hop.shown + step, to) } else { std.f32.max(s.hop.shown - step, to) }
+    let here = s.hop.shown
+    if here == to && s.hop.at > s.hop.far { s.hop.far = s.hop.at }
+    sheet(mut g, MINT, 5.0)
+    // Two torn strips of water, the nearer one lighter.
+    card(mut g, 960.0, POND_Y + 58.0, 2200.0, 330.0, stage.rgb(0x3f93b4), lift: 3.0, seed: 12.0)
+    card(mut g, 960.0, POND_Y + 76.0, 2200.0, 262.0, POND, lift: 2.0, seed: 17.0)
+    let title_words = if s.hop.far > n { "Past 1, and still a fraction." } else if n == 4 { "Each hop is one fourth.\nWhere do five hops land?" } else if n == 3 { "Each hop is one third." } else { "Each hop is one half." }
+    title(mut g, title_words, INK, 1060.0, 88.0)
+    let last = n * 2
+    for i in 0..(last + 1) {
+        let x = POND_L + POND_W * i.to_f32() / last.to_f32()
+        let whole = i % n == 0
+        if whole {
+            disc(mut g, x, POND_Y + 62.0, 78.0, stage.rgb(0x8b8a94), lift: 7.0, seed: 3.0 + i.to_f32())
+            cut(mut g, x, POND_Y + 68.0, "${i / n}", 84.0, CREAM)
+        } else {
+            wedge(mut g, x, POND_Y + 62.0, 62.0, 2.86, LEAF, lift: 5.0, seed: 2.0 + i.to_f32(), angle: 0.4 + i.to_f32() * 1.3)
+        }
+        // A pad gets its name when the frog has been there, so there is something to predict.
+        if i > 0 && i <= s.hop.far { fraction(mut g, x, POND_Y + 304.0, i, n, 64.0, TOMATO, INK) }
+    }
+    // The hops made so far, drawn as arcs over the water.
+    for i in 0..s.hop.at {
+        let a = POND_L + POND_W * i.to_f32() / last.to_f32()
+        let wide = POND_W / last.to_f32()
+        let done = std.f32.clamp(here - i.to_f32(), 0.0, 1.0)
+        let dots: u32 = 14
+        for k in 1..dots {
+            let u = k.to_f32() / dots.to_f32()
+            if u < done { g.circle(a + wide * u, POND_Y - 34.0 - 130.0 * 4.0 * u * (1.0 - u), 5.0, fill: TOMATO) }
+        }
+    }
+    let part = here - std.f32.floor(here)
+    let up = 4.0 * part * (1.0 - part)
+    let x = POND_L + POND_W * here / last.to_f32()
+    frog(mut g, x, POND_Y - 30.0 - 130.0 * up, up)
+}
+priv fn frog(mut g: stage.Gfx, x: f32, y: f32, up: f32) {
+    let green = stage.rgb(0x5fae57)
+    g.group(x: x, y: y) { mut g =>
+        for side in [-1.0f32, 1.0] {
+            card(mut g, side * 54.0, 44.0 + 14.0 * up, 34.0, 70.0 + 40.0 * up, green.mix(INK, 0.14), lift: 4.0, seed: 3.0, angle: side * (0.9 - 0.7 * up), round: 16.0)
+        }
+        disc(mut g, 0.0, 34.0, 52.0, green, lift: 7.0, seed: 6.0)
+        head(mut g, 0.0, -14.0, 56.0, .Frog, 0.7 + 0.3 * up)
+    }
+}
+priv fn hop_ui(mut s: State, mut g: stage.Gfx) {
+    let last = hop_parts(s.hop.size) * 2
+    g.glass("hop-panel", stage.rect(1240.0, 86.0, 570.0, 120.0), dark: false, radius: 40.0) { _ => () }
+    let to = g.segments("hop-size", stage.rect(1270.0, 111.0, 510.0, 70.0), "Halves\nThirds\nFourths", s.hop.size, tint: TOMATO)
+    if to != s.hop.size { s.hop = Hop { size: to } }
+    if g.main_button("hop", stage.rect(1590.0, 246.0, 220.0, 84.0), "Hop", symbol: "arrow.right", tint: TOMATO, disabled: s.hop.at >= last) && s.hop.at < last { s.hop.at += 1 }
+    if g.button("hop-back", stage.rect(1390.0, 246.0, 180.0, 84.0), "Back", symbol: "arrow.left", disabled: s.hop.at == 0) && s.hop.at > 0 { s.hop.at -= 1 }
+}

@@ -1,0 +1,38 @@
+namespace fractions
+
+fn count_slide() -> stage.Slide<State> {
+    stage.Slide { key: "count", title: "The top number", draw: count, ui: .Some(count_ui), notes: """
+        Click slices to take them. The top number counts what you took. The bottom number stays the same, because the pizza is still cut the same way.
+
+        Try: show me three fourths. Now three eighths. Same top number. Is it the same amount of pizza?
+
+        Take every slice: four fourths is one whole pizza.
+        """ }
+}
+priv fn count(mut s: State, mut g: stage.Gfx) {
+    let n = parts(s.pieces)
+    if begins(mut s, "count") {
+        s.taken = 0
+        s.pieces = 1
+        n = 4
+    }
+    sheet(mut g, POND, 4.0)
+    pizza(mut s, mut g, 1350.0, 520.0, 356.0, n)
+    let k = how_many(s.taken)
+    title(mut g, if k == n { "All of it.\nOne whole pizza." } else { "Take some slices." }, INK, 760.0, 92.0)
+    fraction(mut g, 270.0, 535.0, k, n, 190.0, TOMATO, INK)
+    copy(mut g, 420.0, 420.0, "slices you took", TOMATO.mix(INK, 0.25), 42.0, .Left, 420.0)
+    copy(mut g, 420.0, 592.0, "slices in a whole pizza", INK, 42.0, .Left, 480.0)
+}
+priv fn parts(chosen: u32) -> u32 { match chosen { 0 => 3, 1 => 4, 2 => 6, _ => 8 } }
+priv fn count_ui(mut s: State, mut g: stage.Gfx) {
+    g.glass("count-panel", stage.rect(LEFT, 850.0, 720.0, 130.0), dark: false, radius: 40.0) { mut g =>
+        g.text(LEFT + 36.0, 915.0, "Cut into", size: 36.0, weight: 750.0, font: .Rounded, color: INK, anchor: .Middle)
+    }
+    let to = g.segments("pieces", stage.rect(LEFT + 220.0, 880.0, 464.0, 70.0), "3\n4\n6\n8", s.pieces, tint: TOMATO)
+    if to != s.pieces {
+        s.pieces = to
+        s.taken = 0
+        for i in 0..12 { s.out[i] = stage.Spring {} }
+    }
+}

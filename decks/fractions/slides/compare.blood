@@ -1,0 +1,67 @@
+namespace fractions
+
+fn compare_slide() -> stage.Slide<State> {
+    stage.Slide { key: "compare", title: "Which is more?", draw: compare, ui: .Some(compare_ui), notes: """
+        Take the vote first and let two people argue for their answer. A common reason for "the same": both are one piece short of a whole.
+
+        Line them up. Each strip is missing one piece, and a fourth is smaller than a third, so three fourths is missing less.
+
+        Then cut both into twelfths and count: 8 against 9. When the parts are the same size you only have to compare the top numbers.
+        """ }
+}
+const STRIP: f32 = 1200.0
+const STRIP_X: f32 = 480.0
+priv fn compare(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "compare") {
+        s.pick = 0
+        s.lined = false
+        s.twelfths = false
+        s.line_up = stage.Spring {}
+        s.slice_up = 0.0
+    }
+    if !g.in.preview() { s.line_up.to(if s.lined { 1.0 } else { 0.0 }, 0.6, 0.12, g.dt) }
+    stage.chase(mut s.slice_up, if s.twelfths { 1.0 } else { 0.0 }, 0.5, g.dt)
+    let u = s.line_up.x
+    let away = 1.0 - u
+    sheet(mut g, CREAM, 7.0)
+    title(mut g, if s.twelfths { "9 twelfths beats 8 twelfths." } else if s.lined { "Each one is missing a piece.\nWhich gap is smaller?" } else { "Which is more?" }, INK, 1500.0, 92.0)
+    strip(mut g, STRIP_X + away * 10.0, 440.0 - away * 18.0, away * -0.045, 2, 3, TOMATO, s.slice_up, 8)
+    strip(mut g, STRIP_X + away * 150.0, 690.0 + away * 12.0, away * 0.035, 3, 4, stage.rgb(0x2f86ad), s.slice_up, 9)
+    let v = std.f32.clamp(u, 0.0, 1.0)
+    if v > 0.02 { g.dashes(STRIP_X, 330.0, STRIP_X, 800.0, 4.0, 16.0, 12.0, 0.0, INK.fade(0.6 * v)) }
+    if s.pick != 0 {
+        let y: f32 = if s.pick == 1 { 440.0 } else { 690.0 }
+        if s.pick < 3 { disc(mut g, 118.0, y, 26.0, BUTTER, lift: 6.0, seed: 8.0) }
+        if s.pick < 3 { g.symbol(118.0, y, "checkmark", 26.0, INK) }
+    }
+}
+/// `top` of `bottom` equal parts, on a strip as long as one whole.
+priv fn strip(mut g: stage.Gfx, x: f32, y: f32, angle: f32, top: u32, bottom: u32, c: stage.Color, cuts: f32, count: u32) {
+    let wide = STRIP / bottom.to_f32()
+    if cuts < 0.5 { fraction(mut g, 270.0, y, top, bottom, 112.0, c, INK) } else { fraction(mut g, 270.0, y, count, 12, 112.0, c, INK) }
+    g.group(x: x, y: y, angle: angle) { mut g =>
+        card(mut g, STRIP * 0.5, 0.0, STRIP, 150.0, stage.rgb(0xe8dcc2), lift: 4.0, seed: 2.0, round: 4.0)
+        for i in 0..top { card(mut g, wide * (i.to_f32() + 0.5), 0.0, wide - 5.0, 138.0, c, lift: 4.0, seed: 3.0 + i.to_f32(), round: 4.0) }
+        for i in 1..12u32 {
+            let at = STRIP / 12.0 * i.to_f32()
+            let reach = 69.0 * cuts
+            if cuts > 0.01 { g.line(at, 0.0 - reach, at, reach, 4.0, CREAM.fade(0.9)) }
+        }
+    }
+}
+priv fn compare_ui(mut s: State, mut g: stage.Gfx) {
+    let y: f32 = 900.0
+    if !s.lined {
+        if g.button("two-thirds", stage.rect(LEFT, y, 220.0, 90.0), "Two thirds") { s.pick = 1 }
+        if g.button("three-fourths", stage.rect(LEFT + 240.0, y, 260.0, 90.0), "Three fourths") { s.pick = 2 }
+        if g.button("same", stage.rect(LEFT + 520.0, y, 220.0, 90.0), "The same") { s.pick = 3 }
+        if g.main_button("line-up", stage.rect(1450.0, y, 360.0, 90.0), "Line them up", tint: TOMATO) { s.lined = true }
+        return
+    }
+    if g.main_button("twelfths", stage.rect(1390.0, y, 420.0, 90.0), if s.twelfths { "Take the cuts away" } else { "Cut into twelfths" }, symbol: "scissors", tint: TOMATO) { s.twelfths = !s.twelfths }
+    if g.button("compare-reset", stage.rect(1120.0, y, 250.0, 90.0), "Start over", symbol: "arrow.counterclockwise") {
+        s.lined = false
+        s.twelfths = false
+        s.pick = 0
+    }
+}

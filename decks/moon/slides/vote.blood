@@ -1,0 +1,55 @@
+/// What people think before they have seen any evidence. The answer comes later.
+namespace moon
+
+fn vote_slide() -> stage.Slide<State> {
+    stage.Slide { key: "vote", title: "What do you think?", draw: vote, notes: """
+        Click the picture most people vote for, or press 1, 2 or 3. Do not say which one is right. The class will test these ideas with a model.
+
+        Earth's shadow is the most common answer, and many adults pick it. It gets a slide of its own.
+        """ }
+}
+priv fn vote(mut s: State, mut g: stage.Gfx) {
+    title(mut g, "What do you think?", INK, 110.0, 1500.0, 84.0)
+    let say = ["Clouds cover\npart of it.", "Earth’s shadow\nfalls on it.", "We see only part\nof its bright side."]
+    for i in 0..3u32 {
+        let r = stage.rect(LEFT + i.to_f32() * 580.0, 270.0, 540.0, 520.0)
+        let on = s.vote == i + 1
+        if g.in.pressed != 0 && !g.in.preview() && s.nav.from == 0 {
+            if g.local(g.in.px, g.in.py) is .Some(p) { if stage.rect(r.x, r.y, r.w, 680.0).contains(p.x, p.y) { s.vote = i + 1 } }
+        }
+        if g.in.hit(.Digit(i + 1)) { s.vote = i + 1 }
+        // The colors are printed slightly out of line, as on a cheap poster.
+        if on { g.rect(stage.rect(r.x - 16.0, r.y - 16.0, r.w + 32.0, r.h + 32.0), fill: BRICK) }
+        g.rect(r, fill: TEAL)
+        g.clip(r) { mut g => idea(mut g, i, r) }
+        copy(mut g, r.x + 4.0, r.y + r.h + 34.0, say[i.to_u64()], INK, 48.0, 530.0)
+        g.circle(r.x + 58.0, r.y + 58.0, 32.0, fill: if on { BRICK } else { MUSTARD })
+        g.text(r.x + 58.0, r.y + 58.0, "${i + 1}", size: 38.0, weight: 800.0, color: if on { CREAM } else { INK }, align: .Center, anchor: .Middle)
+    }
+}
+priv fn idea(mut g: stage.Gfx, i: u32, r: stage.Rect) {
+    let x = r.cx()
+    let y = r.cy() + 10.0
+    if i == 0 {
+        face(mut g, x + 30.0, y - 20.0, 150.0, 0.5, TEAL)
+        for part in [(-190.0f32, 96.0f32, 84.0f32), (-90.0, 46.0, 104.0), (30.0, 88.0, 92.0), (130.0, 118.0, 74.0)] {
+            let (dx, dy, size) = part
+            g.circle(x + dx, y + dy + sin(g.t * 0.5 + dx) * 5.0, size, fill: CREAM.mix(FOAM, 0.35))
+        }
+        g.rect(stage.rect(x - 270.0, y + 110.0, 470.0, 84.0), fill: CREAM.mix(FOAM, 0.35), radius: 42.0)
+    } else if i == 1 {
+        g.polygon([math.Vec2.new(x + 130.0, y - 120.0), math.Vec2.new(x + 130.0, y + 120.0), math.Vec2.new(x - 280.0, y + 86.0), math.Vec2.new(x - 280.0, y - 86.0)], INK)
+        face(mut g, x - 120.0, y - 78.0, 104.0, 0.5, TEAL, Shade { x: 1.1, y: 2.5, on: 1.0 })
+        g.circle(x + 130.0, y, 122.0, fill: stage.rgb(0x41939f))
+        g.arc(x + 130.0, y, 122.0, 12.0, 0.0, stage.TAU, INK)
+        for part in [(100.0f32, -44.0f32, 34.0f32), (138.0, -12.0, 44.0), (110.0, 46.0, 28.0), (182.0, 48.0, 22.0)] {
+            let (dx, dy, size) = part
+            g.circle(x + dx, y + dy, size, fill: stage.rgb(0x88c184))
+        }
+    } else {
+        face(mut g, x, y - 40.0, 150.0, 0.2, TEAL)
+        for side in [-1.0f32, 1.0] { g.dashes(x, y + 250.0, x + side * 150.0, y - 20.0, 4.0, 14.0, 12.0, g.t * 12.0, MUSTARD) }
+        g.symbol(x, y + 196.0, "eye", 74.0, MUSTARD)
+    }
+}
+fn sin(x: f32) -> f32 { std.f32.sin(x) }

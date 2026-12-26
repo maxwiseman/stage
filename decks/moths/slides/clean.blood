@@ -1,0 +1,17 @@
+namespace moths
+
+fn clean_slide() -> stage.Slide<State> {
+    stage.Slide { key: "clean", title: "Hunt on clean bark", draw: clean, ui: .Some(hunt_ui), notes: """
+        Bring a student up to be the bird. Press Hunt: they have 12 seconds to click as many moths as they can.
+
+        Most will catch the dark ones first without meaning to. Ask why. Then press Next generation: the survivors have young, and the young take after their parents.
+
+        Two or three rounds are enough. The column on the right gets paler.
+        """ }
+}
+priv fn clean(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "clean") { s.hunt = first_moths(mut s.dice) }
+    s.scenery = 1.0
+    s.soot = 0.0
+    play_hunt(mut s, mut g)
+}

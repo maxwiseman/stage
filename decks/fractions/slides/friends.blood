@@ -1,0 +1,44 @@
+namespace fractions
+
+fn friends_slide() -> stage.Slide<State> {
+    stage.Slide { key: "friends", title: "More friends, bigger slices?", draw: friends, ui: .Some(friends_ui), notes: """
+        Vote before you touch the slider: would you rather have one eighth of the pizza or one fourth? 8 is more than 4, so many will pick an eighth.
+
+        Slide from 2 to 12. The bottom number goes up and the slice gets thinner, because the same pizza is shared by more friends.
+
+        The bottom number says how many equal parts make the whole.
+        """ }
+}
+priv fn friends(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "friends") {
+        s.friends = 2.0
+        for i in 0..12 { s.out[i] = stage.Spring {} }
+    }
+    sheet(mut g, PEACH, 3.0)
+    title(mut g, "More friends.\nBigger slices?", INK, 720.0, 96.0)
+    let n = std.f32.round(s.friends)
+    let x: f32 = 1370.0
+    let y: f32 = 455.0
+    disc(mut g, x, y, 366.0, CREAM, lift: 7.0, seed: 4.0)
+    disc(mut g, x, y, 318.0, stage.rgb(0xefe2cb), lift: 1.0, seed: 9.0)
+    let i: f32 = 1.0
+    while i < n {
+        slice(mut g, x, y, 322.0, i, n, 0.0)
+        i += 1.0
+    }
+    slice(mut g, x, y, 322.0, 0.0, n, if n > 1.0 { 0.75 } else { 0.0 })
+    fraction(mut g, 280.0, 530.0, 1, n.to_u32(), 190.0, TOMATO, INK)
+    copy(mut g, 440.0, 474.0, "The bottom number\ncounts the equal parts.", INK, 42.0, .Left, 520.0)
+    let who = [Who.Bear, Who.Rabbit, Who.Fox, Who.Frog]
+    for k in 0..n.to_u32() {
+        let at = 1370.0 + (k.to_f32() - (n - 1.0) * 0.5) * 82.0
+        head(mut g, at, 952.0, 31.0, who[(k % 4).to_u64()], 1.0, 5.0)
+    }
+}
+priv fn friends_ui(mut s: State, mut g: stage.Gfx) {
+    g.glass("friends-panel", stage.rect(LEFT, 850.0, 640.0, 130.0), dark: false, radius: 40.0) { mut g =>
+        let n = std.f32.round(s.friends).to_u32()
+        g.text(LEFT + 36.0, 915.0, "$n friends", size: 36.0, weight: 750.0, font: .Rounded, color: INK, anchor: .Middle)
+    }
+    s.friends = std.f32.round(g.slider("friends", stage.rect(LEFT + 260.0, 885.0, 344.0, 60.0), s.friends, 2.0, 12.0, "Friends sharing", TOMATO))
+}

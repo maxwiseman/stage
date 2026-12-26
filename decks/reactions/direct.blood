@@ -1,0 +1,121 @@
+/// One long studio with a set for every slide along it. The camera rides past them on a spring that keeps its
+/// speed, so another keypress in mid flight only gives it a new place to go.
+namespace reactions
+
+@derive(Copy) @repr(C)
+pub struct Glide { pub x: math.Vec3 = math.Vec3.ZERO, pub v: math.Vec3 = math.Vec3.ZERO }
+fn Glide.to(mut p: Glide, goal: math.Vec3, time: f32, dt: f32) {
+    // A spring with no bounce, solved exactly, so a slow frame lands in the same place.
+    let w = stage.TAU / time
+    let e = std.f32.exp(0.0 - w * dt)
+    let gap = p.x.sub(goal)
+    let k = p.v.add(gap.scale(w)).scale(dt)
+    p.x = goal.add(gap.add(k).scale(e))
+    p.v = p.v.sub(k.scale(w)).scale(e)
+}
+@derive(Copy) @repr(C)
+pub struct View {
+    pub eye: Glide = Glide {}
+    pub at: Glide = Glide {}
+    /// Field of view, sideways shift and shadow reach.
+    pub lens: Glide = Glide {}
+    pub words: u32 = 0
+    pub alpha: f32 = 0.0
+}
+const FLIGHT: f32 = 1.5
+const FILM: f32 = 1.0 / 12.0
+
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    let i = s.nav.index(all)
+    let first = s.view.words == 0
+    let here = stop(i.to_f32())
+    // Coming back before the set has left the picture carries on with it.
+    let begin = s.nav.fresh() && (first || std.f32.abs(s.view.at.x.x - here) > 20.0)
+    s.live.t += g.dt
+    if all[i].scene is .Some(h) {
+        let tick = h.tick
+        tick(mut s, g.in, begin)
+        let look = h.shot
+        let goal = look(s, g)
+        let lens = stage.v3(goal.cam.fov, goal.cam.shift, goal.reach)
+        if first || g.in.preview() {
+            s.view = View { eye: Glide { x: goal.cam.eye }, at: Glide { x: goal.cam.at }, lens: Glide { x: lens }, words: s.nav.at, alpha: 1.0 }
+        } else {
+            s.view.eye.to(goal.cam.eye, FLIGHT, g.dt)
+            s.view.at.to(goal.cam.at, FLIGHT, g.dt)
+            s.view.lens.to(lens, FLIGHT, g.dt)
+        }
+    }
+    s.since += g.dt
+    if s.since >= FILM || begin || first || g.in.preview() {
+        s.held = s.live
+        s.since = if s.since < FILM * 2.0 && s.since >= FILM { s.since - FILM } else { 0.0 }
+    }
+    let near = std.f32.abs(s.view.at.x.x - here) < 1.2
+    if s.view.words != s.nav.at {
+        s.view.alpha -= g.dt / 0.2
+        if s.view.alpha <= 0.0 { s.view.words = s.nav.at }
+    } else if near { s.view.alpha += g.dt / 0.35 } else { s.view.alpha -= g.dt / 0.2 }
+    s.view.alpha = std.f32.clamp(s.view.alpha, 0.0, 1.0)
+    if near && s.view.words == s.nav.at { s.nav.arrive() }
+
+    studio(s, all, mut g)
+    let said = s.nav
+    said.at = s.view.words
+    let slide = all[said.index(all)]
+    let alpha = s.view.alpha
+    g.group(stage.Place { alpha, ..g.fit() }) { mut g =>
+        let draw = slide.draw
+        draw(mut s, mut g)
+    }
+    let ready = near && s.view.words == s.nav.at && !s.nav.waiting
+    g.group(g.fit()) { mut g => stage.show_ui(mut s, all[i], ready, mut g) }
+}
+/// The lens for the overlay to agree with, on any shape of screen.
+fn camera(s: State, g: stage.Gfx) -> stage.Camera {
+    let v = s.view
+    stage.Camera { eye: v.eye.x, at: v.at.x, fov: v.lens.x.x, shift: v.lens.x.y, near: 2.0, far: 700.0 }.zoom(g.fit().scale)
+}
+/// Where a point of set `k` lands on the 1920 by 1080 drawing that the words are laid out on.
+fn spot(s: State, k: f32, x: f32, y: f32, z: f32) -> math.Vec2 {
+    let v = s.view
+    let cam = stage.Camera { eye: v.eye.x, at: v.at.x, fov: v.lens.x.x, shift: v.lens.x.y }
+    let p = cam.project(stage.v3(stop(k) + x, y, z), stage.rect(0.0, 0.0, 1920.0, 1080.0))
+    math.Vec2.new(p.x, p.y)
+}
+priv fn studio(s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    let cam = camera(s, g)
+    let x = cam.at.x
+    let air = stage.World {
+        sun: stage.v3(-0.52, 0.74, 0.74), sun_power: 2.7, sun_color: stage.rgb(0xfff3e2), sun_soft: 0.13
+        sky: stage.rgb(0xdfe6f2), horizon: stage.rgb(0xf2ece6), ground: stage.rgb(0xb9aca4), ambient: 0.78
+        focus: stage.v3(x, 0.0, 0.0), reach: s.view.lens.x.z, crease: 0.9, crease_radius: 0.8, vignette: 0.18, bloom: 0.12
+    }
+    g.scene(g.full(), cam, air) { mut sp =>
+        backdrop(mut sp, x)
+        scraps(s.held, mut sp, x)
+        for k in 0..all.len() {
+            if std.f32.abs(stop(k.to_f32()) - x) > 36.0 { continue }
+            if all[k].scene is .Some(h) {
+                let set = h.set
+                sp.group(x: stop(k.to_f32())) { mut sp => set(s, mut sp) }
+            }
+        }
+    }
+}
+
+test "turning round in mid flight never makes the camera jump" {
+    let s = State {}
+    let all = order()
+    let last: f32 = 0.0
+    for j in 0..200 {
+        let hits = if j == 10 || j == 22 || j == 26 { 2u32 } else if j == 34 { 1u32 } else { 0u32 }
+        let g = stage.Gfx.new(stage.Input { dt: 0.016, hits })
+        s.nav.step(all, mut g)
+        direct(mut s, all, mut g)
+        assert j == 0 || std.f32.abs(s.view.at.x.x - last) < 4.0
+        last = s.view.at.x.x
+    }
+    assert s.nav.at == stage.wire.id("numbers") && s.nav.from == 0
+    assert std.f32.abs(last - stop(2.0)) < 0.5 && s.view.alpha == 1.0
+}

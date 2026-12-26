@@ -1,0 +1,26 @@
+namespace reactions
+
+fn lab_slide() -> stage.Slide<State> {
+    stage.Slide { key: "lab", title: "Your turn", draw: lab, ui: .Some(lab_ui),
+        scene: .Some(stage.Scene { tick: lab_tick, shot: lab_shot, set: lab_set }), notes: """
+        Give pairs of students two minutes on paper first. Then someone comes up and tries their numbers.
+
+        Ammonia: 1, 3, 2. It feeds the crops that feed about half the people on Earth.
+        Methane: 1, 2, 1, 2. This is the reaction from the second slide.
+        Propane: 1, 5, 3, 4. A good order is carbon first, then hydrogen, and oxygen last, because oxygen stands alone on the left.
+        """ }
+}
+priv fn lab_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.live.lab = Bench { puzzle: 1 } }
+    if in.preview() { s.live.lab = Bench { puzzle: 3, n: [1, 5, 3, 4] } }
+    s.live.lab.step(in.dt)
+}
+priv fn lab_shot(s: State, g: stage.Gfx) -> stage.Shot { bench_shot(4.0) }
+priv fn lab_set(s: State, mut sp: stage.Space) { put_bench(s.held, s.held.lab, mut sp) }
+priv fn lab(mut s: State, mut g: stage.Gfx) { bench_words(s.live.lab, mut g) }
+priv fn lab_ui(mut s: State, mut g: stage.Gfx) {
+    bench_ui(mut s.live.lab, mut g)
+    let now = s.live.lab.puzzle
+    let pick = g.segments("puzzle", stage.rect(660.0, 762.0, 600.0, 66.0), "Ammonia\nMethane\nPropane", now - 1, tint: CORAL) + 1
+    if pick != now { s.live.lab = Bench { puzzle: pick, tilt: s.live.lab.tilt } }
+}

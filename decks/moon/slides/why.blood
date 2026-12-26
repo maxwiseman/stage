@@ -1,0 +1,23 @@
+namespace moon
+
+fn why_slide() -> stage.Slide<State> {
+    stage.Slide { key: "why", title: "Why does the Moon change shape?", draw: why, notes: """
+        Drag left and right across the Moon to run through a month. Let go and it carries on by itself.
+
+        Ask what people have noticed. Has anyone seen the Moon in the daytime? What shape was it last time you looked?
+        """ }
+}
+priv fn why(mut s: State, mut g: stage.Gfx) {
+    if !g.in.preview() && s.nav.at == stage.wire.id("why") {
+        if g.in.pressed != 0 { s.held = true }
+        if g.in.down == 0 { s.held = false }
+        if s.held {
+            s.idle = 0.0
+            if g.local(g.in.px, g.in.py) is .Some(p) { stage.chase(mut s.phase, std.f32.clamp((p.x - 860.0) / 1020.0, 0.02, 0.98), 0.12, g.dt) }
+        } else {
+            s.idle += g.dt
+            if s.idle > 0.5 { s.phase = std.f32.rem_euclid(s.phase + g.dt * 0.035, 1.0) }
+        }
+    }
+    title(mut g, "Why does\nthe Moon\nchange\nshape?", CREAM, 146.0, 760.0, 210.0)
+}

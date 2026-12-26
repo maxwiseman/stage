@@ -1,0 +1,69 @@
+/// Adding unlike parts: look for a piece that measures both.
+namespace fractions
+
+fn add_slide() -> stage.Slide<State> {
+    stage.Slide { key: "add", title: "A half and a third", draw: add, ui: .Some(add_ui), notes: """
+        Ask for answers first. Two fifths is the popular one. Look at the bar: is one half plus something really less than one half?
+
+        We have no name for this length yet, because halves and thirds are different sizes. Look for one size of tile that measures both pieces with nothing left over. Move the slider from 2 upwards and let the class call out "too short", "too long" or "stop".
+
+        Sixths fit: three of them make the half and two make the third. Five sixths. Twelfths work as well. What will the next one be?
+        """ }
+}
+const RULE_X: f32 = 250.0
+const RULE_W: f32 = 1420.0
+priv fn add(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "add") { s.measure = 4.0 }
+    sheet(mut g, stage.rgb(0xf4b942), 8.0)
+    let n = std.f32.round(s.measure).to_u32()
+    let fits = n % 6 == 0
+    title(mut g, if n == 6 { "Sixths fit both pieces." } else if fits { "Twelfths fit too." } else { "A half and a third.\nHow much is that together?" }, INK, 1300.0, 92.0)
+    let y: f32 = 478.0
+    let h: f32 = 170.0
+    card(mut g, RULE_X + RULE_W * 0.5, y, RULE_W + 16.0, h + 16.0, CREAM, lift: 4.0, seed: 2.0)
+    card(mut g, RULE_X + RULE_W * 0.25, y, RULE_W * 0.5 - 5.0, h, TOMATO, lift: 6.0, seed: 3.0)
+    card(mut g, RULE_X + RULE_W * (0.5 + 1.0 / 6.0), y, RULE_W / 3.0 - 5.0, h, stage.rgb(0x2f86ad), lift: 6.0, seed: 4.0)
+    fraction(mut g, RULE_X + RULE_W * 0.25, y, 1, 2, 70.0, CREAM, CREAM)
+    fraction(mut g, RULE_X + RULE_W * (0.5 + 1.0 / 6.0), y, 1, 3, 70.0, CREAM, CREAM)
+    // Whole tiles under each piece, and what is left over in between.
+    let tile = RULE_W / n.to_f32()
+    let low: f32 = 660.0
+    for i in 0..n {
+        let from = i.to_f32() / n.to_f32()
+        let to = (i + 1).to_f32() / n.to_f32()
+        let in_half = to <= 0.5001
+        let in_third = from >= 0.4999 && to <= 0.8334
+        let c = if in_half { TOMATO.mix(CREAM, 0.34) } else if in_third { stage.rgb(0x2f86ad).mix(CREAM, 0.38) } else { CREAM }
+        card(mut g, RULE_X + tile * (i.to_f32() + 0.5), low, tile - 6.0, 96.0, c, lift: 4.0, seed: 5.0 + i.to_f32())
+    }
+    for edge in [0.5f32, 5.0 / 6.0] {
+        let count = edge * n.to_f32()
+        let hit = std.f32.abs(count - std.f32.round(count)) < 0.001
+        let x = RULE_X + RULE_W * edge
+        g.dashes(x, y + h * 0.5 + 8.0, x, low + 74.0, 5.0, 14.0, 10.0, 0.0, INK)
+        disc(mut g, x, low + 98.0, 27.0, if hit { LEAF } else { TOMATO }, lift: 5.0, seed: 6.0)
+        g.symbol(x, low + 98.0, if hit { "checkmark" } else { "xmark" }, 28.0, CREAM)
+    }
+    if fits {
+        let k = n / 6
+        let x: f32 = 1130.0
+        let row: f32 = 900.0
+        fraction(mut g, x, row, k * 3, n, 88.0, TOMATO, INK)
+        cut(mut g, x + 110.0, row, "+", 80.0, INK)
+        fraction(mut g, x + 220.0, row, k * 2, n, 88.0, stage.rgb(0x2f86ad), INK)
+        cut(mut g, x + 330.0, row, "=", 80.0, INK)
+        fraction(mut g, x + 450.0, row, k * 5, n, 88.0, PLUM, INK)
+    } else {
+        copy(mut g, 1130.0, 866.0, "Find a tile that measures\nboth pieces exactly.", INK, 42.0, .Left, 680.0)
+    }
+}
+priv fn names(n: u32) -> str {
+    match n { 2 => "halves", 3 => "thirds", 4 => "fourths", 5 => "fifths", 6 => "sixths", 7 => "sevenths", 8 => "eighths", 9 => "ninths", 10 => "tenths", 11 => "elevenths", _ => "twelfths" }
+}
+priv fn add_ui(mut s: State, mut g: stage.Gfx) {
+    g.glass("add-panel", stage.rect(LEFT, 860.0, 800.0, 130.0), dark: false, radius: 40.0) { mut g =>
+        let n = std.f32.round(s.measure).to_u32()
+        g.text(LEFT + 36.0, 925.0, "Tiles: ${names(n)}", size: 36.0, weight: 750.0, font: .Rounded, color: INK, anchor: .Middle)
+    }
+    s.measure = std.f32.round(g.slider("tiles", stage.rect(LEFT + 390.0, 895.0, 374.0, 60.0), s.measure, 2.0, 12.0, "Size of the tiles", TOMATO))
+}

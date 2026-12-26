@@ -1,0 +1,91 @@
+/// Many moths, many years, no clicking. The same rules as the hunt: some are eaten, the rest have young.
+namespace moths
+
+const MANY: u64 = 240
+const PAST: u64 = 96
+@derive(Copy) @repr(C)
+pub struct Pop {
+    pub genes: [u8; 240] = [0u8; 240]
+    pub dark: [f32; 96] = [0.0; 96]
+    pub air: [f32; 96] = [0.0; 96]
+    pub count: u32 = 0
+    pub total: u32 = 0
+    pub clock: f32 = 0.0
+    pub running: bool = false
+    pub vary: bool = true
+    pub inherit: bool = true
+    pub select: bool = true
+}
+@derive(Copy) @repr(C)
+pub struct Trace { pub count: u32 = 0, pub kind: u32 = 0, pub dark: [f32; 96] = [0.0; 96] }
+
+/// How much likelier a moth that stands out is to be eaten before it breeds.
+const COST: f32 = 0.35
+fn survives(dark: bool, soot: f32) -> f32 { 1.0 - COST * (if dark { 1.0 - soot } else { soot }) }
+
+fn Pop.share(p: Pop) -> f32 {
+    let n: u32 = 0
+    for x in p.genes { if x > 0 { n += 1 } }
+    n.to_f32() / MANY.to_f32()
+}
+fn Pop.note(mut p: Pop, soot: f32) {
+    if p.count.to_u64() == PAST {
+        for i in 0..(PAST - 1) {
+            p.dark[i] = p.dark[i + 1]
+            p.air[i] = p.air[i + 1]
+        }
+        p.count -= 1
+    }
+    p.dark[p.count.to_u64()] = p.share()
+    p.air[p.count.to_u64()] = soot
+    p.count += 1
+}
+/// `start` is the part of the moths that carry one dark copy.
+fn found(start: f32, soot: f32, vary: bool = true) -> Pop {
+    let p = Pop { vary }
+    // Spread out evenly, so the picture does not begin with a block of dark ones.
+    if vary { for i in 0..MANY { if std.f32.floor((i + 1).to_f32() * start) > std.f32.floor(i.to_f32() * start) { p.genes[i] = 1 } } }
+    p.note(soot)
+    p
+}
+/// One generation. `mutate` is the chance that a copy changes by accident, blind to what would help.
+fn Pop.next(mut p: Pop, soot: f32, mutate: f32, start: f32, mut dice: u32) {
+    let old = p.genes
+    for i in 0..MANY {
+        let genes: u8 = 0
+        for _ in 0..2 {
+            let parent: u8 = 0
+            for _ in 0..12 {
+                parent = old[(roll(mut dice) * MANY.to_f32()).to_u64()]
+                if !p.select || roll(mut dice) < survives(parent > 0, soot) { break }
+            }
+            let copy = roll(mut dice) * 2.0 < parent.to_f32()
+            // Without inheritance a color says nothing about the parents'.
+            if !p.inherit { copy = p.vary && roll(mut dice) < start * 0.5 }
+            if mutate > 0.0 && roll(mut dice) < mutate { copy = !copy }
+            if copy { genes += 1 }
+        }
+        p.genes[i] = genes
+    }
+    p.total += 1
+    p.note(soot)
+}
+/// All 240 moths, each drawn as itself.
+fn crowd(mut g: stage.Gfx, p: Pop, x: f32, y: f32) {
+    for i in 0..MANY {
+        let col = (i % 30).to_f32()
+        let row = (i / 30).to_f32()
+        sprite(mut g, TINY, x + 5.0 + col * 10.0, y + 4.0 + row * 8.0, p.genes[i] > 0)
+    }
+}
+
+test "in soot dark moths take over, and with any one part missing they do not" {
+    for off in 0..4 {
+        let dice: u32 = 991
+        let p = found(0.1, 1.0, off != 1)
+        p.inherit = off != 2
+        p.select = off != 3
+        for _ in 0..60 { p.next(1.0, 0.0, 0.1, mut dice) }
+        if off == 0 { assert p.share() > 0.85 } else { assert p.share() < 0.4 }
+    }
+}
