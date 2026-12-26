@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import functools
-import hashlib
 import http.server
 import json
 import os
@@ -18,7 +17,7 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
-from gpu import bindings, build as renderer, models
+from gpu import asset_io, bindings, build as renderer, models
 
 ROOT = renderer.ROOT
 RUNTIME = ROOT / "runtime"
@@ -35,18 +34,7 @@ def engine():
 
 
 def source_files(path):
-    for p in path.rglob("*"):
-        if any(
-            s.startswith(".") or s in {"node_modules", "proposals"}
-            for s in p.relative_to(path).parts
-        ):
-            continue
-        if (
-            p.is_file()
-            and not p.is_symlink()
-            and p.suffix.lower() in ASSETS | {".blood"}
-        ):
-            yield p
+    return asset_io.source_files(path, ASSETS | {".blood"})
 
 
 def stamp(deck):
@@ -56,10 +44,11 @@ def stamp(deck):
     if not RUNTIME.is_dir():
         paths.append(renderer.ENGINE / "scene.wgsl")
         paths.extend((renderer.ENGINE / "shaders").glob("*.wgsl"))
-    return sorted(
-        (str(p), p.stat().st_mtime_ns, p.stat().st_size)
-        for p in paths
-    )
+    result = []
+    for p in paths:
+        info = p.stat()
+        result.append((str(p), info.st_mtime_ns, info.st_size))
+    return sorted(result)
 
 
 def layout(header):
@@ -109,7 +98,7 @@ def remove_obsolete(out, manifest):
             re.fullmatch("[0-9a-f]{24}", path.stem)
             and path.is_file()
             and not path.is_symlink()
-            and hashlib.sha256(path.read_bytes()).hexdigest().startswith(path.stem)
+            and asset_io.file_digest(path).hex().startswith(path.stem)
         ):
             path.unlink()
 
@@ -118,11 +107,14 @@ def publish(deck, out, live):
     name = re.search(r'name:\s*"([^"]+)"', (deck / "package.blood").read_text())[1]
     with tempfile.TemporaryDirectory(dir=CACHE) as t:
         root = Path(t)
+        asset_files = []
         for src, sub in [(deck, "deck"), (ROOT / "sdk", "sdk")]:
             for p in source_files(src):
                 dest = root / sub / p.relative_to(src)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(p, dest)
+                if sub == "deck" and p.suffix.lower() in ASSETS:
+                    asset_files.append(dest)
         shutil.copyfile(ROOT / "package.lock", root / "package.lock")
         (root / "workspace.blood").write_text(
             'Workspace { members: ["sdk", "deck"], toolchain: "0.0.22" }\n'
@@ -151,7 +143,7 @@ def publish(deck, out, live):
         fields = layout((root / "deck.h").read_text())
 
         def store(p):
-            key = hashlib.sha256(p.read_bytes()).hexdigest()[:24] + p.suffix.lower()
+            key = asset_io.file_digest(p).hex()[:24] + p.suffix.lower()
             if not (out / key).exists():
                 shutil.copyfile(p, out / key)
             return key
@@ -160,9 +152,7 @@ def publish(deck, out, live):
         pack = models.bake(root / "deck", CACHE / "models")
         if pack:
             model = store(pack)
-        for p in source_files(root / "deck"):
-            if p.suffix.lower() not in ASSETS:
-                continue
+        for p in asset_files:
             path = p.relative_to(root / "deck").as_posix()
             if p.suffix.lower() == ".glb":
                 assets[path] = model
@@ -291,7 +281,7 @@ def build(args, deck, live, parser, stack):
     for p in (ROOT / "web").iterdir():
         if p.suffix in {".html", ".js", ".css"}:
             shutil.copyfile(p, out / p.name)
-    previous = stamp(deck)
+    previous = stamp(deck) if live else None
     publish(deck, out, live)
     if not live:
         print(f"Static web export: {out.resolve()}")

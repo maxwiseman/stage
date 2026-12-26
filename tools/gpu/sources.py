@@ -8,17 +8,21 @@ Each deck has a small `sources.py` that names its assets, and pins their checksu
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 from pathlib import Path
+import tempfile
 import urllib.request
+
+if __package__:
+    from .asset_io import file_digest, stream_digest
+else:
+    from asset_io import file_digest, stream_digest
 
 AGENT = {"User-Agent": "asset-fetch/1.0"}
 
 
-def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=300) as r:
-        return r.read()
+def request(url):
+    return urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=300)
 
 
 def pinned(models, textures, skies, extra):
@@ -29,7 +33,8 @@ def pinned(models, textures, skies, extra):
         files[name] = {"url": entry["url"], "md5": entry["md5"]}
 
     def look(name):
-        return json.loads(get(f"https://api.polyhaven.com/files/{name}"))
+        with request(f"https://api.polyhaven.com/files/{name}") as data:
+            return json.load(data)
 
     for name, size in models.items():
         entry = look(name)["gltf"][size]["gltf"]
@@ -44,7 +49,8 @@ def pinned(models, textures, skies, extra):
     for name, size in skies.items():
         add(f"{name}/{name}.hdr", look(name)["hdri"][size]["hdr"])
     for name, url in extra.get("files", {}).items():
-        files[name] = {"url": url, "sha256": hashlib.sha256(get(url)).hexdigest()}
+        with request(url) as data:
+            files[name] = {"url": url, "sha256": stream_digest(data).hex()}
     return files
 
 
@@ -73,14 +79,19 @@ def main(pins, models={}, textures={}, skies={}, extra={}):
         if not path.is_relative_to(root):
             raise ValueError(f"{name} would leave the cache")
         kind = "sha256" if "sha256" in entry else "md5"
-        if path.is_file() and hashlib.new(kind, path.read_bytes()).hexdigest() == entry[kind]:
+        if path.is_file() and file_digest(path, kind).hex() == entry[kind]:
             return 0
-        data = get(entry["url"])
-        if hashlib.new(kind, data).hexdigest() != entry[kind]:
-            raise ValueError(f"Unexpected checksum for {name}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        return len(data)
+        # Keep partial or unverified downloads out of the cache. Some tree
+        # meshes approach a gigabyte and up to eight can arrive together.
+        with tempfile.TemporaryDirectory(dir=path.parent) as work:
+            part = Path(work) / "asset"
+            with request(entry["url"]) as data, part.open("wb") as out:
+                if stream_digest(data, kind, out).hex() != entry[kind]:
+                    raise ValueError(f"Unexpected checksum for {name}")
+                size = out.tell()
+            part.replace(path)
+            return size
 
     with ThreadPoolExecutor(8) as pool:
         got = sum(pool.map(fetch, files.items()))

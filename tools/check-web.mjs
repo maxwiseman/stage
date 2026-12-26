@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { player, field, meshes } from "./web-test.mjs";
 
-const { manifest, accepts, make, input, advance } = await player(
+const { manifest, accepts, make, input, advance, base, bytes } = await player(
   process.argv[2] ?? ".stage/web-inertia",
 );
 assert.equal(manifest.name, "inertia");
@@ -297,7 +297,54 @@ function drive(careful) {
   return val("game.phase");
 }
 
+// Exercise the player and real scene preparation without a browser. Only
+// the device queue and the draw itself are replaced by counters.
+async function checkSettling(camera) {
+  const { StageGPU } = await import(new URL("gpu.js", base));
+  const { Scene } = await import(new URL("scene.js", base));
+  const { instance } = await WebAssembly.instantiate(await bytes("engine.wasm"), {});
+  const e = instance.exports;
+  e.__wasm_call_ctors?.();
+  let uploads = 0, draws = 0;
+  const gpu = Object.assign(Object.create(StageGPU.prototype), {
+    e, index: 0, sameFrames: 0, canvas: {}, resources: {80: {buffer: {size: 1 << 20}}},
+    device: {queue: {writeBuffer() { uploads++; }}},
+    updateBudget: () => false,
+    render(width, height) {
+      Object.assign(this.canvas, {width, height});
+      draws++;
+    },
+  });
+  gpu.scene = Object.assign(Object.create(Scene.prototype), {
+    gpu, device: gpu.device, parts: 0, length: 0,
+  });
+  const words = camera.slice(), text = new Uint8Array([65]);
+  words[52] = 2;
+  const draw = (cacheable = true) => {
+    gpu.frame(16 * draws);
+    gpu.view(words, text, 1, cacheable);
+  };
+  draw();
+  draw();
+  e.memory.grow(1);
+  for (let i = 0; i < 64; i++) draw();
+  assert.deepEqual([draws, uploads], [64, 2]);
+  words[6]++;
+  draw();
+  draw();
+  draw();
+  assert.deepEqual([draws, uploads], [67, 4]);
+  text[0]++;
+  draw();
+  draw();
+  draw(false); // A changing panel may have identical placement commands.
+  draw(false);
+  draw();
+  assert.deepEqual([draws, uploads], [72, 9]);
+}
+
 let result = frame();
+await checkSettling(result.ops.find(([op]) => op === 30)[1]);
 // Playback skips per-instance JS views but must still submit all geometry,
 // mesh uploads and physics. Compare independent first frames byte for byte.
 const playback = await make();

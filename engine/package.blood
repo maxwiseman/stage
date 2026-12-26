@@ -2,5 +2,5 @@
 Package {
     name: "stage_engine"
     caps: []
-    ffi: Ffi { symbols: ["stage_plan", "stage_cached_plan", "stage_history", "stage_indices", "stage_budget_size", "stage_budget", "stage_fixed_scale", "stage_worlds_size", "stage_simulate", "stage_scene"] }
+    ffi: Ffi { symbols: ["stage_plan", "stage_cached_plan", "stage_history", "stage_indices", "stage_budget_size", "stage_budget", "stage_fixed_scale", "stage_worlds_size", "stage_simulate", "stage_scene", "stage_batches"] }
 }

@@ -7,13 +7,20 @@ material. Parts (3) hold a fixed-size float row, then vertices and indices. A
 part retains the root placement and local transforms separately so a named
 part can be animated about its own pivot.
 """
+from array import array
 import hashlib
+from itertools import repeat
 import json
 import math
 from pathlib import Path
 import struct
 import sys
 import tempfile
+
+if __package__:
+    from .asset_io import file_digest, source_files
+else:
+    from asset_io import file_digest, source_files
 
 
 # Image flags shared with the scene adapters. The low bits hold the sampler.
@@ -79,7 +86,7 @@ def compile_model(path, data):
             raise ValueError(f"Missing buffer in {path}")
         return blob[start:start+n]
 
-    def read(index, types):
+    def read(index, types, expected=None):
         a = doc["accessors"][index]
         if a["type"] not in types or "sparse" in a:
             raise ValueError(f"Invalid accessor in {path}")
@@ -91,14 +98,34 @@ def compile_model(path, data):
         stride = doc["bufferViews"][a["bufferView"]].get("byteStride", row.size)
         if offset < 0 or stride < row.size or not 0 < count <= 2**24 or offset+(count-1)*stride+row.size > len(src):
             raise ValueError(f"Invalid vertex range in {path}")
-        if stride == row.size:
-            rows = row.iter_unpack(src[offset:offset+count*stride])
+        if expected is not None and count != expected:
+            raise ValueError("Incomplete vertex attributes")
+        end = offset + count*stride
+        # The only scalars are triangle indices. Widen packed data directly
+        # into the renderer's uint32 array without a list of Python tuples.
+        if n == 1:
+            if a.get("normalized") or fmt == "f":
+                raise ValueError(f"Invalid triangle indices in {path}")
+            if sys.byteorder == "little" and stride == row.size:
+                return array("I", src[offset:end].cast(fmt))
+        if end <= len(src):
+            # Compact meshes pad short attributes to four-byte boundaries.
+            if stride > row.size:
+                row = struct.Struct(row.format + f"{stride-row.size}x")
+            rows = row.iter_unpack(src[offset:end])
         else:
+            # An interleaved attribute may end without trailing padding.
             rows = (row.unpack_from(src, offset+i*stride) for i in range(count))
+        if n == 1:
+            return array("I", (v for v, in rows))
         if a.get("normalized") and fmt != "f":
             scale = 1/((1 << (8*struct.calcsize(fmt)-fmt.islower()))-1)
-            return [tuple(x*scale for x in r) for r in rows]
-        return list(rows)
+            if n == 3:
+                return ((x*scale,y*scale,z*scale) for x,y,z in rows)
+            if n == 4:
+                return ((x*scale,y*scale,z*scale,w*scale) for x,y,z,w in rows)
+            return ((x*scale,y*scale) for x,y in rows)
+        return rows
 
     def pieces(root, index, local, level):
         if level > 32:
@@ -113,12 +140,18 @@ def compile_model(path, data):
                 continue
             attrs = p["attributes"]
             pos = read(attrs["POSITION"], ["VEC3"])
-            count = len(pos)
-            ix = [v for v, in read(p["indices"], ["SCALAR"])] if "indices" in p else list(range(count))
+            count = doc["accessors"][attrs["POSITION"]]["count"]
+            ix = read(p["indices"], ["SCALAR"]) if "indices" in p else array("I", range(count))
             if not ix or len(ix)%3 or max(ix) >= count:
                 raise ValueError(f"Invalid triangle indices in {path}")
-            ns = read(attrs["NORMAL"], ["VEC3"]) if "NORMAL" in attrs else normals(pos, ix)
-            colors = read(attrs["COLOR_0"], ["VEC3","VEC4"]) if "COLOR_0" in attrs else [(1,1,1,1)]*count
+            # Stream attributes straight into the vertex buffer. Only generated
+            # normals need random access to the positions of each triangle.
+            if "NORMAL" in attrs:
+                ns = read(attrs["NORMAL"], ["VEC3"], count)
+            else:
+                pos = list(pos)
+                ns = normals(pos, ix)
+            colors = read(attrs["COLOR_0"], ["VEC3","VEC4"], count) if "COLOR_0" in attrs else repeat((1,1,1,1))
             mat = doc["materials"][p["material"]] if "material" in p else {}
             pbr = mat.get("pbrMetallicRoughness", {})
             color = pbr.get("baseColorFactor", [1,1,1,1]).copy()
@@ -128,7 +161,7 @@ def compile_model(path, data):
             cutoff = mat.get("alphaCutoff", .5) if mode == "MASK" else -1 if mode == "BLEND" else 0
             bump, occlusion = mat.get("normalTexture"), mat.get("occlusionTexture")
             slots = [pbr.get("baseColorTexture"), bump, pbr.get("metallicRoughnessTexture") or occlusion]
-            maps, channel, uv = [], None, [(0,0)]*count
+            maps, channel, uv = [], None, repeat((0,0))
             for k, tex in enumerate(slots):
                 if not tex:
                     maps.append(None)
@@ -146,20 +179,24 @@ def compile_model(path, data):
                     flags |= {10497:0,33071:1,33648:2}[sampler.get(dim,10497)] << bit
                 maps.append((bytes(view(image["bufferView"])), flags))
             if channel is not None:
-                uv = read(attrs[f"TEXCOORD_{channel}"], ["VEC2"])
+                uv = read(attrs[f"TEXCOORD_{channel}"], ["VEC2"], count)
             # Occlusion shares the red channel of the roughness and metal map.
             shared = occlusion and doc["textures"][occlusion["index"]]["source"] == doc["textures"][slots[2]["index"]]["source"]
-            if len(ns) != count or len(colors) != count or len(uv) != count:
-                raise ValueError("Incomplete vertex attributes")
             ext = mat.get("extensions", {})
             glow = max(mat.get("emissiveFactor", [0]))*ext.get("KHR_materials_emissive_strength",{}).get("emissiveStrength",1)
             coat = ext.get("KHR_materials_clearcoat",{}).get("clearcoatFactor",0)
             vertices = bytearray(count*48)
             pack = struct.Struct("<12f").pack_into
-            for i, (v,n,t,col) in enumerate(zip(pos,ns,uv,colors)):
-                pack(vertices, i*48, *v,t[0],*n,t[1],*(col if len(col)==4 else (*col,1)))
-            low = list(map(min,zip(*pos)))
-            high = list(map(max,zip(*pos)))
+            low, high = [math.inf]*3, [-math.inf]*3
+            for i, ((x,y,z),n,t,col) in enumerate(zip(pos,ns,uv,colors)):
+                pack(vertices, i*48, x,y,z,t[0], n[0],n[1],n[2],t[1],
+                     col[0],col[1],col[2],col[3] if len(col)==4 else 1)
+                if x < low[0]: low[0] = x
+                if y < low[1]: low[1] = y
+                if z < low[2]: low[2] = z
+                if x > high[0]: high[0] = x
+                if y > high[1]: high[1] = y
+                if z > high[2]: high[2] = z
             bounds = [(lo+hi)*.5 for lo,hi in zip(low,high)]+[math.dist(low,high)*.5]
             # Custom properties of a material: light through leaves, and wind.
             extra = mat.get("extras", {})
@@ -168,23 +205,25 @@ def compile_model(path, data):
                     0, extra.get("soft",0), coat, cutoff, *bounds,
                     bump.get("scale",1) if bump else 1, extra.get("sway",0),
                     occlusion.get("strength",1) if shared else 0, 0]
-            yield (meta, vertices, struct.pack(f"<{len(ix)}I",*ix), maps)
+            if sys.byteorder != "little":
+                ix.byteswap()
+            yield (meta, vertices, memoryview(ix).cast("B"), maps)
 
     for i in doc["scenes"][doc.get("scene",0)]["nodes"]:
         yield from pieces(doc["nodes"][i], i, transform({}), 0)
+    # The recursive pieces closure can outlive this model until the next GC.
+    blob.release()
 
 
 def bake(deck, cache):
-    paths = sorted(p for p in deck.rglob("*") if p.suffix.lower()==".glb" and p.is_file()
-                   and not p.is_symlink() and not any(s.startswith(".") or s in {"proposals","node_modules"}
-                                                     for s in p.relative_to(deck).parts))
+    paths = sorted(source_files(deck, {".glb"}))
     if not paths:
         return None
     cache.mkdir(parents=True,exist_ok=True)
     digest = hashlib.sha256(Path(__file__).read_bytes() if not getattr(sys,"frozen",False) else b"SGM2")
-    files = [(p.relative_to(deck).as_posix(),p.read_bytes()) for p in paths]
-    for name,data in files:
-        digest.update(name.encode()+b"\0"+hashlib.sha256(data).digest())
+    files = [(p.relative_to(deck).as_posix(),file_digest(p)) for p in paths]
+    for name,checksum in files:
+        digest.update(name.encode()+b"\0"+checksum)
     dst = cache/(digest.hexdigest()+".sgm")
     if not dst.is_file():
         with tempfile.TemporaryDirectory(dir=cache) as work:
@@ -193,7 +232,10 @@ def bake(deck, cache):
                 out.write(b"SGM2")
                 serial = 0
                 images, sets = {}, {}
-                for name,data in files:
+                for name,checksum in files:
+                    data = (deck / name).read_bytes()
+                    if hashlib.sha256(data).digest() != checksum:
+                        raise ValueError(f"Model changed during compilation: {name}")
                     before = serial
                     for meta,vs,ix,maps in compile_model(name,data):
                         serial += 1
@@ -203,7 +245,9 @@ def bake(deck, cache):
                         for pixels, flags in filter(None,maps):
                             if (pixels, flags) not in images:
                                 images[pixels, flags] = len(images)+1
-                                out.write(struct.pack("<4I",1,len(pixels),flags,0)+pixels+bytes(-len(pixels)%4))
+                                out.write(struct.pack("<4I",1,len(pixels),flags,0))
+                                out.write(pixels)
+                                out.write(bytes(-len(pixels)%4))
                         chosen = tuple(images[m] if m else 0 for m in maps)
                         if any(chosen):
                             if chosen not in sets:
@@ -215,6 +259,7 @@ def bake(deck, cache):
                         out.write(ix)
                     if before == serial:
                         raise ValueError(f"No triangles in {name}")
+                    del data
             temp.replace(dst)
     return dst
 

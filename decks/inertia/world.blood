@@ -126,12 +126,9 @@ fn house(mut s: stage.Space, x: f32, z: f32, yaw: f32, part: str) {
 @derive(Copy)
 pub struct Rig { pub steer: f32 = 0.0, pub roll_dist: f32 = 0.0, pub sides: bool = true, pub dip: f32 = 0.0, pub lean: f32 = 0.0, pub brakes: bool = false }
 
-/// Height of the truck's back and of its roof, and how much room there is on the back.
+/// Heights of the truck bed and roof.
 pub const BED_Y: f32 = 0.98
 pub const ROOF_Y: f32 = 2.3
-pub const BED_X: f32 = 1.0
-pub const BED_Z0: f32 = -2.35
-pub const BED_Z1: f32 = 0.05
 
 /// The radius of its wheels.
 const WHEEL: f32 = 0.45

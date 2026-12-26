@@ -503,6 +503,7 @@ static bool frame(unsigned id, unsigned height, const char *png) {
     cairo_paint(cr);
     size_t pos = 0;
     bool ok = draw(c, cr, &pos, c->window);
+    if (!c->camera) g_clear_pointer(&c->readback, wgpuBufferRelease);
     if (id == LIVE && !c->camera && c->history.count) invalidate(c);
     if (ok) {
         if (c->picture) cairo_surface_destroy(c->picture);
@@ -518,6 +519,9 @@ static bool frame(unsigned id, unsigned height, const char *png) {
     if (!ok) return false;
     if (c->window) present_frame(c);
     if (png) {
+        if (g_getenv("STAGE_SHOT_TIMING"))
+            fprintf(stderr, "stage: %u render samples including readback in %.2f ms\n",
+                    c->camera ? c->samples : 1, (g_get_monotonic_time() - start) / 1000.0);
         cairo_status_t status = cairo_surface_write_to_png(c->picture, png);
         if (status) fprintf(stderr, "stage: could not save %s: %s\n", png, cairo_status_to_string(status));
         return !status;
@@ -531,6 +535,7 @@ static void reset(unsigned id, const char *folder, const char *models) {
     c->models = models;
     stage_scene_free(c->scene);
     c->scene = NULL;
+    g_clear_pointer(&c->readback, wgpuBufferRelease);
     invalidate(c);
     if (!folder) g_clear_pointer(&c->picture, cairo_surface_destroy);
     g_hash_table_remove_all(c->layers);

@@ -113,13 +113,21 @@ static void mapped(WGPUMapAsyncStatus status, WGPUStringView message, void *resu
     *(bool *)result = status == WGPUMapAsyncStatus_Success;
 }
 
-static cairo_surface_t *readback(WGPUTexture texture, unsigned w, unsigned h) {
+static cairo_surface_t *readback(Canvas *c, WGPUTexture texture, unsigned w, unsigned h) {
     WGPUDevice device = stage_gpu_device(gpu);
     unsigned stride = (w * 4 + 255) & ~255u;
-    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-    desc.size = (uint64_t)stride * h;
-    WGPUBuffer buf = wgpuDeviceCreateBuffer(device, &desc);
+    uint64_t size = (uint64_t)stride * h;
+    // Readback finishes before the next camera. Insets can reuse the
+    // full view's buffer, mapping only the range they just copied.
+    if (!c->readback || wgpuBufferGetSize(c->readback) < size) {
+        g_clear_pointer(&c->readback, wgpuBufferRelease);
+        WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+        desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+        desc.size = size;
+        c->readback = wgpuDeviceCreateBuffer(device, &desc);
+        if (!c->readback) return NULL;
+    }
+    WGPUBuffer buf = c->readback;
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(device, NULL);
     WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     src.texture = texture;
@@ -132,19 +140,19 @@ static cairo_surface_t *readback(WGPUTexture texture, unsigned w, unsigned h) {
     wgpuCommandBufferRelease(cmd);
     wgpuCommandEncoderRelease(enc);
     bool ok = false;
-    wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, desc.size, (WGPUBufferMapCallbackInfo){
+    wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, size, (WGPUBufferMapCallbackInfo){
         .mode = WGPUCallbackMode_AllowSpontaneous, .callback = mapped, .userdata1 = &ok});
     wgpuDevicePoll(device, true, NULL);
     cairo_surface_t *image = NULL;
     if (ok) {
         image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-        const uint8_t *data = wgpuBufferGetConstMappedRange(buf, 0, desc.size);
+        const uint8_t *data = wgpuBufferGetConstMappedRange(buf, 0, size);
         uint8_t *out = cairo_image_surface_get_data(image);
-        for (unsigned y = 0; y < h; y++) memcpy(out + y * w * 4, data + y * stride, w * 4);
+        if (stride == w * 4) memcpy(out, data, size);
+        else for (unsigned y = 0; y < h; y++) memcpy(out + y * w * 4, data + y * stride, w * 4);
         cairo_surface_mark_dirty(image);
         wgpuBufferUnmap(buf);
-    }
-    wgpuBufferRelease(buf);
+    } else g_clear_pointer(&c->readback, wgpuBufferRelease);
     return image;
 }
 
@@ -217,14 +225,11 @@ cairo_surface_t *scene(Canvas *c, const float *a, size_t n) {
         c->held = true;
         return cairo_surface_reference(c->still);
     }
-    WGPUTexture result = NULL;
-    for (unsigned sample = 0; sample < c->samples; sample++) {
-        result = stage_scene_draw(c->scene, slot, w, h, level, density / resize, a, n, c->view->text,
-                                  c->view->out.text, (const float *)labels->data, labels->len);
-        if (!result) return NULL;
-    }
+    WGPUTexture result = stage_scene_samples(c->scene, slot, w, h, level, density / resize, a, n,
+        c->view->text, c->view->out.text, (const float *)labels->data, labels->len, c->samples);
+    if (!result) return NULL;
     static bool announced;
-    cairo_surface_t *image = readback(result, w, h);
+    cairo_surface_t *image = readback(c, result, w, h);
     if (image && frames == 64) c->still = cairo_surface_reference(image);
     if (image && !announced) {
         fprintf(stderr, "stage: WebGPU rendered %ux%u\n", w, h);

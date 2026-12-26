@@ -54,23 +54,22 @@ fn cutout(clip:vec3f, i:u32, j:u32) -> Cutout {
     let o = scene.items[j];
     return Cutout(vec4f(clip,1.),vec2f(geometry[i].p.w,geometry[i].n.w),select(o.extra.w,3.,o.inside.x>0.));
 }
-fn keep(f:Cutout) -> f32 {
+fn keep(f:Cutout) {
     // Browsers only allow this outside a branch.
     let clear = textureSample(baseMap,baseFilter,f.uv).a < f.cut*.8;
     // Glass lets half the light by. The shadow filter evens out the holes.
     let hole = (u32(f.clip.x)+u32(f.clip.y))%2u == 0u;
     let glass = f.cut > 2.;
     if (glass && hole) || (!glass && clear) {discard;}
-    return 1.;
 }
 @vertex fn vs59(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j),1.),i,j);}
-@fragment fn fs59(f:Cutout) -> @location(0) f32 {return keep(f);}
+@fragment fn fs59(f:Cutout) {keep(f);}
 @vertex fn vs62(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(sceneLight(placed(i,j),3.),i,j);}
-@fragment fn fs62(f:Cutout) -> @location(0) f32 {return keep(f);}
+@fragment fn fs62(f:Cutout) {keep(f);}
 @vertex fn vs63(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return cutout(farLight(placed(i,j)),i,j);}
-@fragment fn fs63(f:Cutout) -> @location(0) f32 {return keep(f);}
+@fragment fn fs63(f:Cutout) {keep(f);}
 @vertex fn vs60(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> @builtin(position) vec4f {return vec4f(farLight(placed(i,j)),1.);}
-@fragment fn fs60() -> @location(0) f32 {return 1.;}
+@fragment fn fs60() {}
 
 // A gap between leaves can clear the entire contact search. Still sample
 // the sun's disc on the wide map, with the same footprint in both cascades.

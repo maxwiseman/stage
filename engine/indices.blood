@@ -1,8 +1,32 @@
-/// Shared immutable grid topology for procedural geometry.
+/// Shared immutable topology for procedural geometry.
 namespace stage_engine
+
+// Width zero is reserved for the engine's two tapered meadow ribbons.
+// Keep the original vertex IDs and triangle order. Below a flower head
+// meadowBlade depends only on level and side. At t > .8 it also needs
+// the original triangle and corner to place each petal.
+fn Plan.ribbon(mut p: Plan, slot: u32, segments: u32) {
+    for v in [4u32,slot,0,segments,1] { p.words.push(v.to_f32()) }
+}
+
+priv fn ribbon_indices(segments: u32, mut out: [u32]) -> u32 {
+    if segments != 3 && segments != 5 { return 0 }
+    let n = 6*segments+3
+    if n.to_u64() > out.len() { return 0 }
+    for i in 0..n {
+        let corner = i%6
+        // The two triangles are (left, right, next left) and
+        // (right, next right, next left). The final tip stands alone.
+        let level = i/6 + (if corner == 2 || corner >= 4 { 1u32 } else { 0u32 })
+        let right = corner == 1 || corner == 3 || corner == 4
+        out[i.to_u64()] = if level*5 > (segments+1)*4 { i } else { level*6 + (if right { 1 } else { 0 }) }
+    }
+    n
+}
 
 @export("stage_indices")
 pub fn stage_indices(w: u32, h: u32, copies: u32, mut out: [u32]) -> u32 {
+    if w == 0 && copies == 1 { return ribbon_indices(h,mut out) }
     if w == 0 || h == 0 || copies == 0 || w > 512 || h > 512 || copies > 512 { return 0 }
     let n = w*h*copies*6
     if n.to_u64() > out.len() { return 0 }
@@ -24,6 +48,16 @@ pub fn stage_indices(w: u32, h: u32, copies: u32, mut out: [u32]) -> u32 {
         }
     }
     n
+}
+
+test "meadow indices share stem corners and preserve individual petals" {
+    let ix = [0u32;33]
+    assert stage_indices(0,5,1,mut ix) == 33
+    assert ix[2] == ix[5] && ix[2] == ix[6] && ix[4] == ix[7]
+    for i in [26u64,28,29,30,31,32] { assert ix[i] == i.to_u32() }
+    assert stage_indices(0,3,1,mut ix) == 21
+    assert ix[14] == ix[18] && ix[16] == ix[19] && ix[20] == 20
+    assert stage_indices(0,5,1,mut ix[0..32]) == 0
 }
 
 test "indexed grids join adjacent cells and keep separate ribbons apart" {

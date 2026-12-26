@@ -1,4 +1,4 @@
-"""Compare shadow reuse with a full redraw at matching poses on macOS."""
+"""Compare shadow reuse with a full redraw at matching poses on macOS and Linux."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -72,8 +72,6 @@ def main():
     parser.add_argument("--advance", type=int, default=0, help="simulation ticks between pictures")
     parser.add_argument("--samples", type=int, help="samples per picture (default 24 still, 1 moving)")
     args = parser.parse_args()
-    if sys.platform != "darwin":
-        parser.error("STAGE_SHOT_TIMING requires the macOS player")
     if args.samples is None:
         args.samples = 1 if args.advance else 24
     if min(args.pairs, args.batches) < 1 or args.advance < 0 or not 1 <= args.samples <= 24:

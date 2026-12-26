@@ -1,0 +1,105 @@
+/// The object passes share the same sorted instances. Group them once,
+/// then let each adapter select runs with one bit test per pass.
+namespace stage_engine
+
+const CAST_WIDE: u32 = 1
+const CAST_NEAR: u32 = 2
+const CAST_FAR: u32 = 4
+const CUT_WIDE: u32 = 8
+const CUT_NEAR: u32 = 16
+const CUT_FAR: u32 = 32
+const CAST_SKY: u32 = 64
+const BARE_GROUND: u32 = 128
+const HILLS: u32 = 256
+const REFLECTION: u32 = 512
+const SOLID: u32 = 1024
+const TRANSPARENT: u32 = 2048
+const GLASS: u32 = 4096
+
+// Group 1 always has vertices. Some passes also sample color and alpha,
+// and physical shading uses the normal and finish maps as well.
+const POSITIONS: u32 = 1
+const BASE_MAP: u32 = 3
+const SURFACE_MAPS: u32 = 5
+
+// Flag 32 selects scene batches. Their mask and material binding count
+// replace the vertex and instance counts in a regular draw command.
+fn Plan.mesh(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, mask: u32, bindings: u32, entries: [u32]) {
+    p.draw(shader,color,depth,load | 32,mask,bindings,entries)
+}
+
+priv fn passes(row: [f32], physical: bool) -> u32 {
+    let flags = row[19].to_u32()
+    let masked = physical && (flags & MASKED) != 0
+    let mask = 0u32
+    if (flags & NO_CAST) == 0 {
+        if (flags & OUTSIDE_WIDE) == 0 { mask |= if masked { CUT_WIDE } else { CAST_WIDE } }
+        if (flags & OUTSIDE_NEAR) == 0 { mask |= if masked { CUT_NEAR } else { CAST_NEAR } }
+        if (flags & OUTSIDE_FAR) == 0 { mask |= if masked { CUT_FAR } else { CAST_FAR } }
+        if (flags & SKY_SKIP) == 0 { mask |= CAST_SKY }
+    }
+    if (flags & BARE) != 0 { mask |= BARE_GROUND }
+    if (flags & HILL) != 0 { mask |= HILLS }
+    // Off-camera solids still show in the panorama.
+    if row[27] == 0.0 { mask |= REFLECTION }
+    if row[26] == 0.0 {
+        mask |= if row[27] == 1.0 { TRANSPARENT } else if row[27] == 2.0 { GLASS } else { SOLID }
+    }
+    mask
+}
+
+/// Four words per batch: exclusive end instance, pass mask, mesh and image.
+/// Adjacent instances with the same state share one indexed draw.
+@export("stage_batches")
+pub fn stage_batches(scene: [f32], physical: u32, mut out: [f32]) -> u32 {
+    if scene.len() < HEADER || (scene.len()-HEADER)%STRIDE != 0 { return 0 }
+    let at = HEADER
+    let n = 0u64
+    while at < scene.len() {
+        let row = scene[at..at+STRIDE]
+        at += STRIDE
+        while at < scene.len() && scene[at+19] == row[19] && scene[at+24] == row[24] &&
+                scene[at+25] == row[25] && scene[at+26] == row[26] && scene[at+27] == row[27] {
+            at += STRIDE
+        }
+        if n+4 > out.len() { return 0 }
+        out[n] = ((at-HEADER)/STRIDE).to_f32()
+        out[n+1] = passes(row,physical != 0).to_f32()
+        out[n+2] = row[24]
+        out[n+3] = row[25]
+        n += 4
+    }
+    n.to_u32()
+}
+
+test "one batch per adjacent mesh, material and visibility group in draw order" {
+    let scene = [0.0f32;448]
+    for i in 0..5u64 {
+        let row = HEADER+i*STRIDE
+        scene[row+24] = -7.0
+        scene[row+25] = if i < 2 { -1.0 } else { -2.0 }
+    }
+    scene[HEADER+3*STRIDE+26] = 1.0
+    scene[HEADER+4*STRIDE+27] = 1.0
+    let runs = [0.0f32;16]
+    assert stage_batches(scene,1,mut runs) == 16
+    assert runs[0] == 2.0 && runs[2] == -7.0 && runs[3] == -1.0
+    assert runs[4] == 3.0 && runs[7] == -2.0
+    assert runs[8] == 4.0 && runs[12] == 5.0
+    let shadows = CAST_WIDE | CAST_NEAR | CAST_FAR | CAST_SKY
+    assert runs[1].to_u32() == (shadows | REFLECTION | SOLID)
+    assert runs[9].to_u32() == (shadows | REFLECTION)
+    assert runs[13].to_u32() == (shadows | TRANSPARENT)
+    assert stage_batches(scene,1,mut runs[0..15]) == 0
+}
+
+test "masked shadows, sky blockers, terrain and glass select independent passes" {
+    let row = [0.0f32;48]
+    row[19] = (MASKED | OUTSIDE_NEAR | SKY_SKIP | BARE | HILL).to_f32()
+    row[27] = 2.0
+    let surface = GLASS | BARE_GROUND | HILLS
+    assert passes(row,true) == (surface | CUT_WIDE | CUT_FAR)
+    assert passes(row,false) == (surface | CAST_WIDE | CAST_FAR)
+    row[19] = (MASKED | NO_CAST).to_f32()
+    assert passes(row,true) == GLASS
+}

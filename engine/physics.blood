@@ -294,31 +294,65 @@ priv fn contact(mut a: Rigid, mut b: Rigid, h_step: f64) {
     b.kick(rb,impulse.mul(-1.0))
 }
 
-/// A continuous, frictionless XY profile. Test the closest point only so
-/// adjacent segments cannot apply two impulses at a shared vertex.
-priv fn rail_hit(pos: Vector, radius: f64, rail: [f32]) -> Hit {
+// Each 1920 Hz step tests the same rail for every contact disc. Bound
+// groups of 16 segments once per submission, including both endpoints at
+// each join. The profile can double back or cross itself.
+priv const SPAN_WORDS: u64 = 32
+@derive(Copy)
+priv struct RailBounds { left: f32 = 0.0, right: f32 = 0.0, low: f32 = 0.0, high: f32 = 0.0 }
+
+priv fn rail_bounds(rail: [f32], mut spans: [RailBounds]) -> u64 {
+    let n = 0u64
+    while n*SPAN_WORDS+2 < rail.len() {
+        let start = n*SPAN_WORDS
+        let end = std.num.min(start+SPAN_WORDS+2,rail.len())
+        let b = RailBounds { left: rail[start], right: rail[start], low: rail[start+1], high: rail[start+1] }
+        let i = start+2
+        while i < end {
+            b.left = std.f32.min(b.left,rail[i])
+            b.right = std.f32.max(b.right,rail[i])
+            b.low = std.f32.min(b.low,rail[i+1])
+            b.high = std.f32.max(b.high,rail[i+1])
+            i += 2
+        }
+        spans[n] = b
+        n += 1
+    }
+    n
+}
+
+/// Test the closest point only so adjacent segments cannot apply two
+/// impulses at a shared vertex. Keep source order for exact ties.
+priv fn rail_hit(pos: Vector, radius: f64, rail: [f32], spans: [RailBounds]) -> Hit {
     let best = radius*radius
     let delta = Vector {}
-    let ax = rail[0].to_f64()-pos.x
-    let ay = rail[1].to_f64()-pos.y
-    let i = 2u64
-    while i < rail.len() {
-        let bx = rail[i].to_f64()-pos.x
-        let by = rail[i+1].to_f64()-pos.y
-        if !(ax > radius && bx > radius || ax < -radius && bx < -radius ||
-             ay > radius && by > radius || ay < -radius && by < -radius) {
-            let dx = bx-ax
-            let dy = by-ay
-            let t = std.num.clamp(-(ax*dx+ay*dy)/std.num.max(0.000000000001,dx*dx+dy*dy),0.0,1.0)
-            let q = xyz(-(ax+dx*t),-(ay+dy*t),pos.z-limit(pos.z,1.0))
-            if q.len2() < best {
-                best = q.len2()
-                delta = q
+    for k in 0..spans.len() {
+        let b = spans[k]
+        if b.left.to_f64()-pos.x > radius || b.right.to_f64()-pos.x < -radius ||
+           b.low.to_f64()-pos.y > radius || b.high.to_f64()-pos.y < -radius { continue }
+        let start = k*SPAN_WORDS
+        let end = std.num.min(start+SPAN_WORDS+2,rail.len())
+        let ax = rail[start].to_f64()-pos.x
+        let ay = rail[start+1].to_f64()-pos.y
+        let i = start+2
+        while i < end {
+            let bx = rail[i].to_f64()-pos.x
+            let by = rail[i+1].to_f64()-pos.y
+            if !(ax > radius && bx > radius || ax < -radius && bx < -radius ||
+                 ay > radius && by > radius || ay < -radius && by < -radius) {
+                let dx = bx-ax
+                let dy = by-ay
+                let t = std.num.clamp(-(ax*dx+ay*dy)/std.num.max(0.000000000001,dx*dx+dy*dy),0.0,1.0)
+                let q = xyz(-(ax+dx*t),-(ay+dy*t),pos.z-limit(pos.z,1.0))
+                if q.len2() < best {
+                    best = q.len2()
+                    delta = q
+                }
             }
+            ax = bx
+            ay = by
+            i += 2
         }
-        ax = bx
-        ay = by
-        i += 2
     }
     if best >= radius*radius || best < 0.000000000001 { return Hit {} }
     let dist = std.f64.sqrt(best)
@@ -326,9 +360,9 @@ priv fn rail_hit(pos: Vector, radius: f64, rail: [f32]) -> Hit {
     Hit { normal: n, depth: radius-dist }
 }
 
-priv fn rail_contact(mut b: Rigid, rail: [f32]) {
+priv fn rail_contact(mut b: Rigid, rail: [f32], spans: [RailBounds]) {
     if std.f64.abs(b.pos.z) > 1.0+b.half.z { return }
-    let hit = rail_hit(b.pos,b.half.x,rail)
+    let hit = rail_hit(b.pos,b.half.x,rail,spans)
     if hit.depth <= 0.0 { return }
     let n = hit.normal
     b.pos = b.pos.add(n.mul(hit.depth))
@@ -362,7 +396,7 @@ priv struct Support {
     correction: f64 = 0.0
 }
 
-priv fn planar_contact(mut b: Rigid, rail: [f32], points: [f32]) {
+priv fn planar_contact(mut b: Rigid, rail: [f32], spans: [RailBounds], points: [f32]) {
     let contacts = [Support {};6]
     let impact = false
     let count = 0u64
@@ -370,7 +404,7 @@ priv fn planar_contact(mut b: Rigid, rail: [f32], points: [f32]) {
         let x = points[i*3].to_f64()
         let y = points[i*3+1].to_f64()
         let r = xyz(b.c*x-b.s*y,b.s*x+b.c*y,0.0)
-        let hit = rail_hit(b.pos.add(r),points[i*3+2].to_f64(),rail)
+        let hit = rail_hit(b.pos.add(r),points[i*3+2].to_f64(),rail,spans)
         if hit.depth <= 0.0 { continue }
         let arm = r.cross(hit.normal).z
         let speed = b.vel.dot(hit.normal)+b.omega.z*arm
@@ -422,7 +456,7 @@ priv fn planar_contact(mut b: Rigid, rail: [f32], points: [f32]) {
     b.s = std.f64.sin(b.yaw)
 }
 
-priv fn solve(mut world: Simulation, h: f64, rail: [f32], words: [f32], offsets: [u64]) {
+priv fn solve(mut world: Simulation, h: f64, rail: [f32], spans: [RailBounds], words: [f32], offsets: [u64]) {
     for i in 0..world.count {
         if world.bodies[i].remaining > 0.0 {
             let b = world.bodies[i]
@@ -437,12 +471,12 @@ priv fn solve(mut world: Simulation, h: f64, rail: [f32], words: [f32], offsets:
         if a.planar() {
             if rail.len() >= 4 {
                 let first = offsets[i]
-                planar_contact(mut a,rail,words[first+27..first+words[first-1].to_u64()])
+                planar_contact(mut a,rail,spans,words[first+27..first+words[first-1].to_u64()])
                 world.bodies[i] = a
             }
             continue
         }
-        if a.kind == 0 && rail.len() >= 4 { rail_contact(mut a,rail) }
+        if a.kind == 0 && rail.len() >= 4 { rail_contact(mut a,rail,spans) }
         for j in i+1..world.count {
             if world.bodies[j].kind == 4 || world.bodies[j].planar() || (a.kind != 0 && world.bodies[j].kind != 0) { continue }
             contact(mut a,mut world.bodies[j],h)
@@ -593,16 +627,13 @@ priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, s
     let before = world.remainder
     world.remainder += dt-elapsed
     let previous = world.bodies
+    // Both lists are sorted by body ID, including after insertions and removals.
+    let prior = 0u64
     for k in 0..n {
         let first = offsets[k]
         let row = words[first..first+words[first-1].to_u64()]
-        let body = Rigid {}
-        for j in 0..world.count {
-            if previous[j].id == row[0] {
-                body = previous[j]
-                break
-            }
-        }
+        while prior < world.count && previous[prior].id < row[0] { prior += 1 }
+        let body = if prior < world.count && previous[prior].id == row[0] { previous[prior] } else { Rigid {} }
         setup(mut body,row,shift,elapsed,fraction)
         // An attachment may end inside a fractional display tick. Carry
         // its outstanding fraction into the next step even if the next
@@ -616,7 +647,14 @@ priv fn step_world(mut world: Simulation, dt: f64, shift: Vector, record: f32, s
         world.bodies[k] = body
     }
     world.count = n
-    for tick in 0..ticks { solve(mut world,h,words[start..end],words,offsets) }
+    if end > start && ticks > 0 {
+        let rail = words[start..end]
+        let spans = [RailBounds {};128] // Up to 4096 rail words.
+        let count = rail_bounds(rail,mut spans)
+        for tick in 0..ticks { solve(mut world,h,rail,spans[0..count],words,offsets) }
+    } else {
+        for tick in 0..ticks { solve(mut world,h,[],[],words,offsets) }
+    }
     let used = 0u64
     for k in 0..n {
         if used+11 > out.len() { break }
@@ -847,11 +885,41 @@ test "free rolling wheels steer only with lateral grip" {
     }
 }
 
+test "rail spans cover both sides of a join and the final short span" {
+    let rail = [0.0f32;4096]
+    for i in 0..2048u64 { rail[i*2] = i.to_f32() }
+    let spans = [RailBounds {};128]
+    assert rail_bounds(rail,mut spans) == 128
+    for x in [15.75f64,16.0,16.25,2046.75] {
+        let hit = rail_hit(xyz(x,0.125,0.0),0.25,rail,spans)
+        assert hit.depth == 0.125 && hit.normal.y == 1.0
+    }
+}
+
+test "folded rails pick the closest surface and keep the first on a tie" {
+    let rail = [2.0f32;36]
+    rail[0] = -2.0
+    rail[1] = -0.125
+    rail[3] = -0.125
+    rail[34] = -2.0
+    let spans = [RailBounds {};2]
+    for height in [0.125f32,0.0625] {
+        rail[33] = height
+        rail[35] = height
+        assert rail_bounds(rail,mut spans) == 2
+        let hit = rail_hit(Vector {},0.25,rail,spans)
+        assert hit.normal.y == (if height == 0.125 { 1.0 } else { -1.0 })
+    }
+}
+
 test "a single axle impact creates spin and the spin survives separation" {
     let chassis = Rigid { flags: 8, pos: xyz(0.0,0.099,0.0), vel: xyz(2.0,-1.0,0.0),
         inverse: 1.0, inertia: 4.0 }
     // Only the right wheel overlaps this short rail.
-    planar_contact(mut chassis,[0.2f32,0.0,1.0,0.0],[-0.5f32,0.0,0.1,0.5,0.0,0.1])
+    let rail = [0.2f32,0.0,1.0,0.0]
+    let spans = [RailBounds {};1]
+    assert rail_bounds(rail,mut spans) == 1
+    planar_contact(mut chassis,rail,spans,[-0.5f32,0.0,0.1,0.5,0.0,0.1])
     assert std.f64.abs(chassis.omega.z-1.0) < 0.0001
     assert std.f64.abs(chassis.vel.y+0.5) < 0.0001
     let angle = chassis.yaw

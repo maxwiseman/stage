@@ -5,7 +5,6 @@ const WHITE: stage.Color = stage.Color { r: 0.966, g: 0.94, b: 0.93 }
 const GREY: stage.Color = stage.Color { r: 0.757, g: 0.74, b: 0.742 }
 const EMBER: stage.Color = stage.Color { r: 1.0, g: 0.249, b: 0.188 }
 const LIT: stage.Color = stage.Color { r: 1.0, g: 0.345, b: 0.258 }
-const DIM: stage.Color = stage.Color { r: 0.56, g: 0.53, b: 0.52 }
 
 fn pt(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
 fn center(mut g: stage.Gfx, x: f32, y: f32, words: str, size: f32, c: stage.Color = WHITE) {

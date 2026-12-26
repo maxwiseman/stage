@@ -23,12 +23,16 @@ typedef struct {
 } Image;
 
 typedef struct {
-    WGPUComputePipeline compute;
-    WGPURenderPipeline draw;
-    WGPUBindGroupLayout layout;
     WGPUBindGroup group;
     uint64_t epoch;
     WGPUTextureView destination;
+} Binding;
+
+typedef struct {
+    WGPUComputePipeline compute;
+    WGPURenderPipeline draw;
+    WGPUBindGroupLayout layout;
+    Binding bindings[2]; // The two orientations of the temporal history.
 } Pipeline;
 
 // Accumulated light for one view, and the uniforms that placed it there.
@@ -118,7 +122,8 @@ void stage_gpu_free(StageGPU *g) {
     }
     for (int i = 0; i < PASSES; i++) {
         Pipeline *p = &g->pipes[i];
-        if (p->group) wgpuBindGroupRelease(p->group);
+        for (int j=0; j<2; j++)
+            if (p->bindings[j].group) wgpuBindGroupRelease(p->bindings[j].group);
         if (p->layout) wgpuBindGroupLayoutRelease(p->layout);
         if (p->compute) wgpuComputePipelineRelease(p->compute);
         if (p->draw) wgpuRenderPipelineRelease(p->draw);
@@ -269,7 +274,7 @@ static bool pipeline(StageGPU *g, unsigned id, bool compute, Image *color, bool 
         d.vertex.module = g->shader;
         d.vertex.entryPoint = string(vs);
         WGPUColorTargetState t = WGPU_COLOR_TARGET_STATE_INIT;
-        t.format = color->format;
+        if (color) t.format = color->format;
         WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
         if (translucent) {
             blend.color.srcFactor = WGPUBlendFactor_One;
@@ -281,8 +286,8 @@ static bool pipeline(StageGPU *g, unsigned id, bool compute, Image *color, bool 
         f.module = g->shader;
         f.entryPoint = string(fs);
         WGPUColorTargetState targets[] = {t,t};
-        f.targetCount = motion ? 2 : 1;
-        f.targets = targets;
+        f.targetCount = motion ? 2 : color ? 1 : 0;
+        f.targets = color ? targets : NULL;
         d.fragment = &f;
         WGPUDepthStencilState z = WGPU_DEPTH_STENCIL_STATE_INIT;
         z.format = WGPUTextureFormat_Depth32Float;
@@ -329,11 +334,17 @@ static void remember(StageGPU *g, unsigned slot, float *u) {
 
 static WGPUBindGroup bindings(StageGPU *g, Pipeline *p, unsigned slot, Image *output, unsigned n, const float *list) {
     // The planner assigns an immutable binding layout to each shader ID.
-    // Rebuild only after resource changes or a new compute destination.
+    // Retain both history bindings. Different cameras can use the same
+    // orientation, so still check the view and the target generation.
     WGPUTextureView dest = p->compute ? output->view : NULL;
-    for (unsigned j=0; j<n; j++)
-        if (list[j] == BEFORE || list[j] == AFTER) dest = image(g, slot, list[j])->view;
-    if (p->group && p->epoch == g->epoch && p->destination == dest) return p->group;
+    Binding *cached = &p->bindings[0];
+    for (unsigned j=0; j<n; j++) {
+        if (list[j] == BEFORE || list[j] == AFTER) {
+            dest = image(g, slot, list[j])->view;
+            cached = &p->bindings[g->history[slot].current];
+        }
+    }
+    if (cached->group && cached->epoch == g->epoch && cached->destination == dest) return cached->group;
     WGPUBindGroupEntry b[SLOTS];
     for (unsigned j=0; j<n; j++) {
         unsigned i = (unsigned)list[j];
@@ -354,11 +365,11 @@ static WGPUBindGroup bindings(StageGPU *g, Pipeline *p, unsigned slot, Image *ou
     d.layout = p->layout;
     d.entryCount = n;
     d.entries = b;
-    if (p->group) wgpuBindGroupRelease(p->group);
-    p->group = wgpuDeviceCreateBindGroup(g->device, &d);
-    p->epoch = g->epoch;
-    p->destination = dest;
-    return p->group;
+    if (cached->group) wgpuBindGroupRelease(cached->group);
+    cached->group = wgpuDeviceCreateBindGroup(g->device, &d);
+    cached->epoch = g->epoch;
+    cached->destination = dest;
+    return cached->group;
 }
 
 static void dispatch(WGPUCommandEncoder e, Pipeline *p, WGPUBindGroup bg, unsigned x, unsigned y) {
@@ -372,15 +383,15 @@ static void dispatch(WGPUCommandEncoder e, Pipeline *p, WGPUBindGroup bg, unsign
 
 static WGPURenderPassEncoder begin_draw(WGPUCommandEncoder e, Image *color, Image *depth, Image *motion, unsigned flags) {
     WGPURenderPassColorAttachment c = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-    c.view = color->view;
+    if (color) c.view = color->view;
     c.loadOp = (flags&1) ? WGPULoadOp_Load : WGPULoadOp_Clear;
     c.storeOp = WGPUStoreOp_Store;
     c.clearValue.a = flags&2 ? 0 : 1;
     WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     WGPURenderPassColorAttachment colors[] = {c,c};
     if (motion) colors[1].view = motion->view;
-    d.colorAttachments = colors;
-    d.colorAttachmentCount = motion ? 2 : 1;
+    d.colorAttachments = color ? colors : NULL;
+    d.colorAttachmentCount = motion ? 2 : color ? 1 : 0;
     WGPURenderPassDepthStencilAttachment z = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
     if (depth) {
         z.view = depth->view;
@@ -557,8 +568,8 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
         unsigned header = compute ? 6 : 8;
         if (size-j < header || (!compute && op != 3) || id >= PASSES) goto fail;
         unsigned dst = a[2], z = compute ? 0 : (unsigned)a[3], n = a[header-1];
-        if (dst >= SLOTS || z >= SLOTS || n > SLOTS || n > size-j-header) goto fail;
-        Image *color = image(g, slot, dst);
+        if ((!dst && !z) || dst >= SLOTS || z >= SLOTS || n > SLOTS || n > size-j-header) goto fail;
+        Image *color = dst ? image(g, slot, dst) : NULL;
         if (!pipeline(g, id, compute, color, z != 0, !compute && ((unsigned)a[4] & 16), dst==5 && g->scene)) goto fail;
         Pipeline *p = &g->pipes[id];
         bool indexed = !compute && ((unsigned)a[4] & 8);
@@ -577,7 +588,7 @@ static WGPUTexture render(StageGPU *g, unsigned slot, unsigned w, unsigned h, fl
             if ((unsigned)a[4]&32) {
                 wgpuRenderPassEncoderSetPipeline(pass,p->draw);
                 wgpuRenderPassEncoderSetBindGroup(pass,0,bg,0,NULL);
-                if (!g->scene || !draw_objects(g->scene,pass,p,id)) goto fail;
+                if (!g->scene || !draw_objects(g->scene,pass,p,id,arg,a[6])) goto fail;
             } else draw(pass, p, bg, indexed ? g->index_count[arg] : arg, a[6], indexed ? g->storage[arg] : NULL);
         }
         if (g->failed) goto fail;

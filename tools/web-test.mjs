@@ -41,7 +41,7 @@ export async function player(folder) {
     deck.count = engine.simulate(dt, result.physics, deck.bodies);
     return result;
   }
-  return { manifest, accepts, make, input, advance };
+  return { manifest, accepts, make, input, advance, base, bytes };
 }
 
 // Read scalar fields using the same C layout that guards hot reload.

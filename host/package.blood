@@ -2,10 +2,7 @@
 Package {
     name: "host"
     entry: "host.main"
-    deps: [
-        Dep { name: "stage" }
-        Dep { name: "math", source: .Blood }
-    ]
+    deps: [Dep { name: "stage" }]
     ffi: Ffi {
         symbols: ["sg_*"]
         linux: Link {

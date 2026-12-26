@@ -6,8 +6,8 @@
 set -eu
 root=$1 deck=$2 work=$3 out=$4 proposal=${5:-}
 mkdir -p "$work"
-rsync -a --delete --exclude .blood "$root/sdk/" "$work/sdk/"
-rsync -a --delete --exclude .blood --exclude proposals --exclude /gpu "$deck/" "$work/deck/"
+rsync -a --delete --exclude .blood --exclude .git --exclude node_modules "$root/sdk/" "$work/sdk/"
+rsync -a --delete --exclude .blood --exclude .git --exclude node_modules --exclude proposals --exclude /gpu "$deck/" "$work/deck/"
 cp "$root/package.lock" "$work/package.lock"
 printf 'Workspace { members: ["sdk", "deck"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
 if [ -n "$proposal" ]; then
@@ -30,8 +30,8 @@ BLOOD_OBJ_CACHE="$work/objs" blood --no-color build "$name" --emit cdylib --emit
 sed -n '/^typedef struct/,/^}/p' deck.h > "$out.layout"
 if [ -n "$proposal" ]; then
     # Run the exact merged library in this background job before the presenter can load it.
-    python3 "$root/tools/rehearsal" validate "$deck" --built "$out" "$work/deck.h" \
-        --checks "$proposal/checks.json" -- "$(cat "$proposal/slide")" || {
+    python3 "$root/tools/rehearsal" validate --built "$out" "$work/deck.h" \
+        --checks "$proposal/checks.json" -- "$deck" "$(cat "$proposal/slide")" || {
         status=$?
         if [ "$status" -eq 142 ]; then echo "stage: slide validation timed out" >&2; fi
         exit "$status"

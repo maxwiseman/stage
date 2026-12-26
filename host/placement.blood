@@ -53,10 +53,10 @@ const SAMPLE: str = "fn order() {\n    [\n        a_slide()\n        b_two_slide
 test "a slide goes after the next slide it fits" {
     let keys = keys_in(SAMPLE)
     assert keys.len() == 3 && keys[1] == "b-two"
-    let fits: Vec<str> = ["a".clone(), "c".clone()]
+    let fits: Vec<str> = ["a", "c"]
     assert next_spot(keys, fits, "a") == "a"
     assert next_spot(keys, fits, "b-two") == "c"
-    let early: Vec<str> = ["a".clone()]
+    let early: Vec<str> = ["a"]
     assert next_spot(keys, early, "c") == "c"
     assert next_spot(keys, [], "b-two") == "b-two"
 }

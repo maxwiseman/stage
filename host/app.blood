@@ -154,7 +154,7 @@ priv fn making_of(app: App) -> Option<Making> {
     .None
 }
 
-priv fn desk(mut app: App, m: Meta) needs { Native, std.sys.Fs, std.sys.Clock } {
+priv fn desk(mut app: App, m: Meta) needs { Native, std.sys.Clock } {
     let choice = Choice.Nothing
     if app.frame % 60 == 1 {
         let now = std.sys.Clock.wall()

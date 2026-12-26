@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 import glb
 
 GROUND = -.0862  # Where the tyres of the source stand
-HUB = .4422
 
 
 def loose_above(o, low):

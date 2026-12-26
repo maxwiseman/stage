@@ -38,6 +38,10 @@ WGPUTexture stage_scene_image(StageScene *, int32_t key, unsigned w, unsigned h,
 // Provide one such key per TEXT3 command, or zero for an empty label.
 WGPUTexture stage_scene_draw(StageScene *, unsigned slot, unsigned w, unsigned h,
     float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes, const float *glyphs, size_t labels);
+// Accumulate several temporal samples at one pose for an offscreen picture.
+WGPUTexture stage_scene_samples(StageScene *, unsigned slot, unsigned w, unsigned h,
+    float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes,
+    const float *glyphs, size_t labels, unsigned samples);
 #ifdef __cplusplus
 }
 #endif

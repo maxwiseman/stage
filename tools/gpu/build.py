@@ -1,6 +1,5 @@
 """Build the standalone Blood renderer, separate from reloadable decks."""
 import argparse
-import hashlib
 import os
 import platform
 from pathlib import Path
@@ -10,6 +9,11 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+if __package__:
+    from .asset_io import file_digest
+else:
+    from asset_io import file_digest
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 ENGINE = ROOT / "engine"
@@ -32,17 +36,21 @@ def wgpu():
     if marker.is_file() and marker.read_text().strip() == RELEASE and (NATIVE/"lib"/library).exists():
         return
     archive = OUT / "wgpu.zip"
-    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[name]:
+    if not archive.is_file() or file_digest(archive).hex() != DIGESTS[name]:
         url = f"https://github.com/gfx-rs/wgpu-native/releases/download/{RELEASE}/wgpu-{name}-release.zip"
         subprocess.run(["curl", "-fsSL", "--retry", "2", url, "-o", archive], check=True)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGESTS[name]:
-        raise ValueError("Unexpected wgpu-native archive checksum")
+        if file_digest(archive).hex() != DIGESTS[name]:
+            raise ValueError("Unexpected wgpu-native archive checksum")
     with zipfile.ZipFile(archive) as z:
         z.extractall(NATIVE)
 
 
 def changed(target, sources):
-    return not target.exists() or any(f.stat().st_mtime_ns > target.stat().st_mtime_ns for f in sources)
+    try:
+        built = target.stat().st_mtime_ns
+    except FileNotFoundError:
+        return True
+    return any(f.stat().st_mtime_ns > built for f in sources)
 
 
 def compile_blood(wasm):

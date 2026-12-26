@@ -8,11 +8,13 @@ priv const PART: u64 = 48
 // Row flags. The first six belong to the SDK. Masked surfaces need their
 // texture in a shadow pass, and each shadow map skips what lies outside it.
 const NO_CAST: u32 = 1
+const BARE: u32 = 8
 priv const LAWN: u32 = 16
 const MASKED: u32 = 64
+const HILL: u32 = 128
 const OUTSIDE_WIDE: u32 = 256
-priv const OUTSIDE_NEAR: u32 = 512
-priv const OUTSIDE_FAR: u32 = 1024
+const OUTSIDE_NEAR: u32 = 512
+const OUTSIDE_FAR: u32 = 1024
 priv const RECENTERED: u32 = 4096
 const SKY_SKIP: u32 = 8192
 
@@ -22,10 +24,13 @@ priv struct Draw {
     more: [f32;4] = [0.0f32,0.0,1.0,0.0]
     // How far glass and light reach below the surface, how much it bends, and a waterline.
     inside: [f32;4] = [0.0f32,0.0,0.0,0.0]
-    source: u64 = 0
     recentered: bool = false
     order: f64 = 0.0
 }
+
+// Sort lightweight keys while transforms and materials stay in source order.
+@derive(Copy)
+priv struct SortKey { order: f64, source: u64 }
 
 priv fn resource(text: [u8], start: f32, size: f32) -> f32 {
     if !(start >= 0.0 && size > 0.0 && start+size <= text.len().to_f32()) { return 0.0 }
@@ -95,6 +100,7 @@ priv fn configure(a: [f32], mut out: [f32]) {
 
 // SDK colors are sRGB. glTF material factors and vertex colors are linear.
 priv fn linear_color(v: f32) -> f32 {
+    if v == 1.0 { return 1.0 }
     if v <= 0.04045 { v/12.92 } else { std.f32.pow((v+0.055)/1.055,2.4) }
 }
 
@@ -120,18 +126,17 @@ priv fn within(mut d: Draw, a: [f32], real: bool) {
         d.row[15] = std.f32.min(d.row[15],0.35)
     }
 }
-priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
-    let obj = Draw { row: d.row, more: d.more, inside: d.inside, source: draws.len() }
+priv fn place(mut draws: Vec<Draw>, view: [f32], move obj: Draw, bounds: [f32]) {
     // Recentering affects motion only. Keep it out of the GPU material and sort key.
-    let material = d.row[19].to_u32()
+    let material = obj.row[19].to_u32()
     obj.recentered = (material & (LAWN | RECENTERED)) != 0
     if (material & RECENTERED) != 0 { obj.row[19] -= RECENTERED.to_f32() }
     let eye = read3(view,0)
-    let p = read3(d.row,9)
+    let p = read3(obj.row,9)
     if bounds.len() == 4 {
-        let x = read3(d.row,0)
-        let y = read3(d.row,3)
-        let z = read3(d.row,6)
+        let x = read3(obj.row,0)
+        let y = read3(obj.row,3)
+        let z = read3(obj.row,6)
         p = p.add(x.mul(bounds[0].to_f64())).add(y.mul(bounds[1].to_f64())).add(z.mul(bounds[2].to_f64()))
         let r = bounds[3].to_f64()*std.f64.sqrt(x.len2()+y.len2()+z.len2())
         let offset = p.sub(eye)
@@ -156,14 +161,13 @@ priv fn place(mut draws: Vec<Draw>, view: [f32], d: Draw, bounds: [f32]) {
     // Sort solid instances by mesh and state for one indexed draw per run.
     // Transparent surfaces are drawn back to front after the opaque pass.
     // Glass is solid, but needs the finished picture behind it.
-    if d.inside[0] > 0.0 {
-        obj.row[27] = 2.0
-        obj.order = d.row[24].to_f64()*4096.0+obj.row[19].to_f64()+obj.row[26].to_f64()*2048.0
-    } else if d.row[15] < 0.999 || d.row[23] < 0.0 {
+    let glass = obj.inside[0] > 0.0
+    if !glass && (obj.row[15] < 0.999 || obj.row[23] < 0.0) {
         obj.row[27] = 1.0
         obj.order = 10000000000.0-std.num.min(1000000000.0,p.sub(eye).len2())
     } else {
-        obj.order = d.row[24].to_f64()*4096.0+obj.row[19].to_f64()+obj.row[26].to_f64()*2048.0
+        if glass { obj.row[27] = 2.0 }
+        obj.order = obj.row[24].to_f64()*4096.0+obj.row[19].to_f64()+obj.row[26].to_f64()*2048.0
     }
     draws.push(move obj)
 }
@@ -195,16 +199,17 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
                 let found = false
                 for part in 0..models.len()/PART {
                     let m = models[part*PART..(part+1)*PART]
-                    if found || m[0] != a[24] || m[1] != a[25] { continue }
+                    if m[0] != a[24] || m[1] != a[25] { continue }
                     found = true
                     d.row[25] = m[3]
                     d.row[16] *= m[32]
                     d.row[17] += m[33]
                     d.more = [a[26],0.0,m[44],a[27]]
+                    break
                 }
                 if !found { out[62] += 1.0 }
             }
-            place(mut draws,out,d,[])
+            place(mut draws,out,move d,[])
         } else if op == 34.0 && n == 27.0 && labels < glyphs.len() {
             if glyphs[labels] != 0.0 { place(mut draws,out,item(a,a[12..20],glyphs[labels],0.0),[]) }
             labels += 1
@@ -223,6 +228,7 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
         } else if op == 37.0 && (n == 24.0 || n == 28.0) {
             let path = resource(text,a[19],a[20])
             let name = resource(text,a[21],a[22])
+            let tint = [linear_color(a[12]),linear_color(a[13]),linear_color(a[14])]
             let found = false
             for part in 0..models.len()/PART {
                 let m = models[part*PART..(part+1)*PART]
@@ -231,14 +237,14 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
                 let base = if name == 0.0 { compose(a,m[16..28]) } else { compose(a,m[4..16]) }
                 if name == 0.0 { base = compose(base,m[4..16]) }
                 let d = item(base,m[28..40],m[2],m[3])
-                for j in 0..3u64 { d.row[12+j] *= linear_color(a[12+j]) }
+                for j in 0..3u64 { d.row[12+j] *= tint[j] }
                 d.row[15] *= a[15]
                 d.row[18] += a[18]
                 d.row[19] = (a[16].to_u32() | (if d.row[23] > 0.0 { MASKED } else { 0 })).to_f32()
                 d.row[21] = std.num.max(a[17],m[37])
                 d.more = [0.0,m[45],m[44],0.0]
                 if n == 28.0 { within(mut d,a[24..28],real) }
-                place(mut draws,out,d,m[40..44])
+                place(mut draws,out,move d,m[40..44])
             }
             if !found { out[62] += 1.0 }
         }
@@ -252,31 +258,53 @@ pub fn stage_scene(words: [f32], text: [u8], models: [f32], glyphs: [f32], mut p
     if previous.len() < 1+13*draws.len() { return 0 }
     let prior = previous[0]
     previous[0] = draws.len().to_f32()
-    draws.sort_by { a,b => if a.order < b.order { .Less } else if a.order > b.order { .Greater } else { .Equal } }
+    let keys = Vec.with_capacity<SortKey>(draws.len())
+    for i in 0..draws.len() { keys.push(SortKey { order: draws[i].order, source: i }) }
+    keys.sort_by { a,b => if a.order < b.order { .Less } else if a.order > b.order { .Greater } else { .Equal } }
     for k in 0..draws.len() {
         let dest = HEADER+k*STRIDE
-        let src = 1+13*draws[k].source
-        let row = draws[k].row
-        let match_mesh = draws[k].source.to_f32() < prior && previous[src+12] == row[24]
-        let moved = read3(previous,src+9).sub(read3(row,9)).len2()
-        let keep = match_mesh && moved < 16.0
+        let i = keys[k].source
+        let src = 1+13*i
+        let row = draws[i].row
+        let keep = i.to_f32() < prior && previous[src+12] == row[24] &&
+            read3(previous,src+9).sub(read3(row,9)).len2() < 16.0
         for j in 0..28u64 { out[dest+j] = row[j] }
         for j in 0..12u64 {
             out[dest+28+j] = if keep { previous[src+j] } else { row[j] }
             previous[src+j] = row[j]
         }
         for j in 0..4u64 {
-            out[dest+40+j] = draws[k].more[j]
-            out[dest+44+j] = draws[k].inside[j]
+            out[dest+40+j] = draws[i].more[j]
+            out[dest+44+j] = draws[i].inside[j]
         }
         // The bounds slide under the camera. Keep real changes in height.
-        if draws[k].recentered {
+        if draws[i].recentered {
             out[dest+28+9] = row[9]
             out[dest+28+11] = row[11]
         }
         previous[src+12] = row[24]
     }
     need.to_u32()
+}
+
+test "transparent instances retain their own previous poses when depth order changes" {
+    let words = [0.0f32;120]
+    let prior = [0.0f32;27]
+    let out = [0.0f32;304]
+    for i in [68u64,94] {
+        words[i] = 31.0
+        words[i+1] = 24.0
+        words[i+2] = 1.0
+        words[i+3+15] = 0.5
+    }
+    words[68+3+9] = 1.0
+    words[94+3+9] = 2.0
+    assert stage_scene(words,[],[],[],mut prior,mut out) == 304
+    assert out[HEADER+9] == 2.0
+    words[68+3+9] = 3.0
+    assert stage_scene(words,[],[],[],mut prior,mut out) == 304
+    assert out[HEADER+9] == 3.0 && out[HEADER+28+9] == 1.0
+    assert out[HEADER+STRIDE+28+9] == 2.0
 }
 
 test "recentered ground keeps world motion separate from camera motion" {

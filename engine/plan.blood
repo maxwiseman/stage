@@ -36,6 +36,7 @@ fn Plan.compute(mut p: Plan, kernel: u32, slot: u32, x: u32, y: u32, entries: [u
     p.bind(entries)
 }
 
+/// A zero color slot requests a depth-only pass.
 fn Plan.draw(mut p: Plan, shader: u32, color: u32, depth: u32, load: u32, vertices: u32, instances: u32, entries: [u32]) {
     p.words.push(3.0)
     p.words.push(shader.to_f32())
@@ -90,7 +91,7 @@ priv fn layer(mut p: Plan, words: [f32], w: u32, h: u32, translucent: bool) -> b
             if n > a.len() { return false }
             if op == 3 && (a[3] >= 80.0 || a[4] >= 32.0 || !(a[5] >= 0.0 && a[5] <= 16777216.0 && a[6] >= 0.0 && a[6] <= 16777216.0)) { return false }
             for j in head..n { if !(a[j] >= 0.0 && a[j] < 96.0) { return false } }
-        } else if op != 4 { return false }
+        } else if op != 4 || a[2] < 1.0 { return false }
         for j in 0..n { p.words.push(a[j]) }
         i += n
     }
@@ -104,6 +105,18 @@ priv fn layer(mut p: Plan, words: [f32], w: u32, h: u32, translucent: bool) -> b
 pub fn stage_plan(width: u32, height: u32, quality: f32, density: f32, a: [f32], mut out: [f32]) -> u32 {
     let empty = [0.0f32;1]
     stage_cached_plan(width,height,quality,density,a,[],mut empty,mut out)
+}
+
+// meadowBlade rejects the whole ring above its outer radius. Keep a
+// margin for the shader's inverseSqrt and let it decide near the boundary.
+priv fn first_ring(eye_y: f32, lawn: [f32]) -> u32 {
+    let top = lawn[0]+lawn[13]
+    let reach = 1.01/std.f32.sqrt(std.num.clamp(lawn[8],0.2,4.0))
+    if eye_y > top+54.0*reach { 4 }
+    else if eye_y > top+22.0*reach { 3 }
+    else if eye_y > top+10.0*reach { 2 }
+    else if eye_y > top+4.5*reach { 1 }
+    else { 0 }
 }
 
 /// Pass the prepared scene and storage retained alongside the targets. Only
@@ -168,6 +181,8 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
         let real = a[56] >= 0.0
         let grass = false
         let meadow = false
+        let hills = false
+        let ring = 0u32
         let geometry = false
         let glass = false
         let start = 0u64
@@ -180,8 +195,10 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
             let n = a[i+1].to_u64()
             i += 2
             if op == 38.0 {
-                grass = true
-                meadow = real && n > 5
+                meadow = real && n == 14
+                ring = if meadow { first_ring(a[7],a[i..i+n]) } else { 0 }
+                grass = ring < 4
+                hills = meadow && a[i+13] > 0.0
             }
             if (op == 31.0 && n == 32 && a[i+28] > 0.0) || (op == 37.0 && n == 28 && a[i+24] > 0.0) { glass = real }
             if op == 31.0 || op == 34.0 || op == 35.0 || op == 37.0 { geometry = true }
@@ -216,25 +233,23 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
         }
         let reuse = reuse_maps(scene,maps,side,real,mut saved)
         if geometry || grass {
-            p.target(81,4,side,side)
             p.target(82,DEPTH,side,side)
             if (reuse & WIDE_MAP) == 0 {
-                p.draw(48,81,82,32,0,0,[0, 80])
-                if real { p.draw(59,81,82,33,0,0,[0, 80]) }
+                p.mesh(48,0,82,0,CAST_WIDE,POSITIONS,[0, 80])
+                if real { p.mesh(59,0,82,1,CUT_WIDE,BASE_MAP,[0, 80]) }
             }
             let near = if a[60] > 0.0 { side } else { 1u32 }
             p.target(88,DEPTH,near,near)
             if near > 1 && (reuse & NEAR_MAP) == 0 {
-                p.target(87,4,near,near)
-                p.draw(54,87,88,32,0,0,[0, 80])
-                if real { p.draw(62,87,88,33,0,0,[0, 80]) }
+                p.mesh(54,0,88,0,CAST_NEAR,POSITIONS,[0, 80])
+                if real { p.mesh(62,0,88,1,CUT_NEAR,BASE_MAP,[0, 80]) }
             }
             if real {
                 let far = if a[63] > 0.0 { side } else { 1u32 }
                 p.target(89,DEPTH,far,far)
                 if far > 1 && (reuse & FAR_MAP) == 0 {
-                    p.draw(60,81,89,32,0,0,[0, 80])
-                    p.draw(63,81,89,33,0,0,[0, 80])
+                    p.mesh(60,0,89,0,CAST_FAR,POSITIONS,[0, 80])
+                    p.mesh(63,0,89,1,CUT_FAR,BASE_MAP,[0, 80])
                 }
             }
         }
@@ -247,13 +262,12 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
             }
             if (maps & SKY_GRID) != 0 && (reuse & SKY_GRID) == 0 {
                 // A fixed footprint lets sky lighting survive quality changes.
-                p.target(98,4,512,512)
                 for slot in 99u32..104u32 { p.target(slot,DEPTH,512,512) }
-                p.draw(75,98,99,32,0,0,[80])
-                p.draw(76,98,100,32,0,0,[80])
-                p.draw(77,98,101,32,0,0,[80])
-                p.draw(78,98,102,32,0,0,[80])
-                p.draw(79,98,103,32,0,0,[80])
+                p.mesh(75,0,99,0,CAST_SKY,BASE_MAP,[80])
+                p.mesh(76,0,100,0,CAST_SKY,BASE_MAP,[80])
+                p.mesh(77,0,101,0,CAST_SKY,BASE_MAP,[80])
+                p.mesh(78,0,102,0,CAST_SKY,BASE_MAP,[80])
+                p.mesh(79,0,103,0,CAST_SKY,BASE_MAP,[80])
                 p.draw(80,97,0,0,3,1,[31, 80, 99, 100, 101, 102, 103])
             }
         }
@@ -265,34 +279,38 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
         p.target(96,HDR,if around > 1 { 16 } else { 1 },if around > 1 { 16 } else { 1 })
         if around > 1 {
             p.target(93,DEPTH,around,around)
-            p.draw(70,92,93,34,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 94, 97])
+            p.mesh(70,92,93,2,REFLECTION,BASE_MAP,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 94, 97])
             p.draw(71,94,0,2,3,1,[1, 92])
             p.draw(72,95,0,2,3,1,[1, 94])
             p.draw(73,96,0,0,3,1,[0, 1, 12, 19, 56, 80, 92, 94, 95])
         }
         if grass {
             p.target(85,4,1024,1024)
-            p.draw(49,85,0,32,0,0,[80])
+            p.mesh(49,85,0,0,BARE_GROUND,POSITIONS,[80])
             if meadow {
                 p.target(84,4,1024,1024)
-                p.draw(64,84,0,32,0,0,[80])
-                p.target(91,HDR,1024,1024)
-                p.draw(69,91,0,32,0,0,[80])
+                p.mesh(64,84,0,0,BARE_GROUND,POSITIONS,[80])
+                // landAt returns the lawn height without sampling on flat ground.
+                let side = if hills { 1024u32 } else { 1u32 }
+                p.target(91,HDR,side,side)
+                if hills { p.mesh(69,91,0,0,HILLS,POSITIONS,[80]) }
+                if ring == 0 { p.ribbon(81,5) }
+                if ring <= 1 { p.ribbon(87,3) }
             }
         }
         p.draw(50,5,6,2,3,1,[0, 12, 19, 56, 80])
         if !layer(mut p,a[start..split],w,h,false) { return 0 }
-        if geometry && real { p.draw(57,5,6,33,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
-        if geometry && !real { p.draw(51,5,6,33,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
-        if meadow {
+        if geometry && real { p.mesh(57,5,6,1,SOLID,SURFACE_MAPS,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
+        if geometry && !real { p.mesh(51,5,6,1,SOLID,BASE_MAP,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if grass && meadow {
             // Each layer covers every tile in its ring. Keep the tile counts
             // in sync with meadowBlade so Auto can add whole layers in place.
             let layers = if h <= 360 { 1u32 } else if quality < 0.5 { 2u32 } else if quality < 1.5 { 3u32 } else { 6u32 }
             let close = 141 * 141 * layers
             let distant = 163 * 163 * layers
-            p.draw(56,5,6,1,33,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
-            p.draw(65,5,6,1,21,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
-            p.draw(66,5,6,1,9,distant,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
+            if ring == 0 { p.draw(56,5,6,9,81,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97]) }
+            if ring <= 1 { p.draw(65,5,6,9,87,close,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97]) }
+            if ring <= 2 { p.draw(66,5,6,1,9,distant,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97]) }
             p.draw(67,5,6,1,9,distant,[0, 1, 12, 19, 31, 56, 80, 82, 84, 85, 88, 89, 91, 97])
         } else if grass { p.draw(52,5,6,1,3,if h <= 360 { 16000 } else { 98000 },[0, 31, 80, 82, 85, 88]) }
         let wide = a[48] > 6.0 && a[37] <= 0.0
@@ -304,11 +322,11 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
             p.draw(86,107,0,0,3,1,[0, 1, 104])
             p.target(105,HDR,w,h)
             p.target(106,DEPTH,w,h)
-            p.draw(82,105,106,34,0,0,[0, 80])
-            p.draw(81,5,6,33,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 104, 105, 107])
+            p.mesh(82,105,106,2,GLASS,POSITIONS,[0, 80])
+            p.mesh(81,5,6,1,GLASS,SURFACE_MAPS,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 104, 105, 107])
         }
-        if geometry && real { p.draw(58,5,6,49,0,0,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
-        if geometry && !real { p.draw(53,5,6,49,0,0,[0, 12, 19, 31, 56, 80, 82, 88]) }
+        if geometry && real { p.mesh(58,5,6,17,TRANSPARENT,SURFACE_MAPS,[0, 1, 12, 19, 31, 56, 80, 82, 88, 89, 92, 94, 95, 96, 97]) }
+        if geometry && !real { p.mesh(53,5,6,17,TRANSPARENT,BASE_MAP,[0, 12, 19, 31, 56, 80, 82, 88]) }
         if !layer(mut p,a[split..end],w,h,true) { return 0 }
         // With a far shadow map the mist is lit by the real shape of the trees.
         if mist && real && geometry && a[63] > 0.0 {
@@ -337,6 +355,61 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
     if n > out.len() { return 0 }
     for i in 0..p.words.len() { out[UNIFORMS+i] = p.words[i] }
     n.to_u32()
+}
+
+test "shadow passes only attach depth and flat meadows skip the height pass" {
+    let a = [0.0f32;84]
+    a[60] = 1.0
+    a[63] = 1.0
+    a[65] = 1.0
+    a[66] = 2.0
+    a[68] = 38.0
+    a[69] = 14.0
+    a[78] = 1.0
+    let words = [0.0f32;2048]
+    for rise in [0.0f32,2.0] {
+        a[83] = rise
+        let n = stage_plan(1920,1080,2.0,1.0,a,mut words)
+        let i = UNIFORMS
+        let shadows = 0u32
+        let height = false
+        let ribbons = 0u32
+        while i < n.to_u64() {
+            let id = words[i+1].to_u32()
+            if words[i] == 3.0 {
+                if words[i+2] == 0.0 {
+                    assert words[i+3] > 0.0
+                    shadows += 1
+                }
+                if id == 69 { height = true }
+                i += 8+words[i+7].to_u64()
+            } else {
+                if words[i] == 4.0 {
+                    assert (id == 81 || id == 87) && words[i+2] == 0.0
+                    ribbons += 1
+                } else {
+                    assert id != 81 && id != 87 && id != 98
+                    if id == 91 { assert words[i+3] == (if rise > 0.0 { 1024.0 } else { 1.0 }) }
+                }
+                i += 5
+            }
+        }
+        assert shadows == 11 && ribbons == 2 && height == (rise > 0.0)
+    }
+}
+
+test "overhead views retain every meadow ring within reach of the highest ground" {
+    let lawn = [0.0f32;14]
+    lawn[0] = 2.0
+    lawn[13] = 1.0
+    lawn[8] = 4.0
+    assert first_ring(5.25,lawn) == 0
+    assert first_ring(8.0,lawn) == 1
+    assert first_ring(14.0,lawn) == 2
+    assert first_ring(30.0,lawn) == 3
+    assert first_ring(31.0,lawn) == 4
+    lawn[8] = 0.25
+    assert first_ring(12.0,lawn) == 0
 }
 
 test "a plain scene reconstructs at display size without scheduling the optical effects" {

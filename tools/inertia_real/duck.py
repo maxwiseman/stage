@@ -1,5 +1,5 @@
 """Prepare the rubber duck at 1.2 m tall, its twin cast in gold, and a seat belt that fits it."""
-from math import cos, pi, sin
+from math import cos, sin
 from pathlib import Path
 import sys
 

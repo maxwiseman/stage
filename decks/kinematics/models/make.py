@@ -7,7 +7,7 @@ are written the way the deck uses them: x to the left, y up, z forwards.
 """
 import math, os
 import bpy, bmesh
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TAU = math.tau
@@ -196,7 +196,6 @@ steel = mat("steel", 0x8C97A6, 0.38, 0.85)
 glass = mat("glass", 0x12304A, 0.04, coat=1.0)
 yellow = mat("yellow", 0xFFC21A, 0.4, coat=0.5)
 navy = mat("navy", 0x1D3557, 0.45, coat=0.3)
-wood = mat("wood", 0xC98A4A, 0.75)
 
 # ------------------------------------------------------------------------------------------------- Car
 # A salt-flat streamliner, 6 m long. Its middle is at z = 0 and its wheels stand on y = 0.

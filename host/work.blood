@@ -78,7 +78,7 @@ pub fn Standin.follow(mut d: Standin, w: Work, now: f32) {
     d.left = w.left(now)
 }
 test "the bar waits at the step under way" {
-    let w = Work { id: "a", title: "A", why: "", from: 0, after: [], tasks: ["one".clone(), "two".clone()] }
+    let w = Work { id: "a", title: "A", why: "", from: 0, after: [], tasks: ["one", "two"] }
     for _ in 0..6000 { w.creep(0.016) }
     assert w.bar > 0.3 && w.bar < 0.5
     w.done = 2

@@ -22,11 +22,11 @@ fn skyCaster(i:u32, j:u32, slope:vec2f) -> Cutout {
 @vertex fn vs77(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return skyCaster(i,j,-SKY_X);}
 @vertex fn vs78(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return skyCaster(i,j,SKY_Z);}
 @vertex fn vs79(@builtin(vertex_index) i:u32,@builtin(instance_index) j:u32) -> Cutout {return skyCaster(i,j,-SKY_Z);}
-@fragment fn fs75(f:Cutout) -> @location(0) f32 {return keep(f);}
-@fragment fn fs76(f:Cutout) -> @location(0) f32 {return keep(f);}
-@fragment fn fs77(f:Cutout) -> @location(0) f32 {return keep(f);}
-@fragment fn fs78(f:Cutout) -> @location(0) f32 {return keep(f);}
-@fragment fn fs79(f:Cutout) -> @location(0) f32 {return keep(f);}
+@fragment fn fs75(f:Cutout) {keep(f);}
+@fragment fn fs76(f:Cutout) {keep(f);}
+@fragment fn fs77(f:Cutout) {keep(f);}
+@fragment fn fs78(f:Cutout) {keep(f);}
+@fragment fn fs79(f:Cutout) {keep(f);}
 
 // Four bilinear comparisons per cell soften the edges of thin blockers.
 fn skyRay(map:texture_depth_2d, p:vec3f, slope:vec2f) -> f32 {

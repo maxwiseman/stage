@@ -66,13 +66,12 @@ fn sceneVisibility(p: vec3f, normal: vec3f) -> f32 {
     let o = scene.items[j];
     return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw,3.),1.);
 }
-@fragment fn fs54() -> @location(0) f32 {return 1.;
-}
+@fragment fn fs54() {}
 @vertex fn vs48(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
     let o = scene.items[j];
     return vec4f(sceneLight(basis3(o)*geometry[i].p.xyz+o.c.yzw,1.),1.);
 }
-@fragment fn fs48() -> @location(0) f32 {return 1.;}
+@fragment fn fs48() {}
 @vertex fn vs49(@builtin(vertex_index) i:u32, @builtin(instance_index) j:u32) -> @builtin(position) vec4f {
     let o = scene.items[j];
     let p = basis3(o)*geometry[i].p.xyz+o.c.yzw;

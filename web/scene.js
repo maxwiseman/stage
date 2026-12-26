@@ -1,20 +1,20 @@
 // Device resources for engine/scene.blood. Mesh zero is a panel. Negative
 // keys identify compiled GLB pieces. Positive keys belong to the deck.
+import { reserve } from "./engine.js";
+
 const HEADER = 208,
   ROW = 48,
   PART = 48,
   FLAT = 1 << 24;
-// Row flags in engine/scene.blood, then image flags in tools/gpu/models.py.
-const NO_CAST = 1,
-  BARE = 8,
-  MASKED = 64,
-  HILL = 128,
-  OUT_WIDE = 256,
-  OUT_NEAR = 512,
-  OUT_FAR = 1024,
-  SKY_SKIP = 8192;
+// Image flags in tools/gpu/models.py.
 const LINEAR = 32,
   MIPS = 64;
+
+function same(a, b) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export class Scene {
   constructor(gpu) {
     this.gpu = gpu;
@@ -75,6 +75,7 @@ export class Scene {
     this.maps.delete(id);
   }
   bitmap(id, w, h, pixels, flags = 10) {
+    this.gpu.sameFrames = 0;
     if (id < 0) this.gpu.shadowRecord = null;
     let t = this.maps.get(id);
     if (!t || t.texture.width !== w || t.texture.height !== h) {
@@ -196,15 +197,19 @@ export class Scene {
     );
   }
   reserve(key, n) {
-    if (!this[key] || this[key].capacity < n) {
-      const capacity = Math.max(1024, 2 ** Math.ceil(Math.log2(n || 1)));
-      const ptr = this.gpu.e.blood_alloc(capacity, 16) >>> 0;
-      if (!ptr) throw Error("Out of scene memory");
-      this[key] = { capacity, ptr };
-    }
+    this[key] = reserve(this.gpu.e, this[key], n);
     return this[key].ptr;
   }
-  paint(words, text, scale, direct, panels) {
+  // The last submission is still in the engine's input buffers. Recreate
+  // views here because a Wasm allocation may have grown memory since then.
+  matches(words, text) {
+    if (words.length !== this.wordCount || text.length !== this.textCount)
+      return false;
+    const { buffer } = this.gpu.e.memory;
+    return same(words, new Float32Array(buffer, this.stream.ptr, words.length)) &&
+      same(text, new Uint8Array(buffer, this.strings.ptr, text.length));
+  }
+  prepare(words, text) {
     const { e, resources, bind } = this.gpu;
     const stream = this.reserve("stream", words.byteLength);
     const strings = this.reserve("strings", text.byteLength);
@@ -233,7 +238,7 @@ export class Scene {
       if (size * 4 <= this.output.capacity) break;
       this.reserve("output", size * 4);
     }
-    this.physical = words[56] >= 0;
+    this.buildBatches(words[56] >= 0, size);
     const data = new Float32Array(e.memory.buffer, this.output.ptr, size);
     if (data[62])
       throw Error("Missing model or part (" + data[62] + " placements)");
@@ -249,56 +254,31 @@ export class Scene {
     }
     this.device.queue.writeBuffer(resources[80].buffer, 0, data);
     this.size = size;
-    this.gpu.view(stream, words, text, scale, direct && !panels);
+    this.wordCount = words.length;
+    this.textCount = text.length;
+    return stream;
   }
-  // The same choice as scene.inc makes for each pass.
-  skips(id, rows, at, real) {
-    const flags = rows[at + 19],
-      masked = real && (flags & MASKED) !== 0;
-    if (id === 48) return flags & (NO_CAST | OUT_WIDE) || masked;
-    if (id === 54) return flags & (NO_CAST | OUT_NEAR) || masked;
-    if (id === 60) return flags & (NO_CAST | OUT_FAR) || masked;
-    if (id === 59) return flags & (NO_CAST | OUT_WIDE) || !masked;
-    if (id === 62) return flags & (NO_CAST | OUT_NEAR) || !masked;
-    if (id === 63) return flags & (NO_CAST | OUT_FAR) || !masked;
-    if (id >= 75 && id <= 79) return flags & (NO_CAST | SKY_SKIP);
-    if (id === 49 || id === 64) return !(flags & BARE);
-    if (id === 69) return !(flags & HILL);
-    if (id === 70) return !!rows[at + 27];
-    return rows[at + 26] || rows[at + 27] !== (id === 53 || id === 58 ? 1 : id === 81 || id === 82 ? 2 : 0);
+  buildBatches(physical, size) {
+    const n = (size - HEADER) / ROW * 4;
+    const ptr = this.reserve("batches", n * 4);
+    this.batchWords = this.gpu.e.stage_batches(this.output.ptr, size, +physical, ptr, n);
+    if (n && !this.batchWords) throw Error("Invalid scene batches");
   }
-  draw(pass, pipeline, id) {
-    const rows = new Float32Array(
-      this.gpu.e.memory.buffer,
-      this.output.ptr,
-      this.size,
-    );
-    for (let i = HEADER; i < rows.length;) {
-      const start = i,
-        flags = rows[i + 19],
-        key = rows[i + 24],
-        image = rows[i + 25],
-        hidden = rows[i + 26],
-        blend = rows[i + 27];
-      do {
-        i += ROW;
-      } while (
-        i < rows.length &&
-        rows[i + 19] === flags &&
-        rows[i + 24] === key &&
-        rows[i + 25] === image &&
-        rows[i + 26] === hidden &&
-        rows[i + 27] === blend
-      );
-      if (this.skips(id, rows, start, this.physical)) continue;
+  draw(pass, pipeline, id, mask, count) {
+    const runs = new Float32Array(this.gpu.e.memory.buffer, this.batches.ptr, this.batchWords);
+    let end = 0;
+    for (let i = 0; i < runs.length; i += 4) {
+      const start = end;
+      end = runs[i];
+      if (!(runs[i + 1] & mask)) continue;
+      const key = runs[i + 2], image = runs[i + 3];
       const m = this.meshes.get(key);
       if (!m) throw Error("Missing mesh " + key);
-      if (!m.sets.has(image)) m.sets.set(image, []);
-      const sets = m.sets.get(image);
+      let sets = m.sets.get(image);
+      if (!sets) m.sets.set(image, sets = []);
       if (!sets[id]) {
         const entries = [{ binding: 0, resource: { buffer: m.vertices } }];
         // Panels own a single image. Model parts refer to a set of maps.
-        const count = [51, 53, 59, 62, 63, 70, 75, 76, 77, 78, 79].includes(id) ? 3 : id === 57 || id === 58 || id === 81 ? 5 : 1;
         if (count > 1) {
           const names = image < 0 ? this.skins[-image - 1] : [image, FLAT, 0];
           const maps = names?.map((n) => this.maps.get(n));
@@ -320,13 +300,7 @@ export class Scene {
       }
       pass.setBindGroup(1, sets[id]);
       pass.setIndexBuffer(m.indices, "uint32");
-      pass.drawIndexed(
-        m.count,
-        (i - start) / ROW,
-        0,
-        0,
-        (start - HEADER) / ROW,
-      );
+      pass.drawIndexed(m.count, end - start, 0, 0, start);
     }
   }
 }

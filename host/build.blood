@@ -75,7 +75,7 @@ priv fn stamp(dir: str, depth: u64, mut sum: u64) needs { std.sys.Fs } {
     if depth > 6 { return }
     let list = try { std.sys.Fs.list(dir)? } catch { _ => [] }
     for e in list {
-        if e.name.starts_with(".") || e.name == "proposals" { continue }
+        if e.name.starts_with(".") || e.name == "proposals" || e.name == "node_modules" { continue }
         let path = "$dir/${e.name}"
         if e.kind is .Dir { stamp(path, depth + 1, mut sum) } else {
             let ns = try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 }

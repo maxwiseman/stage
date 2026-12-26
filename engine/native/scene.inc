@@ -1,10 +1,8 @@
 // Dynamic resources for the indexed passes in engine/scene.blood.
 // Included in the device adapter to share its queue, encoder and pipelines.
 enum { HEADER = 208, ROW = 48, PART = 48, BUCKETS = 521, FIRST = 48, FLAT = 1<<24 };
-// Row flags in engine/scene.blood. A mapped image uses bits 5 and 6 of its
-// sampler flags for linear data and a mip chain.
-enum { NO_CAST = 1, BARE = 8, MASKED = 64, HILL = 128, OUT_WIDE = 256, OUT_NEAR = 512, OUT_FAR = 1024,
-       SKY_SKIP = 8192, LINEAR = 32, MIPS = 64 };
+// Image flags in tools/gpu/models.py. The low bits hold the sampler.
+enum { LINEAR = 32, MIPS = 64 };
 typedef struct Geometry {
     int32_t key;
     WGPUBuffer vertices, indices;
@@ -28,9 +26,8 @@ struct StageScene {
     MapImage *maps;
     MapSet *skins;
     size_t skin_count;
-    bool physical;
-    float *parts, *data;
-    size_t length, capacity, used;
+    float *parts, *data, *batches;
+    size_t length, capacity, used, batch_words;
     uint64_t draw, revision;
     float *previous[VIEWS];
     size_t allocated[VIEWS];
@@ -252,45 +249,21 @@ fail:
     return NULL;
 }
 
-// Shadow and ground mask passes read positions. Masked shadows also need the
-// base color map, and a physical surface reads all three.
-static unsigned mesh_bindings(unsigned id) {
-    if (id>=75 && id<=79) return 3;
-    if (id==51 || id==53 || id==59 || id==62 || id==63 || id==70) return 3;
-    return id==57 || id==58 || id==81 ? 5 : 1;
-}
-static bool skips(StageScene *s, unsigned id, const float *r) {
-    unsigned flags=r[19];
-    bool masked=s->physical && (flags&MASKED);
-    if (id>=75 && id<=79) return flags&(NO_CAST|SKY_SKIP);
-    switch (id) {
-        case 48: return (flags&(NO_CAST|OUT_WIDE)) || masked;
-        case 54: return (flags&(NO_CAST|OUT_NEAR)) || masked;
-        case 60: return (flags&(NO_CAST|OUT_FAR)) || masked;
-        case 59: return (flags&(NO_CAST|OUT_WIDE)) || !masked;
-        case 62: return (flags&(NO_CAST|OUT_NEAR)) || !masked;
-        case 63: return (flags&(NO_CAST|OUT_FAR)) || !masked;
-        case 49: case 64: return !(flags&BARE);
-        case 69: return !(flags&HILL);
-        case 70: return r[27]; // What is behind the camera still shows in a reflection.
-        default: return r[26] || r[27]!=(id==53 || id==58 ? 1 : id==81 || id==82 ? 2 : 0);
-    }
-}
-
-static bool draw_objects(StageScene *s, WGPURenderPassEncoder pass, Pipeline *p, unsigned id) {
+static bool draw_objects(StageScene *s, WGPURenderPassEncoder pass, Pipeline *p,
+                         unsigned id, unsigned mask, unsigned bindings) {
+    if (id<FIRST || id>=PASSES || bindings>5) return false;
     unsigned slot=id-FIRST;
-    if (id<FIRST || id>=PASSES) return false;
-    for (size_t i=HEADER;i<s->used;) {
-        const float *r=s->data+i;
-        uint32_t first=(i-HEADER)/ROW;
-        i+=ROW;
-        while (i<s->used && s->data[i+19]==r[19] && !memcmp(r+24,s->data+i+24,16)) i+=ROW;
-        if (skips(s,id,r)) continue;
-        Geometry *m=find_mesh(s,r[24]);
+    uint32_t end=0;
+    for (size_t i=0;i<s->batch_words;i+=4) {
+        const float *r=s->batches+i;
+        uint32_t first=end;
+        end=r[0];
+        if (!((unsigned)r[1]&mask)) continue;
+        Geometry *m=find_mesh(s,r[2]);
         if (!m) return false;
-        if (!m->sets[slot] || m->texture!=r[25]) {
-            if (m->texture!=r[25]) forget_sets(m);
-            m->texture=r[25];
+        if (!m->sets[slot] || m->texture!=r[3]) {
+            if (m->texture!=r[3]) forget_sets(m);
+            m->texture=r[3];
             // Panels own a single image. Model parts refer to a set of maps.
             int32_t panel[]={m->texture,FLAT,0};
             const int32_t *maps=m->texture<0 ? s->skins[-m->texture-1].image : panel;
@@ -309,7 +282,7 @@ static bool draw_objects(StageScene *s, WGPURenderPassEncoder pass, Pipeline *p,
             entries[4].textureView=finish->image.view;
             WGPUBindGroupDescriptor d=WGPU_BIND_GROUP_DESCRIPTOR_INIT;
             d.layout=wgpuRenderPipelineGetBindGroupLayout(p->draw,1);
-            d.entryCount=mesh_bindings(id);
+            d.entryCount=bindings;
             d.entries=entries;
             m->sets[slot]=wgpuDeviceCreateBindGroup(s->gpu->device,&d);
             wgpuBindGroupLayoutRelease(d.layout);
@@ -317,53 +290,78 @@ static bool draw_objects(StageScene *s, WGPURenderPassEncoder pass, Pipeline *p,
         }
         wgpuRenderPassEncoderSetBindGroup(pass,1,m->sets[slot],0,NULL);
         wgpuRenderPassEncoderSetIndexBuffer(pass,m->indices,WGPUIndexFormat_Uint32,0,(uint64_t)m->count*4);
-        wgpuRenderPassEncoderDrawIndexed(pass,m->count,(i-HEADER)/ROW-first,0,0,first);
+        wgpuRenderPassEncoderDrawIndexed(pass,m->count,end-first,0,0,first);
     }
     return true;
 }
 
-WGPUTexture stage_scene_draw(StageScene *s, unsigned slot, unsigned w, unsigned h,
-    float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes, const float *glyphs, size_t labels) {
+// Keep the CPU batch list alongside the scene. Only the rows are uploaded.
+static bool reserve_scene(StageScene *s, size_t words) {
+    size_t batches=4*((words-HEADER)/ROW);
+    float *data=realloc(s->data,(words+batches)*sizeof(float));
+    if (!data) return false;
+    s->data=data;
+    s->capacity=words;
+    s->batches=data+words;
+    return true;
+}
+
+static bool prepare_scene(StageScene *s, unsigned slot, const float *words, size_t count,
+                          const uint8_t *text, size_t bytes, const float *glyphs, size_t labels) {
     StageGPU *g=s->gpu;
-    if (slot>=VIEWS || count<SCENE_WORDS) return NULL;
-    keep_labels(s,glyphs,labels);
-    if (!s->capacity) {
-        s->capacity=HEADER+2048*ROW;
-        s->data=malloc(s->capacity*4);
-        if (!s->data) return NULL;
-    }
+    if (!s->capacity && !reserve_scene(s,HEADER+2048*ROW)) return false;
     for (;;) {
         size_t floats = 1+13*((s->capacity-HEADER)/ROW);
         if (s->allocated[slot]<floats) {
             float *prior=calloc(floats,sizeof(float));
-            if (!prior) return NULL;
+            if (!prior) return false;
             free(s->previous[slot]);
             s->previous[slot]=prior;
             s->allocated[slot]=floats;
         }
         s->used=stage_scene(words,count,text,bytes,s->parts,s->length,glyphs,labels,s->previous[slot],floats,s->data,s->capacity);
-        if (!s->used) return NULL;
+        if (!s->used) return false;
         if (s->used<=s->capacity) break;
-        float *data=realloc(s->data,s->used*4);
-        if (!data) return NULL;
-        s->data=data;
-        s->capacity=s->used;
+        if (!reserve_scene(s,s->used)) return false;
     }
     if (s->data[62]) {
         fprintf(stderr,"stage: missing model or part (%g placements)\n",s->data[62]);
-        return NULL;
+        return false;
     }
+    s->batch_words=stage_batches(s->data,s->used,words[56]>=0,s->batches,4*((s->capacity-HEADER)/ROW));
+    if (!s->batch_words && s->used>HEADER) return false;
     if (g->scene_size<s->capacity) {
+        WGPUBuffer buffer=scene_buffer(g,WGPUBufferUsage_Storage,s->capacity*4,NULL);
+        if (!buffer) return false;
         if (g->storage[80]) wgpuBufferRelease(g->storage[80]);
-        g->storage[80]=scene_buffer(g,WGPUBufferUsage_Storage,s->capacity*4,NULL);
-        if (!g->storage[80]) return NULL;
+        g->storage[80]=buffer;
         g->scene_size=s->capacity;
         g->epoch++;
     }
     wgpuQueueWriteBuffer(g->queue,g->storage[80],0,s->data,s->used*4);
-    g->scene=s;
-    s->physical=words[56]>=0;
-    WGPUTexture result=render(g,slot,w,h,quality,density,words,count);
-    g->scene=NULL;
+    return true;
+}
+
+WGPUTexture stage_scene_samples(StageScene *s, unsigned slot, unsigned w, unsigned h,
+    float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes,
+    const float *glyphs, size_t labels, unsigned samples) {
+    if (!samples || slot>=VIEWS || count<SCENE_WORDS) return NULL;
+    keep_labels(s,glyphs,labels);
+    StageGPU *g=s->gpu;
+    WGPUTexture result=NULL;
+    for (unsigned i=0; i<samples; i++) {
+        // The first sample can see motion from the previous picture. The
+        // second sets the previous poses to the current ones for the rest.
+        if (i<2 && !prepare_scene(s,slot,words,count,text,bytes,glyphs,labels)) return NULL;
+        g->scene=s;
+        result=render(g,slot,w,h,quality,density,words,count);
+        g->scene=NULL;
+        if (!result) break;
+    }
     return result;
+}
+
+WGPUTexture stage_scene_draw(StageScene *s, unsigned slot, unsigned w, unsigned h,
+    float quality, float density, const float *words, size_t count, const uint8_t *text, size_t bytes, const float *glyphs, size_t labels) {
+    return stage_scene_samples(s,slot,w,h,quality,density,words,count,text,bytes,glyphs,labels,1);
 }

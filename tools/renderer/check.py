@@ -21,10 +21,12 @@ def swatch():
            + chunk(b"IHDR", struct.pack(">2I5B", 2, 2, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(bytes.fromhex("00 ff0000 00ff00 00 0000ff ffff00")))
            + chunk(b"IEND", b""))
-    positions = struct.pack("<12f", 0.5, 1, 0, 0.5, -1, 0, 2.5, -1, 0, 2.5, 1, 0)
-    uv = struct.pack("<8f", 0, 0, 0, 1, 1, 1, 1, 0)
+    # Interleave positions and normalized UVs. The final UV ends exactly
+    # at the buffer boundary, with no padding before the indices.
+    vertices = b"".join(struct.pack("<3f2H", x,y,0,u,v) for x,y,u,v in [
+        (0.5, 1, 0, 0), (0.5, -1, 0, 65535), (2.5, -1, 65535, 65535), (2.5, 1, 65535, 0)])
     indices = struct.pack("<6H", 0, 1, 2, 0, 2, 3)
-    blob = positions + uv + indices + png
+    blob = vertices + indices + png
     doc = {
         "asset": {"version": "2.0"},
         "scenes": [{"nodes": [0]}],
@@ -34,16 +36,19 @@ def swatch():
         "accessors": [
             {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
              "min": [0.5, -1, 0], "max": [2.5, 1, 0]},
-            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
-            {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"},
+            {"bufferView": 0, "byteOffset": 12, "componentType": 5123, "normalized": True, "count": 4, "type": "VEC2"},
+            {"bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR"},
         ],
         "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1},
                                                 "metallicFactor": 0}}],
         "textures": [{"source": 0, "sampler": 0}],
         "samplers": [{"magFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
-        "images": [{"bufferView": 3, "mimeType": "image/png"}],
-        "bufferViews": [{"buffer": 0, "byteOffset": start, "byteLength": len(part)}
-                        for start, part in [(0, positions), (48, uv), (80, indices), (92, png)]],
+        "images": [{"bufferView": 2, "mimeType": "image/png"}],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": len(vertices), "byteStride": 16},
+            {"buffer": 0, "byteOffset": len(vertices), "byteLength": len(indices)},
+            {"buffer": 0, "byteOffset": len(vertices)+len(indices), "byteLength": len(png)},
+        ],
         "buffers": [{"byteLength": len(blob)}],
     }
     header = json.dumps(doc).encode()

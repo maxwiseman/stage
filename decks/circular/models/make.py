@@ -237,11 +237,6 @@ def move(o, at):
     return o
 
 
-def turn_y(o, a):
-    o.data.transform(Matrix.Rotation(a, 4, "Z"))
-    return o
-
-
 CORAL, TEAL, YELLOW = 0xFF385C, 0x00A699, 0xFFB400
 coral = mat("coral", CORAL, 0.3, coat=1.0)
 teal = mat("teal", TEAL, 0.3, coat=1.0)
@@ -257,7 +252,6 @@ dark = mat("dark", 0x2B2D33, 0.6)
 rubber = mat("rubber", 0x3A3D45, 0.8)
 gold = mat("gold", 0xFFC24A, 0.22, 1.0)
 steel = mat("steel", 0xC9CED6, 0.25, 0.9)
-glass = mat("glass", 0x9ADCF2, 0.06, coat=1.0)
 night = mat("night", 0x274B66, 0.08, coat=1.0)
 leaf = mat("leaf", 0x4DB56A, 0.7)
 leaf2 = mat("leaf light", 0x74CC7C, 0.7)
@@ -265,7 +259,6 @@ ocean = mat("ocean", 0x43B4F0, 0.18, coat=1.0)
 land = mat("land", 0x6CCB6F, 0.6, coat=0.2)
 ice = mat("ice", 0xFFFFFF, 0.5, coat=0.3)
 rock = mat("rock", 0xDDD8D2, 0.8)
-rock2 = mat("rock dark", 0xC2BCB6, 0.85)
 bulb = mat("bulb", 0xFFE3A0, 0.4, glow=1.4)
 
 # ------------------------------------------------------------------------------------------------ Icons
@@ -484,7 +477,6 @@ hull = [(-1.10, 0.30), (-1.16, 0.52), (-1.08, 0.72), (-0.95, 0.80), (0.42, 0.80)
 roof = [(-1.0, 0.74), (-0.86, 1.18), (-0.70, 1.27), (0.05, 1.27), (0.20, 1.20), (0.62, 0.74)]
 parts = [slab(hull, -0.56, 0.56, coral, 0.12, 6), slab(roof, -0.47, 0.47, coral, 0.10, 6)]
 parts += [slab([(-0.72, 0.80), (-0.66, 1.13), (-0.28, 1.13), (-0.28, 0.80)], -0.485, 0.485, night, 0.03, 3), slab([(-0.18, 0.80), (-0.18, 1.13), (0.07, 1.13), (0.34, 0.80)], -0.485, 0.485, night, 0.03, 3)]
-wind = Matrix.Rotation(-math.atan2(0.44, 0.40), 3, "X")
 parts += [box((0, 0.985, 0.435), (0.76, 0.045, 0.46), night, 0.02, 3, Matrix.Rotation(-math.atan2(0.46, 0.42), 3, "X")), box((0, 0.985, -0.935), (0.72, 0.045, 0.36), night, 0.02, 3, Matrix.Rotation(math.atan2(0.44, 0.14), 3, "X"))]
 for k in (1, -1):
     parts += [ball((k * 0.36, 0.56, 1.12), (0.10, 0.10, 0.06), bulb, 24, 14), box((k * 0.40, 0.58, -1.13), (0.16, 0.12, 0.06), yellow, 0.025), box((k * 0.60, 0.84, 0.30), (0.13, 0.10, 0.06), coral, 0.03)]

@@ -38,8 +38,6 @@ export class StageGPU {
     });
     this.histories = [];
     this.index = 0;
-    this.lastView = new Float32Array();
-    this.lastText = new Uint8Array();
     this.sameFrames = 0;
     this.samples = [];
     this.gaps = [];
@@ -122,18 +120,19 @@ export class StageGPU {
   }
   // Each simultaneous view has independent samples and history textures.
   remember(u) {
-    const h = this.history = this.histories[this.index] ??= {images: [], current: 0};
+    const h = this.history = this.histories[this.index] ??= {
+      images: [], current: 0, uniforms: new Float32Array(2 * UNIFORMS),
+    };
     const now = performance.now()/1000;
     const previous = new Float32Array(this.e.memory.buffer, this.input, UNIFORMS);
-    if (h.last) previous.set(h.last);
-    this.e.stage_history(this.output, UNIFORMS, this.input, h.last ? UNIFORMS : 0, now-(h.drawn ?? 0));
+    if (h.drawn !== undefined) previous.set(h.uniforms.subarray(0, UNIFORMS));
+    this.e.stage_history(this.output, UNIFORMS, this.input, h.drawn !== undefined ? UNIFORMS : 0, now-(h.drawn ?? 0));
     h.drawn = now;
-    this.device.queue.writeBuffer(this.resources[0].buffer, 0, u, 0, UNIFORMS);
-    this.device.queue.writeBuffer(this.resources[0].buffer, UNIFORMS*4, u[41] ? previous : u, 0, UNIFORMS);
-    h.last = u.slice(0,UNIFORMS);
+    const current = u.subarray(0, UNIFORMS);
+    h.uniforms.set(current);
+    h.uniforms.set(u[41] ? previous : current, UNIFORMS);
+    this.device.queue.writeBuffer(this.resources[0].buffer, 0, h.uniforms);
     h.current ^= 1;
-    this.resources[BEFORE] = h.images[h.current ^ 1]?.view;
-    this.resources[AFTER] = h.images[h.current]?.view;
   }
   target(i, fmt, width, height) {
     if (i === AFTER) {
@@ -173,7 +172,7 @@ export class StageGPU {
     if (!this.passes.has(id)) {
       const module = this.shader, layout = "auto";
       const over = {srcFactor: "one", dstFactor: "one-minus-src-alpha"};
-      const color = !compute && {
+      const color = !compute && target && {
         format: target === OUTPUT ? this.format : this.textures[target].format,
         blend: translucent ? {color:over,alpha:over} : undefined,
       };
@@ -181,7 +180,7 @@ export class StageGPU {
         layout, compute: {module, entryPoint: "cs" + id},
       }) : this.device.createRenderPipeline({
         layout, vertex: {module, entryPoint: "vs" + id},
-        fragment: {module, entryPoint: "fs" + id, targets: motion ? [color,color] : [color]},
+        fragment: {module, entryPoint: "fs" + id, targets: motion ? [color,color] : color ? [color] : []},
         depthStencil: depth ? {
           format: "depth32float", depthWriteEnabled: !translucent, depthCompare: "less-equal",
         } : undefined,
@@ -259,12 +258,22 @@ export class StageGPU {
       const count = compute ? 0 : a[i++], instances = compute ? 0 : a[i++], n = a[i++];
       const motion = dst === 5 && length > 1;
       const pipeline = this.pipeline(id, compute, dst, depth, y & 16, motion);
-      const swaps = a.subarray(i,i+n).some(b => b === BEFORE || b === AFTER);
-      if (swaps || !this.bind.has(id)) {
+      // A shader's layout is fixed. Keep both history orientations and
+      // check the actual view on a resize or a switch between cameras.
+      let cache = this.bind.get(id);
+      if (!cache) {
+        const swaps = a.subarray(i,i+n).some(b => b === BEFORE || b === AFTER);
+        this.bind.set(id, cache = {swaps, groups: []});
+      }
+      const side = cache.swaps ? this.history.current : 0;
+      const view = cache.swaps ? resources[AFTER] : compute ? resources[dst] : null;
+      let binding = cache.groups[side];
+      if (!binding || binding.view !== view) {
         const entries = Array.from(a.subarray(i,i+n), binding => ({
           binding, resource: resources[binding === 2 ? dst : binding],
         }));
-        this.bind.set(id, device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries}));
+        const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries});
+        binding = cache.groups[side] = {view, group};
       }
       i += n;
       const loadOp = y & 1 ? "load" : "clear";
@@ -278,7 +287,7 @@ export class StageGPU {
       }
       pass ??= compute ? encoder.beginComputePass({ timestampWrites }) : encoder.beginRenderPass({
         timestampWrites,
-        colorAttachments: [{
+        colorAttachments: !dst ? [] : [{
           view: resources[dst], loadOp, storeOp: "store", clearValue: [0,0,0,y & 2 ? 0 : 1],
         }, ...(motion ? [{view:resources[86], loadOp, storeOp:"store", clearValue:[0,0,0,1]}] : [])],
         depthStencilAttachment: depth ? {
@@ -286,9 +295,9 @@ export class StageGPU {
         } : undefined,
       });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0, this.bind.get(id));
+      pass.setBindGroup(0, binding.group);
       if (compute) pass.dispatchWorkgroups(x, y);
-      else if (y & 32) this.scene.draw(pass,pipeline,id);
+      else if (y & 32) this.scene.draw(pass,pipeline,id,count,instances);
       else if (y & 8) {
         const {buffer} = resources[count];
         pass.setIndexBuffer(buffer, "uint32");
@@ -368,7 +377,7 @@ export class StageGPU {
     }
     return this.frames++ % 5 === 0 && !this.sample;
   }
-  view(stream, a, text, scale, cacheable) {
+  view(a, text, scale, cacheable) {
     const auto = a[52] < 0;
     const size = n => Math.min(8192, Math.max(1, Math.round(n*scale)));
     const w = size(a[2]), h = size(a[3]);
@@ -381,26 +390,22 @@ export class StageGPU {
     const width = size(a[2]), height = size(a[3]);
     // The drawing buffer only persists when presented directly. Layer
     // content can change without changing the panel's placement command.
-    if (!cacheable || this.canvas.width !== width || this.canvas.height !== height ||
-        this.lastQuality !== quality || this.lastScale !== density) this.sameFrames = 0;
-    if (cacheable) {
-      if (a.length !== this.lastView.length || text.length !== this.lastText.length ||
-          !a.every((v,i) => v === this.lastView[i]) || !text.every((v,i) => v === this.lastText[i])) {
-        this.lastView = a.slice();
-        this.lastText = text.slice();
-        this.sameFrames = 0;
-      }
-      if (this.sameFrames >= 64) {
-        this.automatic = undefined;
-        this.index++;
-        return;
-      }
-      this.sameFrames++;
+    if (!cacheable || !this.sameFrames || this.canvas.width !== width || this.canvas.height !== height ||
+        this.lastQuality !== quality || this.lastScale !== density ||
+        !this.scene.matches(a, text)) this.sameFrames = 0;
+    if (this.sameFrames >= 64) {
+      this.automatic = undefined;
+      this.index++;
+      return;
     }
+    // The first repeat refreshes the previous object poses. Subsequent
+    // samples only change the camera uniforms and temporal history.
+    const stream = this.sameFrames >= 2 ? this.scene.stream.ptr : this.scene.prepare(a, text);
     this.lastQuality = quality;
     this.lastScale = density;
     const start = measure ? performance.now() : 0;
     this.render(width,height,quality,density/outputScale,stream,a.length,measure);
+    if (cacheable) this.sameFrames++;
     this.index++;
     if (measure) {
       // A late answer belongs to the old window, even after a resize.

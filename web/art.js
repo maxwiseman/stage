@@ -259,7 +259,7 @@ export function renderer(show) {
           stream.set(row, at);
           stream.set([0, 10], at + 17);
         }
-        scene.paint(stream, text, scale, direct, panels.size > 0);
+        gpu.view(stream, text, scale, direct && !panels.size);
         if (direct) continue;
         c.save();
         rounded(c, ...a.subarray(0, 5));

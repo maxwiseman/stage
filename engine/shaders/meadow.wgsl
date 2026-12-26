@@ -144,10 +144,7 @@ fn meadowBlade(i:u32, j:u32, segments:u32, inner:f32, outer:f32, baseWidth:f32, 
     let corner = i%3u;
     var level = tri/2u;
     var right = false;
-    if tri==segments*2u {
-        right = corner==1u;
-        if corner==2u {level += 1u;}
-    } else if (tri&1u)==0u {
+    if (tri&1u)==0u {
         right = corner==1u;
         if corner==2u {level += 1u;}
     } else {
