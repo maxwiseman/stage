@@ -1,0 +1,83 @@
+/// Atoms and the few molecules this deck needs.
+namespace reactions
+
+const H: u32 = 0
+const C: u32 = 1
+const N: u32 = 2
+const O: u32 = 3
+const H2: u32 = 0
+const O2: u32 = 1
+const WATER: u32 = 2
+const METHANE: u32 = 3
+const DIOXIDE: u32 = 4
+const N2: u32 = 5
+const AMMONIA: u32 = 6
+const PROPANE: u32 = 7
+const PEROXIDE: u32 = 8
+
+@derive(Copy)
+pub struct Atom { pub el: u32, pub at: math.Vec3 }
+
+fn letter_of(el: u32) -> str { match el { 0 => "H", 1 => "C", 2 => "N", _ => "O" } }
+/// How many times heavier than hydrogen, to the nearest whole number.
+fn weight_of(el: u32) -> f32 { match el { 0 => 1.0, 1 => 12.0, 2 => 14.0, _ => 16.0 } }
+fn size_of(el: u32) -> f32 { match el { 0 => 0.64, 1 => 1.0, 2 => 0.96, _ => 0.93 } }
+fn paint_of(el: u32) -> stage.Color { match el { 0 => WHITE, 1 => CHAR, 2 => BLUE, _ => RED } }
+fn formula(kind: u32) -> str {
+    match kind { 0 => "H₂", 1 => "O₂", 2 => "H₂O", 3 => "CH₄", 4 => "CO₂", 5 => "N₂", 6 => "NH₃", 7 => "C₃H₈", _ => "H₂O₂" }
+}
+/// Where the atoms sit, with angles as they are measured in the real molecules.
+fn atoms(kind: u32) -> Vec<Atom> {
+    match kind {
+        0 => [a(H, -0.50, 0.0, 0.0), a(H, 0.50, 0.0, 0.0)]
+        1 => [a(O, -0.72, 0.0, 0.0), a(O, 0.72, 0.0, 0.0)]
+        // 104.5 degrees between the two hydrogens.
+        2 => [a(O, 0.0, 0.0, 0.0), a(H, -0.965, -0.747, 0.0), a(H, 0.965, -0.747, 0.0)]
+        3 => [a(C, 0.0, 0.0, 0.0), a(H, 0.0, 1.28, 0.0), a(H, 0.0, -0.427, 1.207), a(H, 1.045, -0.427, -0.603), a(H, -1.045, -0.427, -0.603)]
+        4 => [a(C, 0.0, 0.0, 0.0), a(O, -1.48, 0.0, 0.0), a(O, 1.48, 0.0, 0.0)]
+        5 => [a(N, -0.66, 0.0, 0.0), a(N, 0.66, 0.0, 0.0)]
+        6 => [a(N, 0.0, 0.0, 0.0), a(H, 0.0, -0.46, 1.13), a(H, 0.98, -0.46, -0.565), a(H, -0.98, -0.46, -0.565)]
+        7 => [
+            a(C, -1.32, -0.3, 0.0), a(C, 0.0, 0.55, 0.0), a(C, 1.32, -0.3, 0.0)
+            a(H, 0.0, 1.28, 1.0), a(H, 0.0, 1.28, -1.0)
+            a(H, -2.42, 0.25, 0.0), a(H, -1.57, -1.1, 0.93), a(H, -1.57, -1.1, -0.93)
+            a(H, 2.42, 0.25, 0.0), a(H, 1.57, -1.1, 0.93), a(H, 1.57, -1.1, -0.93)
+        ]
+        _ => [a(O, -0.72, 0.0, 0.0), a(O, 0.72, 0.0, 0.0), a(H, -0.90, 0.67, 0.98), a(H, 0.90, 0.67, -0.98)]
+    }
+}
+priv fn a(el: u32, x: f32, y: f32, z: f32) -> Atom { Atom { el, at: stage.v3(x, y, z) } }
+fn count_of(kind: u32, el: u32) -> u32 {
+    let n: u32 = 0
+    for x in atoms(kind) { if x.el == el { n += 1 } }
+    n
+}
+fn mass_of(kind: u32) -> f32 {
+    let sum: f32 = 0.0
+    for x in atoms(kind) { sum += weight_of(x.el) }
+    sum
+}
+/// Half its width, and how far down it reaches from its middle.
+fn half_width(kind: u32) -> f32 {
+    let w: f32 = 0.0
+    for x in atoms(kind) { w = std.f32.max(w, std.f32.abs(x.at.x) + size_of(x.el)) }
+    w
+}
+fn depth_below(kind: u32) -> f32 {
+    let d: f32 = 0.0
+    for x in atoms(kind) { d = std.f32.max(d, size_of(x.el) - x.at.y) }
+    d
+}
+/// The balls are pressed together, as clay is, so there are no sticks.
+fn molecule(s: Props, mut sp: stage.Space, kind: u32, seed: u32, fine: bool = false) {
+    let k = seed * 7
+    for x in atoms(kind) {
+        lump(s, mut sp, x.at, size_of(x.el), paint_of(x.el), k, fine)
+        k += 1
+    }
+}
+
+test "molecules have the right atoms and masses" {
+    assert mass_of(H2) == 2.0 && mass_of(O2) == 32.0 && mass_of(WATER) == 18.0
+    assert mass_of(PROPANE) == 44.0 && count_of(PROPANE, H) == 8 && mass_of(AMMONIA) == 17.0
+}

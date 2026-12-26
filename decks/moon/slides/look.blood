@@ -1,0 +1,20 @@
+/// The model that explains everything: the Moon from above, and the same Moon from here.
+namespace moon
+
+fn look_slide() -> stage.Slide<State> {
+    stage.Slide { key: "look", title: "What do we see from here?", draw: look, notes: """
+        The yellow line marks the half of the Moon that faces Earth. That is the half we see. Compare it with the half that is lit.
+
+        Drag slowly from the Sun's side all the way round. New Moon: the lit half faces away from us. Full Moon: we see all of it. At the quarters we see half of the lit half.
+
+        If you have a lamp and a ball, do it for real now. Hold the ball at arm's length, turn around, and keep the lamp still.
+        """ }
+}
+priv fn look(mut s: State, mut g: stage.Gfx) {
+    drag_moon(mut s, g)
+    title(mut g, "What do we\nsee from here?")
+    copy(mut g, LEFT, 336.0, "Drag the Moon.", CREAM, 40.0)
+    label(mut g, s.view.face_x, 906.0, name(s.phase))
+    copy(mut g, 540.0, 660.0, "The Moon\nin our sky", CREAM.fade(0.85), 34.0, 260.0)
+    hint(s, mut g)
+}

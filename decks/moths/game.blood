@@ -1,0 +1,209 @@
+/// The hunt that slides 2 and 3 share. Every moth carries two copies of one gene, and dark is dominant.
+namespace moths
+
+@derive(Copy) @repr(C)
+pub struct Moth { pub x: f32 = 0.0, pub y: f32 = 0.0, pub genes: u32 = 0, pub alive: bool = true, pub gone: f32 = 0.0 }
+/// `stage` is 0 before a hunt, 1 during it and 2 after it.
+@derive(Copy) @repr(C)
+pub struct Hunt {
+    pub moths: [Moth; 24] = [Moth {}; 24]
+    pub stage: u32 = 0
+    pub left: f32 = 0.0
+    pub age: f32 = 0.0
+    pub generation: u32 = 0
+    pub history: [f32; 8] = [0.0; 8]
+    pub peck: f32 = 0.0
+}
+const HUNT_TIME: f32 = 12.0
+fn Moth.dark(m: Moth) -> bool { m.genes > 0 }
+
+/// Moths land anywhere. Where they sit has nothing to do with their color.
+priv fn land(mut h: Hunt, mut dice: u32) {
+    for i in 0..24 {
+        let k = i.to_f32()
+        let col = std.f32.rem_euclid(k, 6.0)
+        let row = std.f32.floor(k / 6.0)
+        h.moths[i].x = std.f32.floor(24.0 + col * 37.0 + (roll(mut dice) - 0.5) * 20.0)
+        h.moths[i].y = std.f32.floor(42.0 + row * 36.0 + (roll(mut dice) - 0.5) * 20.0)
+        h.moths[i].alive = true
+        h.moths[i].gone = 0.0
+    }
+}
+fn first_moths(mut dice: u32) -> Hunt {
+    let h = Hunt {}
+    for i in 0..24 { h.moths[i].genes = if i % 6 == 4 { 1 } else { 0 } }
+    shuffle(mut h, mut dice)
+    land(mut h, mut dice)
+    h.history[0] = h.share()
+    h
+}
+priv fn shuffle(mut h: Hunt, mut dice: u32) {
+    for i in 0..23 {
+        let j = i + (roll(mut dice) * (24 - i).to_f32()).to_u64()
+        let keep = h.moths[i].genes
+        h.moths[i].genes = h.moths[j].genes
+        h.moths[j].genes = keep
+    }
+}
+/// What part of the living moths is dark.
+fn Hunt.share(h: Hunt) -> f32 {
+    let (pale, dark) = h.living()
+    if pale + dark == 0 { 0.0 } else { dark.to_f32() / (pale + dark).to_f32() }
+}
+fn Hunt.living(h: Hunt) -> (u32, u32) {
+    let pale: u32 = 0
+    let dark: u32 = 0
+    for m in h.moths { if m.alive { if m.dark() { dark += 1 } else { pale += 1 } } }
+    (pale, dark)
+}
+/// Survivors pair up at random. Each parent hands down one of its two copies.
+fn breed(mut h: Hunt, mut dice: u32) {
+    let parents: Vec<u32> = []
+    for m in h.moths { if m.alive { parents.push(m.genes) } }
+    if parents.len() == 0 { return }
+    for i in 0..24 {
+        let genes: u32 = 0
+        for _ in 0..2 {
+            let p = parents[(roll(mut dice) * parents.len().to_f32()).to_u64()]
+            if roll(mut dice) * 2.0 < p.to_f32() { genes += 1 }
+        }
+        h.moths[i].genes = genes
+    }
+    land(mut h, mut dice)
+    h.generation += 1
+    if h.generation < 8 { h.history[h.generation.to_u64()] = h.share() } else {
+        for i in 0..7 { h.history[i] = h.history[i + 1] }
+        h.history[7] = h.share()
+    }
+    h.stage = 0
+    h.age = 0.0
+}
+
+fn play_hunt(mut s: State, mut g: stage.Gfx) {
+    let q = grid(g)
+    // The layer has its own transform, so the pointer is read from the canvas.
+    let at = pointer(g, q)
+    let h = s.hunt
+    h.age += g.dt
+    h.peck = std.f32.max(h.peck - g.dt, 0.0)
+    if g.in.preview() { h = posed(s) }
+    if h.stage == 1 {
+        h.left -= g.dt
+        if g.in.pressed != 0 {
+            h.peck = 0.16
+            let best: f32 = 12.0
+            let hit: u64 = 24
+            for i in 0..24 {
+                let m = h.moths[i]
+                let d = std.f32.hypot(m.x - at.x, (m.y - at.y) * 1.2)
+                if m.alive && d < best {
+                    best = d
+                    hit = i
+                }
+            }
+            if hit < 24 { h.moths[hit].alive = false }
+        }
+        let (pale, dark) = h.living()
+        if h.left <= 0.0 || pale + dark <= 6 {
+            h.stage = 2
+            h.age = 0.0
+            h.left = 0.0
+        }
+    }
+    let (pale, dark) = h.living()
+    for i in 0..24 {
+        let m = h.moths[i]
+        if m.alive {
+            // They flutter down one after another, then sit still. That is all the hiding they do.
+            let wait = i.to_f32() * 0.03
+            let u = if h.stage == 0 { stage.span(h.age, wait, 0.5) } else { 1.0 }
+            if u <= 0.0 { continue }
+            if u < 1.0 { sprite(mut g, FLY, m.x + (1.0 - u) * 26.0, m.y - (1.0 - u) * 46.0, m.dark()) } else {
+                sprite(mut g, REST, m.x, m.y, m.dark())
+                if h.stage == 2 && std.f32.rem_euclid(h.age, 0.7) < 0.42 { ring(mut g, m.x, m.y, if m.dark() { RED } else { SKY }) }
+            }
+        } else {
+            h.moths[i].gone += g.dt
+            if m.gone < 0.3 { sprite(mut g, PUFF, m.x, m.y - m.gone * 20.0, false, 1.0 + std.f32.floor(m.gone * 7.0)) }
+        }
+    }
+    g.rect(stage.rect(0.0 - q.left, 0.0 - q.top, q.cols, q.top + 17.0), fill: BLACK)
+    say(mut g, 8.0, 5.0, "GENERATION ${h.generation + 1}", WHITE)
+    if h.stage == 1 { say(mut g, 160.0, 5.0, "TIME ${std.f32.ceil(h.left).to_u32()}", if h.left < 4.0 { RED } else { GOLD }, 1.0, 1.0) }
+    chart(mut g, q, h)
+    if h.stage == 0 && h.age > 1.4 && h.generation == 0 {
+        dialog(mut g, 26.0, 74.0, 180.0, 44.0)
+        say(mut g, 116.0, 83.0, "YOU ARE THE BIRD.\nCLICK MOTHS TO EAT THEM.\nBE QUICK!", WHITE, 1.0, 1.0)
+    }
+    if h.stage == 2 && h.age > 1.6 {
+        dialog(mut g, 22.0, 76.0, 188.0, 34.0)
+        say(mut g, 116.0, 84.0, "$pale PALE AND $dark DARK SURVIVED.\nTHEY WILL BE THE PARENTS.", WHITE, 1.0, 1.0)
+    }
+    if h.stage == 1 && !g.in.preview() {
+        let dive: f32 = if h.peck > 0.08 { 3.0 } else { 0.0 }
+        sprite(mut g, BIRD, at.x + 8.0 - dive, at.y + 2.0 + dive)
+    }
+    s.hunt = h
+}
+priv fn ring(mut g: stage.Gfx, x: f32, y: f32, c: stage.Color) {
+    for side in [-1.0f32, 1.0] {
+        g.rect(stage.rect(x + side * 10.0 - 0.5, y - 8.0, 1.0, 4.0), fill: c)
+        g.rect(stage.rect(x + side * 10.0 - 0.5, y + 4.0, 1.0, 4.0), fill: c)
+        g.rect(stage.rect(x + side * 8.0 - 2.0, y - 8.0, 4.0, 1.0), fill: c)
+        g.rect(stage.rect(x + side * 8.0 - 2.0, y + 7.0, 4.0, 1.0), fill: c)
+    }
+}
+/// The record: one column for each generation, dark moths at the bottom.
+priv fn chart(mut g: stage.Gfx, q: Grid, h: Hunt) {
+    let x: f32 = 238.0
+    g.rect(stage.rect(x, 0.0 - q.top, q.cols, q.rows + 1.0), fill: BLACK)
+    say(mut g, x + 40.0, 5.0, "DARK MOTHS", WHITE, 1.0, 1.0)
+    let n = std.num.min(h.generation + 1, 8)
+    let top: f32 = 22.0
+    let tall: f32 = 104.0
+    for i in 0..8u32 {
+        let at = x + 7.0 + i.to_f32() * 8.5
+        g.rect(stage.rect(std.f32.floor(at), top, 7.0, tall), fill: if i < n { PALE } else { SLATE })
+        if i < n {
+            let part = std.f32.round(h.history[i.to_u64()] * tall)
+            g.rect(stage.rect(std.f32.floor(at), top + tall - part, 7.0, part), fill: DARK)
+            g.rect(stage.rect(std.f32.floor(at), top + tall - part, 7.0, 1.0), fill: RED)
+        }
+    }
+    let share = (std.f32.round(h.history[(n - 1).to_u64()] * 100.0)).to_u32()
+    say(mut g, x + 40.0, 131.0, "$share%", RED, 2.0, 1.0)
+}
+fn hunt_ui(mut s: State, mut g: stage.Gfx) {
+    let r = stage.rect(1452.0, 900.0, 440.0, 96.0)
+    if s.hunt.stage == 0 {
+        if g.main_button("hunt", r, "Hunt", symbol: "play.fill", tint: RED) {
+            s.hunt.stage = 1
+            s.hunt.left = HUNT_TIME
+        }
+    } else if s.hunt.stage == 2 {
+        if g.main_button("breed", r, "Next generation", symbol: "arrow.right", tint: RED) { breed(mut s.hunt, mut s.dice) }
+    }
+}
+/// A thumbnail shows a hunt under way, after a few generations.
+priv fn posed(s: State) -> Hunt {
+    let dice: u32 = 77
+    let h = first_moths(mut dice)
+    let sooty = s.soot > 0.5
+    h.stage = 1
+    h.left = 8.0
+    h.generation = 5
+    let up = [0.17f32, 0.29, 0.46, 0.62, 0.79, 0.88]
+    for i in 0..6 { h.history[i] = if sooty { up[i] } else { 0.17 / (i + 1).to_f32() } }
+    h
+}
+
+test "young moths only carry copies that the survivors had" {
+    let dice: u32 = 5
+    let h = first_moths(mut dice)
+    for i in 0..24 { if h.moths[i].dark() { h.moths[i].alive = false } }
+    breed(mut h, mut dice)
+    assert h.share() == 0.0 && h.generation == 1
+    for i in 0..24 { h.moths[i].genes = 2 }
+    breed(mut h, mut dice)
+    assert h.share() == 1.0
+}

@@ -410,6 +410,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
                 double start = a[8]-M_PI_2;
                 color(cr, a+10);
                 cairo_set_line_width(cr, h);
+                cairo_new_path(cr); // Text leaves a current point, which an arc would join with a line.
                 cairo_arc(cr, 0, 0, MAX(0,w-h/2), start, start + a[9]);
                 cairo_stroke(cr);
             }

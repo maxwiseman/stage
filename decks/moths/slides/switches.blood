@@ -1,0 +1,108 @@
+/// Take evolution apart: it needs all three parts, and it stops if any one is missing.
+namespace moths
+
+fn switches_slide() -> stage.Slide<State> {
+    stage.Slide { key: "switches", title: "Three parts, all needed", draw: switches, ui: .Some(switches_ui), notes: """
+        The bark is black with soot, and one moth in ten is dark. First run it with all three switches on.
+
+        Then turn one off and predict before you press Run. No variation: nothing to pick from. No inheritance: survivors, but their young are a fresh mix every time. No selection: only chance, so the line wanders.
+
+        Colored lines from earlier runs stay up to compare. Ask for the same three parts in another case, such as bacteria and antibiotics.
+        """ }
+}
+const RUN: u32 = 60
+priv fn kind_of(p: Pop) -> u32 { (if p.vary { 1u32 } else { 0u32 }) + (if p.inherit { 2u32 } else { 0u32 }) + (if p.select { 4u32 } else { 0u32 }) }
+priv fn paint_of(kind: u32) -> stage.Color { match kind { 7 => GREEN, 6 => GOLD, 5 => SKY, 3 => RED, _ => GREY } }
+priv fn switches(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "switches") {
+        s.pop = found(0.1, 1.0)
+        s.traces = [Trace {}; 4]
+    }
+    if g.in.preview() {
+        for j in 0..4 {
+            let p = found(0.1, 1.0, j != 1)
+            p.inherit = j != 2
+            p.select = j != 3
+            for _ in 0..RUN { p.next(1.0, 0.0, 0.1, mut s.dice) }
+            s.traces[j] = Trace { count: p.count, kind: kind_of(p), dark: p.dark }
+        }
+    }
+    let p = s.pop
+    if p.running {
+        p.clock += g.dt
+        if p.clock > 0.07 {
+            p.clock -= 0.07
+            p.next(1.0, 0.0, 0.1, mut s.dice)
+            if p.total >= RUN {
+                p.running = false
+                keep(mut s, p)
+            }
+        }
+    }
+    s.pop = p
+    say(mut g, 14.0, 12.0, "WHAT DOES IT TAKE?", WHITE, 2.0)
+    let names = ["VARIATION", "INHERITANCE", "SELECTION"]
+    let means = ["MOTHS DIFFER", "YOUNG TAKE AFTER\nTHEIR PARENTS", "BIRDS SPOT SOME\nMORE EASILY"]
+    for i in 0..3 {
+        let y = 40.0 + i.to_f32() * 36.0
+        let on = if i == 0 { p.vary } else if i == 1 { p.inherit } else { p.select }
+        say(mut g, 42.0, y, names[i], if on { GREEN } else { RED })
+        say(mut g, 42.0, y + 10.0, means[i], GREY)
+    }
+    let x: f32 = 160.0
+    let y: f32 = 46.0
+    let h: f32 = 84.0
+    g.rect(stage.rect(x, y, 144.0, h), fill: SLATE)
+    for k in 1..4u32 { g.rect(stage.rect(x, y + h * k.to_f32() * 0.25, 144.0, 1.0), fill: BLACK) }
+    say(mut g, x, y - 11.0, "DARK MOTHS", GREY)
+    say(mut g, x + 144.0, y - 11.0, "100%", GREY, 1.0, 2.0)
+    say(mut g, x, y + h + 5.0, "60 GENERATIONS", GREY)
+    for t in s.traces { if t.count > 0 { curve(mut g, x, y, h, t.dark, t.count, paint_of(t.kind)) } }
+    if !g.in.preview() && (p.running || p.count > 1) { curve(mut g, x, y, h, p.dark, p.count, paint_of(kind_of(p))) }
+    let result = if p.running || p.total < RUN { "" } else {
+        match kind_of(p) {
+            7 => "ALL THREE PARTS:\nDARK MOTHS TAKE OVER."
+            6 => "ALL MOTHS ARE PALE.\nNOTHING TO PICK FROM."
+            5 => "SURVIVORS CANNOT PASS\nTHEIR COLOR ON."
+            3 => "ONLY CHANCE IS LEFT.\nTHE LINE WANDERS."
+            _ => "TWO PARTS OR MORE ARE\nMISSING."
+        }
+    }
+    say(mut g, 160.0, 150.0, result, paint_of(kind_of(p)), 1.0, 0.0)
+}
+/// The newest run replaces an older one with the same switches.
+priv fn keep(mut s: State, p: Pop) {
+    let t = Trace { count: p.count, kind: kind_of(p), dark: p.dark }
+    let at: u64 = 4
+    for i in 0..4 { if s.traces[i].count > 0 && s.traces[i].kind == t.kind { at = i } }
+    if at == 4 { for i in 0..4 { if at == 4 && s.traces[i].count == 0 { at = i } } }
+    if at == 4 {
+        for i in 0..3 { s.traces[i] = s.traces[i + 1] }
+        at = 3
+    }
+    s.traces[at] = t
+}
+priv fn curve(mut g: stage.Gfx, x: f32, y: f32, h: f32, v: [f32; 96], count: u32, c: stage.Color) {
+    let last = std.f32.round((1.0 - v[0]) * (h - 2.0))
+    for i in 0..count.to_u64() {
+        let at = std.f32.round((1.0 - v[i]) * (h - 2.0))
+        let top = std.f32.min(at, last)
+        let px = x + std.f32.floor(i.to_f32() * 144.0 / 61.0)
+        g.rect(stage.rect(px, y + top, 3.0, std.f32.abs(at - last) + 2.0), fill: c)
+        last = at
+    }
+}
+priv fn switches_ui(mut s: State, mut g: stage.Gfx) {
+    let before = kind_of(s.pop)
+    s.pop.vary = g.toggle("vary", stage.rect(84.0, 240.0, 140.0, 80.0), s.pop.vary, "Variation")
+    s.pop.inherit = g.toggle("inherit", stage.rect(84.0, 456.0, 140.0, 80.0), s.pop.inherit, "Inheritance")
+    s.pop.select = g.toggle("select", stage.rect(84.0, 672.0, 140.0, 80.0), s.pop.select, "Selection")
+    let run = g.main_button("run", stage.rect(84.0, 916.0, 340.0, 96.0), "Run", symbol: "play.fill", tint: RED)
+    if run || kind_of(s.pop) != before {
+        let set = s.pop
+        s.pop = found(0.1, 1.0, set.vary)
+        s.pop.inherit = set.inherit
+        s.pop.select = set.select
+        s.pop.running = run
+    }
+}

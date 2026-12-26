@@ -1,0 +1,65 @@
+namespace moths
+
+fn years_slide() -> stage.Slide<State> {
+    stage.Slide { key: "years", title: "A hundred years of soot", draw: years, ui: .Some(years_ui), notes: """
+        240 moths, one generation a year. The red line is the soot and the dark part of the graph is the share of dark moths.
+
+        Ask someone to turn the soot up. The moths do not follow at once. Why the delay? At first there are hardly any dark ones to have young.
+
+        Now clean the air. Pale moths come back, slowly at the end, because pale copies hide inside dark moths. Ask: is one color better? Only for a certain tree.
+
+        In this model a moth that stands out is 35% less likely to live long enough to breed, and one copy in 500 mutates by accident.
+        """ }
+}
+priv fn years(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "years") {
+        s.pop = found(0.04, 0.0)
+        s.pop.running = true
+        s.soot = 0.0
+    }
+    if g.in.preview() && s.pop.count < 60 {
+        s.pop = found(0.04, 0.0)
+        for i in 0..80 { s.pop.next(if i > 10 && i < 48 { 1.0 } else { 0.0 }, 0.002, 0.04, mut s.dice) }
+    }
+    let p = s.pop
+    if p.running {
+        p.clock += g.dt
+        if p.clock > 0.2 {
+            p.clock -= 0.2
+            p.next(s.soot, 0.002, 0.04, mut s.dice)
+        }
+    }
+    s.pop = p
+    s.scenery = 1.0
+    let q = grid(g)
+    g.rect(stage.rect(0.0 - q.left, 0.0 - q.top, q.cols, q.top + 18.0), fill: BLACK)
+    say(mut g, 10.0, 6.0, "CHANGE THE AIR. WATCH THE MOTHS.", WHITE)
+    say(mut g, 310.0, 6.0, "YEAR ${1800 + p.total}", GOLD, 1.0, 2.0)
+    crowd(mut g, p, 10.0, 22.0)
+    g.rect(stage.rect(0.0 - q.left, 90.0, q.cols, 100.0 + q.top), fill: BLACK)
+    record(mut g, 14.0, 96.0, 48.0, p)
+    say(mut g, 214.0, 98.0, "DARK MOTHS", GREY)
+    say(mut g, 214.0, 110.0, "${(std.f32.round(p.share() * 100.0)).to_u32()}%", WHITE, 2.0)
+    g.rect(stage.rect(214.0, 134.0, 7.0, 2.0), fill: RED)
+    say(mut g, 226.0, 131.0, "SOOT", RED)
+}
+/// The last 96 generations, two pixels each.
+priv fn record(mut g: stage.Gfx, x: f32, y: f32, h: f32, p: Pop) {
+    g.rect(stage.rect(x, y, 192.0, h), fill: SLATE)
+    for i in 0..p.count.to_u64() {
+        let at = x + i.to_f32() * 2.0
+        let part = std.f32.round(p.dark[i] * h)
+        g.rect(stage.rect(at, y, 2.0, h), fill: PALE)
+        g.rect(stage.rect(at, y + h - part, 2.0, part), fill: DARK)
+        g.rect(stage.rect(at, y + std.f32.round((1.0 - p.air[i]) * (h - 2.0)), 2.0, 2.0), fill: RED)
+    }
+}
+priv fn years_ui(mut s: State, mut g: stage.Gfx) {
+    g.glass("soot-panel", stage.rect(84.0, 882.0, 1160.0, 120.0), radius: 40.0) { mut g =>
+        g.text(124.0, 942.0, "Clean air", size: 34.0, weight: 650.0, color: stage.WHITE, anchor: .Middle)
+        g.text(1204.0, 942.0, "Soot", size: 34.0, weight: 650.0, color: stage.WHITE, anchor: .Middle, align: .Right)
+    }
+    s.soot = g.slider("soot", stage.rect(330.0, 912.0, 740.0, 60.0), s.soot, 0.0, 1.0, "Soot in the air", RED)
+    if g.play_button("run-years", stage.rect(1290.0, 895.0, 240.0, 94.0), s.pop.running, tint: RED) { s.pop.running = !s.pop.running }
+    if g.button("restart-years", stage.rect(1556.0, 895.0, 280.0, 94.0), "Start over", symbol: "arrow.counterclockwise") { s.entered = stage.wire.id("years") }
+}

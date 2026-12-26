@@ -1,0 +1,91 @@
+/// Folding paper makes more parts out of the same amount.
+namespace fractions
+
+fn fold_slide() -> stage.Slide<State> {
+    stage.Slide { key: "fold", title: "Fold it", draw: fold, ui: .Some(fold_ui), notes: """
+        Do this along with real paper if you can. Color half of a sheet red.
+
+        Before each fold ask: when we open it, how many parts will there be? How many of them red? Then fold.
+
+        One half, two fourths, four eighths. Did we add any red? Did we take any away? The names change and the amount does not. Look for the pattern: the top and the bottom are both doubled every time.
+        """ }
+}
+/// `times` counts the folds already made, and `clock` runs while one is being made.
+@derive(Copy) @repr(C)
+pub struct Fold { pub times: u32 = 0, pub clock: f32 = 0.0, pub busy: bool = false }
+const FOLDING: f32 = 0.42
+const PAGE_W: f32 = 640.0
+const PAGE_H: f32 = 700.0
+
+priv fn fold(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "fold") { s.fold = Fold {} }
+    let f = s.fold
+    let shut: f32 = 0.0
+    if f.busy {
+        f.clock += g.dt
+        let want = (f.times + 1).to_f32()
+        let down = want * FOLDING
+        if f.clock < down { shut = f.clock / FOLDING } else if f.clock < down + 0.3 { shut = want } else {
+            shut = want * (1.0 - stage.ease_in_out((f.clock - down - 0.3) / 0.8))
+            if f.clock > down + 1.1 { f = Fold { times: f.times + 1 } }
+        }
+    }
+    s.fold = f
+    // The new creases are there as soon as the paper starts to open.
+    let made = if f.busy && f.clock > (f.times + 1).to_f32() * FOLDING { f.times + 1 } else { f.times }
+    sheet(mut g, PLUM, 6.0)
+    page(mut g, 1350.0, 190.0, shut, made)
+    title(mut g, if f.times == 0 { "Half of this paper is red.\nNow fold it." } else { "Same red paper.\nA new name." }, CREAM, 830.0, 88.0)
+    let x: f32 = 190.0
+    for i in 0..(f.times + 1) {
+        let k = 1u32 << i
+        let at = x + i.to_f32() * 232.0
+        if i > 0 { cut(mut g, at - (if i == 3 { 132.0 } else { 118.0 }), 540.0, "=", 70.0, CREAM) }
+        fraction(mut g, at, 540.0, k, k * 2, 128.0, BUTTER, CREAM)
+    }
+    copy(mut g, LEFT, 730.0, "red parts over all the parts", CREAM.fade(0.86), 40.0, .Left, 700.0)
+}
+/// The sheet folded `shut` times, its top half coming down over the bottom half each time.
+priv fn page(mut g: stage.Gfx, x: f32, top: f32, shut: f32, made: u32) {
+    let k = std.f32.floor(shut)
+    let part = shut - k
+    let tall = PAGE_H / std.f32.exp2(k)
+    let foot = top + PAGE_H
+    let crease = foot - tall * 0.5
+    let front = k < 0.5
+    if part < 0.001 {
+        face(mut g, x, foot - tall, tall, front, if front { 1u32 << made } else { 1 }, 0.0, 6.0 + k * 3.0)
+        return
+    }
+    face(mut g, x, crease, tall * 0.5, front, if front { (1u32 << made) / 2 } else { 1 }, 0.0, 6.0 + k * 3.0)
+    let swing = cos(stage.ease_in_out(part) * stage.TAU * 0.5)
+    let h = tall * 0.5 * std.f32.abs(swing)
+    if h < 2.0 { return }
+    let shade = 0.30 * (1.0 - std.f32.abs(swing))
+    if swing > 0.0 { face(mut g, x, crease - h, h, front, if front { (1u32 << made) / 2 } else { 1 }, shade, 12.0) } else {
+        // Now its back is towards us.
+        face(mut g, x, crease, h, false, 1, shade, 16.0)
+    }
+}
+priv fn face(mut g: stage.Gfx, x: f32, y: f32, h: f32, front: bool, rows: u32, shade: f32, lift: f32) {
+    let back = stage.rgb(0xe9ddc6).mix(INK, shade)
+    card(mut g, x, y + h * 0.5, PAGE_W, h, if front { CREAM.mix(INK, shade) } else { back }, lift: lift, seed: 1.0, round: 2.0)
+    if !front { return }
+    card(mut g, x - PAGE_W * 0.25, y + h * 0.5, PAGE_W * 0.5 - 3.0, h - 6.0, TOMATO.mix(INK, shade), lift: 0.6, seed: 1.0, round: 1.0)
+    let line = INK.fade(0.34)
+    g.line(x, y + 4.0, x, y + h - 4.0, 3.0, line)
+    let n = std.num.max(rows, 1)
+    for i in 1..n {
+        let at = y + h * i.to_f32() / n.to_f32()
+        g.line(x - PAGE_W * 0.5 + 4.0, at, x + PAGE_W * 0.5 - 4.0, at, 3.0, line)
+        g.line(x - PAGE_W * 0.5 + 4.0, at + 3.0, x + PAGE_W * 0.5 - 4.0, at + 3.0, 2.0, stage.WHITE.fade(0.30))
+    }
+}
+priv fn fold_ui(mut s: State, mut g: stage.Gfx) {
+    let ready = !s.fold.busy && s.fold.times < 3
+    if g.main_button("fold", stage.rect(LEFT, 860.0, 300.0, 90.0), if s.fold.times == 0 { "Fold" } else { "Fold again" }, tint: TOMATO, disabled: !ready) && ready {
+        s.fold.busy = true
+        s.fold.clock = 0.0
+    }
+    if g.button("unfold", stage.rect(LEFT + 324.0, 860.0, 250.0, 90.0), "Start over", symbol: "arrow.counterclockwise") { s.fold = Fold {} }
+}

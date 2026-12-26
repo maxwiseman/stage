@@ -1,0 +1,22 @@
+/// The most popular wrong idea, tested with the model.
+namespace moon
+
+fn shadow_slide() -> stage.Slide<State> {
+    stage.Slide { key: "shadow", title: "Is it Earth’s shadow?", draw: shadow, notes: """
+        This is the idea many of us voted for. The striped band is Earth's shadow. It always points away from the Sun.
+
+        Drag the Moon to a crescent, then to a quarter. Is the shadow anywhere near it? No, yet part of the Moon is dark. So the shadow cannot be what makes it dark.
+
+        There is one place where the shadow could reach the Moon: straight behind Earth. What phase is it there? Full, when it is brightest. That leads to the next question. Why isn't there an eclipse every month?
+        """ }
+}
+priv fn shadow(mut s: State, mut g: stage.Gfx) {
+    drag_moon(mut s, g)
+    let near = apart(s.phase, 0.5) < 0.045
+    title(mut g, if near { "Only here could\nit reach the Moon." } else { "Is it Earth’s\nshadow?" }, CREAM, 92.0, 700.0)
+    copy(mut g, LEFT, 330.0, if near { "And that is a full Moon,\nwhen we see all of it." } else { "Drag the Moon. Is it dark\nbecause it is in the shadow?" })
+    label(mut g, s.view.face_x, 926.0, name(s.phase))
+    let say = if near { "In the shadow" } else { "Not in the\nshadow" }
+    label(mut g, 530.0, if near { 690.0 } else { 664.0 }, say, if near { BRICK.mix(CREAM, 0.25) } else { FOAM }, 42.0, .Left, 270.0)
+    hint(s, mut g)
+}

@@ -1,0 +1,15 @@
+/// Words over the clay.
+namespace reactions
+
+const LEFT: f32 = 110.0
+fn title(mut g: stage.Gfx, say: str, c: stage.Color = stage.WHITE, room: f32 = 1100.0, size: f32 = 92.0) {
+    g.fit_text(LEFT, 84.0, room, say, size: size, weight: 850.0, font: .Rounded, color: c, tracking: -0.025, leading: 1.04)
+}
+fn copy(mut g: stage.Gfx, x: f32, y: f32, say: str, c: stage.Color = stage.WHITE, size: f32 = 42.0, align: stage.Align = .Left, room: f32 = 900.0) {
+    g.fit_text(x, y, room, say, size: size, weight: 650.0, font: .Rounded, color: c, align: align, leading: 1.26)
+}
+/// An element's letter on its own color.
+fn badge(mut g: stage.Gfx, x: f32, y: f32, el: u32, r: f32) {
+    g.circle(x, y, r, fill: paint_of(el))
+    g.text(x, y, letter_of(el), size: r * 1.15, weight: 850.0, font: .Rounded, color: if el == H { INK } else { stage.WHITE }, align: .Center, anchor: .Middle)
+}

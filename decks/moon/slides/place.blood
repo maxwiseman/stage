@@ -1,0 +1,34 @@
+/// The model backwards: from what we see to where the Moon must be.
+namespace moon
+
+fn place_slide() -> stage.Slide<State> {
+    stage.Slide { key: "place", title: "Where is the Moon?", draw: place, ui: .Some(place_ui), notes: """
+        This is the real test. We see this Moon in the sky. Where must it be? Let someone drag it there while the class directs, then check.
+
+        A miss shows what we would see from the place they chose, so they can compare and try again.
+
+        To finish, go back to the vote on slide 2 and have the class explain in their own words why the Moon changes shape.
+        """ }
+}
+const TARGETS: [f32; 6] = [0.25, 0.5, 0.75, 0.12, 0.63, 0.88]
+priv fn place(mut s: State, mut g: stage.Gfx) {
+    let before = s.phase
+    drag_moon(mut s, g)
+    if s.phase != before { s.checked = false }
+    let want = TARGETS[(s.round % 6).to_u64()]
+    let right = apart(s.phase, want) < 0.045
+    title(mut g, if s.checked && right { "That’s it!" } else if s.checked { "Not yet." } else { "We see this Moon.\nWhere is it?" }, CREAM, 92.0, 740.0)
+    if s.checked && right { label(mut g, s.view.face_x, 794.0, name(want)) }
+    if s.checked && !right {
+        face(mut g, 660.0, 590.0, 92.0, s.phase, s.view.tone)
+        copy(mut g, 660.0, 704.0, "From there we\nwould see this.", CREAM, 32.0, 300.0, .Center)
+    }
+    if !s.checked { hint(s, mut g) }
+}
+priv fn place_ui(mut s: State, mut g: stage.Gfx) {
+    if g.main_button("check", stage.rect(LEFT, 890.0, 220.0, 92.0), "Check", symbol: "checkmark", tint: BRICK) { s.checked = true }
+    if g.button("next-target", stage.rect(LEFT + 244.0, 890.0, 280.0, 92.0), "Another one", symbol: "arrow.right") {
+        s.round += 1
+        s.checked = false
+    }
+}

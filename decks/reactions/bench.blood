@@ -1,0 +1,187 @@
+/// A balance with clay molecules on its trays. It tips by their true masses, so it can only settle level when every
+/// atom on the left is also on the right.
+namespace reactions
+
+@derive(Copy) @repr(C)
+pub struct Bench {
+    pub puzzle: u32 = 0
+    pub n: [u32; 4] = [1, 1, 1, 1]
+    /// Seconds since the last copy of each kind was put down.
+    pub fresh: [f32; 4] = [9.0; 4]
+    pub tilt: stage.Spring = stage.Spring {}
+    /// Seconds since it came level.
+    pub level: f32 = 9.0
+    pub was: bool = false
+}
+/// `size` is the scale of its molecules, all alike so that they can be compared.
+pub struct Puzzle { pub kinds: Vec<u32>, pub left: u64, pub answer: Vec<u32>, pub size: f32 }
+fn puzzle(i: u32) -> Puzzle {
+    match i {
+        0 => Puzzle { kinds: [H2, O2, WATER], left: 2, answer: [2, 1, 2], size: 0.60 }
+        1 => Puzzle { kinds: [N2, H2, AMMONIA], left: 2, answer: [1, 3, 2], size: 0.60 }
+        2 => Puzzle { kinds: [METHANE, O2, DIOXIDE, WATER], left: 2, answer: [1, 2, 1, 2], size: 0.54 }
+        _ => Puzzle { kinds: [PROPANE, O2, DIOXIDE, WATER], left: 2, answer: [1, 5, 3, 4], size: 0.44 }
+    }
+}
+const MOST: u32 = 6
+
+/// How many atoms of one kind lie on each side.
+fn Bench.atoms(b: Bench, el: u32) -> (u32, u32) {
+    let p = puzzle(b.puzzle)
+    let l: u32 = 0
+    let r: u32 = 0
+    for i in 0..p.kinds.len() {
+        let n = b.n[i] * count_of(p.kinds[i], el)
+        if i < p.left { l += n } else { r += n }
+    }
+    (l, r)
+}
+fn Bench.even(b: Bench) -> bool {
+    for el in 0..4u32 {
+        let (l, r) = b.atoms(el)
+        if l != r { return false }
+    }
+    true
+}
+/// Balanced with numbers that share no divisor.
+fn Bench.smallest(b: Bench) -> bool {
+    let p = puzzle(b.puzzle)
+    for i in 0..p.kinds.len() { if b.n[i] != p.answer[i] { return false } }
+    true
+}
+/// How much heavier the left side is, in hydrogen atoms.
+fn Bench.extra(b: Bench) -> f32 {
+    let sum: f32 = 0.0
+    for el in 0..4u32 {
+        let (l, r) = b.atoms(el)
+        sum += (l.to_f32() - r.to_f32()) * weight_of(el)
+    }
+    sum
+}
+fn Bench.step(mut b: Bench, dt: f32) {
+    let d = b.extra()
+    let side: f32 = if d > 0.0 { 1.0 } else if d < 0.0 { -1.0 } else { 0.0 }
+    b.tilt.to(side * (0.045 + 0.165 * (1.0 - std.f32.exp(0.0 - std.f32.abs(d) / 16.0))), 1.1, 0.72, dt)
+    let even = b.even()
+    if even && !b.was { b.level = 0.0 }
+    b.was = even
+    b.level += dt
+    for i in 0..4 { b.fresh[i] += dt }
+}
+
+const ARM: f32 = 5.5
+const PIVOT: f32 = 7.4
+fn bench_shot(k: f32) -> stage.Shot {
+    let at = stage.v3(stop(k), 4.45, 0.0)
+    stage.Shot { cam: stage.orbit(at, 40.0, 0.0, 0.21, 20.0), focus: stage.v3(stop(k), 0.0, 0.0), reach: 15.0 }
+}
+fn put_bench(s: Props, b: Bench, mut sp: stage.Space) {
+    roll(s, mut sp, math.Vec3.ZERO, 2.3, 2.0, 0.7, WOOD, 3)
+    roll(s, mut sp, stage.v3(0.0, 0.6, 0.0), 0.46, 0.36, PIVOT - 0.7, WOOD, 4)
+    sp.group(y: PIVOT, roll: b.tilt.x) { mut sp =>
+        slab(s, mut sp, math.Vec3.ZERO, stage.v3(ARM * 2.0 + 0.9, 0.52, 0.62), 0.24, YELLOW, 1)
+        // The needle hangs down in front of the post.
+        slab(s, mut sp, stage.v3(0.0, -1.35, 0.50), stage.v3(0.20, 2.5, 0.20), 0.09, CORAL, 2)
+        lump(s, mut sp, stage.v3(0.0, 0.0, 0.34), 0.50, CORAL, 3)
+    }
+    let p = puzzle(b.puzzle)
+    for side in 0..2u32 {
+        let dir: f32 = if side == 0 { -1.0 } else { 1.0 }
+        let end = stage.v3(dir * ARM * cos(b.tilt.x), PIVOT + dir * ARM * sin(b.tilt.x), 0.0)
+        // Trays swing a little as they drop.
+        let sway = 0.0 - b.tilt.v * 0.035
+        sp.group(x: end.x, y: end.y, roll: sway) { mut sp =>
+            let tray = stage.v3(0.0, -4.35, 0.0)
+            for e in [-1.0f32, 1.0] { sp.rod(stage.v3(0.0, 0.0, 0.0), tray.add(stage.v3(e * 3.35, 0.2, 0.0)), 0.055, putty(INK)) }
+            slab(s, mut sp, tray, stage.v3(7.3, 0.42, 4.3), 0.18, if side == 0 { CORAL } else { GREEN }, 5 + side)
+            for i in 0..p.kinds.len() {
+                if (i < p.left) != (side == 0) { continue }
+                let row = if i < p.left { i } else { i - p.left }
+                let alone = (if side == 0 { p.left } else { p.kinds.len() - p.left }) == 1
+                pile(s, b, mut sp, p.kinds[i], p.size, i, stage.v3(0.0, tray.y + 0.22, if alone { 0.2 } else if row == 0 { 1.02 } else { -1.02 }))
+            }
+        }
+    }
+}
+/// The copies of one molecule, side by side, with a second layer when they do not fit.
+priv fn pile(s: Props, b: Bench, mut sp: stage.Space, kind: u32, scale: f32, i: u64, at: math.Vec3) {
+    let n = b.n[i]
+    let wide = half_width(kind) * 2.0 * scale + 0.03
+    let fit = std.num.max((6.98 / wide).to_u32(), 1)
+    let gap = std.f32.max(wide, 1.3)
+    for j in 0..n {
+        let layer = j / fit
+        let here = std.num.min(n - layer * fit, fit)
+        let x = ((j - layer * fit).to_f32() - (here - 1).to_f32() * 0.5) * std.f32.min(gap, 6.98 / here.to_f32())
+        let rest = at.y + depth_below(kind) * scale + layer.to_f32() * scale * 1.9
+        // The newest one is dropped onto the tray, squashes and settles.
+        let u = if j + 1 == n { b.fresh[i] } else { 9.0 }
+        let fall = std.f32.max(1.6 - 11.0 * u * u, 0.0)
+        let hit = std.f32.sqrt(1.6 / 11.0)
+        let flat = if u > hit && u < hit + 0.45 { 0.26 * sin((u - hit) / 0.45 * stage.TAU * 0.5) } else { 0.0 }
+        // Everyone hops when it comes level.
+        let beat = b.level - 0.35 - 0.06 * j.to_f32()
+        let hop = if beat > 0.0 && beat < 0.4 { 0.55 * sin(beat / 0.4 * stage.TAU * 0.5) } else { 0.0 }
+        sp.group(x: x, y: rest + fall + hop, z: at.z, yaw: (dice(i.to_u32() * 31 + j) - 0.5) * 0.4, scale: scale, sy: 1.0 - flat, sx: 1.0 + flat * 0.5) { mut sp =>
+            molecule(s, mut sp, kind, i.to_u32() * 11 + j)
+        }
+    }
+}
+
+/// The equation on its panel, with a stepper for each big number.
+fn bench_ui(mut b: Bench, mut g: stage.Gfx) {
+    let p = puzzle(b.puzzle)
+    let count = p.kinds.len()
+    let each: f32 = if count == 4 { 376.0 } else { 430.0 }
+    let w = each * count.to_f32() + 40.0
+    let left = 960.0 - w * 0.5
+    let r = stage.rect(left, 842.0, w, 186.0)
+    g.glass("equation", r, radius: 52.0) { mut g =>
+        for i in 0..count {
+            let x = left + 20.0 + each * (i.to_f32() + 0.5)
+            g.text(x, 893.0, "${b.n[i]} ${formula(p.kinds[i])}", size: 66.0, weight: 800.0, font: .Rounded, color: stage.WHITE, align: .Center, anchor: .Middle)
+            if i > 0 { g.text(x - each * 0.5, 893.0, if i == p.left { "→" } else { "+" }, size: 54.0, weight: 700.0, font: .Rounded, color: YELLOW, align: .Center, anchor: .Middle) }
+        }
+    }
+    for i in 0..count {
+        let x = left + 20.0 + each * (i.to_f32() + 0.5)
+        if g.button("less-$i", stage.rect(x - 122.0, 940.0, 112.0, 70.0), "−", disabled: b.n[i] <= 1) { b.n[i] -= 1 }
+        if g.button("more-$i", stage.rect(x + 10.0, 940.0, 112.0, 70.0), "+", disabled: b.n[i] >= MOST) {
+            b.n[i] += 1
+            b.fresh[i] = 0.0
+        }
+    }
+}
+/// One badge for each element: how many on the left, and how many on the right.
+fn bench_words(b: Bench, mut g: stage.Gfx) {
+    let kinds: f32 = 0.0
+    for el in 0..4u32 { if b.atoms(el).0 + b.atoms(el).1 > 0 { kinds += 1.0 } }
+    let x = 1840.0 - kinds * 306.0
+    let even = b.even()
+    title(mut g, if !even { "Make it balance." } else if b.smallest() { "Balanced!" } else { "Balanced. Can you\nuse smaller numbers?" }, stage.WHITE, std.f32.min(x - 90.0 - LEFT, 860.0))
+    for el in 0..4u32 {
+        let (l, r) = b.atoms(el)
+        if l + r == 0 { continue }
+        let same = l == r
+        badge(mut g, x, 118.0, el, 34.0)
+        g.text(x + 126.0, 118.0, "$l", size: 56.0, weight: 800.0, font: .Rounded, color: stage.WHITE, align: .Right, anchor: .Middle)
+        g.text(x + 156.0, 118.0, if same { "=" } else { "≠" }, size: 44.0, weight: 800.0, font: .Rounded, color: if same { stage.WHITE } else { YELLOW }, align: .Center, anchor: .Middle)
+        g.text(x + 184.0, 118.0, "$r", size: 56.0, weight: 800.0, font: .Rounded, color: stage.WHITE, anchor: .Middle)
+        x += 306.0
+    }
+}
+
+test "the balance is level exactly when every element matches" {
+    let b = Bench {}
+    assert !b.even() && b.extra() == 16.0
+    b.n = [2, 1, 2, 1]
+    assert b.even() && b.smallest() && b.extra() == 0.0
+    b.n = [4, 2, 4, 1]
+    assert b.even() && !b.smallest()
+    for i in 0..4u32 {
+        let p = puzzle(i)
+        let c = Bench { puzzle: i }
+        for j in 0..p.answer.len() { c.n[j] = p.answer[j] }
+        assert c.even() && c.smallest()
+    }
+}

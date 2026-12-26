@@ -1,0 +1,13 @@
+namespace moths
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        start_slide()
+        clean_slide()
+        soot_slide()
+        how_slide()
+        years_slide()
+        switches_slide()
+        real_slide()
+    ]
+}

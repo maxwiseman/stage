@@ -1,0 +1,94 @@
+/// The same nine atoms before and after, only holding on to different partners.
+namespace reactions
+
+@derive(Copy) @repr(C)
+pub struct Burn { pub u: f32 = 0.0, pub going: bool = false }
+
+fn burn_slide() -> stage.Slide<State> {
+    stage.Slide { key: "burn", title: "Atoms change partners", draw: burn, ui: .Some(burn_ui),
+        scene: .Some(stage.Scene { tick: burn_tick, shot: burn_shot, set: burn_set }), notes: """
+        This is methane, the gas in a stove. Candle wax does the same thing with longer chains.
+
+        Before you play it, count the atoms together: 1 carbon, 4 hydrogen, 4 oxygen. Then drag the slider slowly and let students follow one atom each.
+
+        Count again at the end. Nothing was made and nothing was lost. Carbon dioxide and water are gases here, so they drift away. That is where the wax went, and why the jar got wet.
+
+        Pulling the old partners apart takes energy. The new ones hold on tighter and give back more. That is the heat.
+        """ }
+}
+priv fn burn_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.live.burn = Burn {} }
+    if in.preview() { s.live.burn.u = 0.46 }
+    stage.play(mut s.live.burn.u, mut s.live.burn.going, in.dt / 4.0, 1.0)
+}
+priv fn burn_shot(s: State, g: stage.Gfx) -> stage.Shot {
+    let at = stage.v3(stop(1.0), 4.0, 0.0)
+    stage.Shot { cam: stage.orbit(at, 40.0, 0.0, 0.14, 20.0), focus: stage.v3(at.x, 0.0, 0.0), reach: 14.0 }
+}
+/// A molecule's middle, and how it is tumbling.
+priv fn placed(p: math.Vec3, x: f32, y: f32, turn: f32, lean: f32) -> math.Vec3 {
+    math.Quat.from_rotation_z(lean).mul(math.Quat.from_rotation_y(turn)).mul_vec3(p).add(stage.v3(x, y, 0.0))
+}
+priv fn burn_set(s: State, mut sp: stage.Space) {
+    let p = s.held
+    let t = p.t
+    let gas = atoms(METHANE)
+    let pair = atoms(O2)
+    let water = atoms(WATER)
+    let soot = atoms(DIOXIDE)
+    let spin = t * 0.5
+    let bob = 0.18 * sin(t * 1.3)
+    // Carbon, four hydrogens, four oxygens: where each one starts and where it ends up.
+    for i in 0..9 {
+        let a = if i < 5 { placed(gas[i].at, -4.6, 4.9 + bob, spin, 0.2) } else if i < 7 { placed(pair[i - 5].at, 3.0, 6.5 - bob, 0.35 * sin(t), 0.35) } else { placed(pair[i - 7].at, 5.2, 3.7 + bob, 0.3 * cos(t), -0.25) }
+        let b = match i {
+            0 => placed(soot[0].at, -4.6, 5.0 + bob, 0.3 * sin(t * 0.8), 0.18)
+            1 => placed(water[1].at, 3.1, 6.6 - bob, 0.3 * sin(t), 0.2)
+            2 => placed(water[1].at, 5.3, 3.8 + bob, 0.3 * cos(t), -0.3)
+            3 => placed(water[2].at, 5.3, 3.8 + bob, 0.3 * cos(t), -0.3)
+            4 => placed(water[2].at, 3.1, 6.6 - bob, 0.3 * sin(t), 0.2)
+            5 => placed(soot[1].at, -4.6, 5.0 + bob, 0.3 * sin(t * 0.8), 0.18)
+            6 => placed(water[0].at, 3.1, 6.6 - bob, 0.3 * sin(t), 0.2)
+            7 => placed(soot[2].at, -4.6, 5.0 + bob, 0.3 * sin(t * 0.8), 0.18)
+            _ => placed(water[0].at, 5.3, 3.8 + bob, 0.3 * cos(t), -0.3)
+        }
+        let el = if i == 0 { C } else if i < 5 { H } else { O }
+        let u = stage.ease_in_out(stage.span(p.burn.u, if el == H { 0.12 + 0.03 * i.to_f32() } else { 0.22 + 0.02 * i.to_f32() }, 0.5))
+        // Everything lets go at first, and the paths bow towards and away from the camera so that they do not collide.
+        let away = sin(u * stage.TAU * 0.5)
+        let bow = stage.v3(0.0, (dice(i.to_u32() + 60) - 0.4) * 2.6, (dice(i.to_u32() + 80) - 0.3) * 4.6).scale(away)
+        lump(p, mut sp, a.lerp(b, u).add(bow), size_of(el), paint_of(el), i.to_u32() * 5 + 1, true)
+    }
+}
+priv fn burn(mut s: State, mut g: stage.Gfx) {
+    let u = s.live.burn.u
+    title(mut g, "Atoms change partners.")
+    // The count is the same at every moment, so it never needs to change.
+    let x: f32 = 1390.0
+    let n = [(C, 1u32), (H, 4u32), (O, 4u32)]
+    for k in n {
+        badge(mut g, x, 128.0, k.0, 36.0)
+        g.text(x + 54.0, 128.0, "${k.1}", size: 60.0, weight: 800.0, font: .Rounded, color: stage.WHITE, anchor: .Middle)
+        x += 160.0
+    }
+    let before = 1.0 - stage.span(u, 0.08, 0.16)
+    let after = stage.span(u, 0.76, 0.16)
+    let l = spot(s, 1.0, -4.6, 1.15, 0.0)
+    let r = spot(s, 1.0, 4.1, 1.15, 0.0)
+    g.text(l.x, l.y, "CH₄", size: 62.0, weight: 800.0, font: .Rounded, color: stage.WHITE.fade(before), align: .Center, anchor: .Middle)
+    g.text(r.x, r.y, "2 O₂", size: 62.0, weight: 800.0, font: .Rounded, color: stage.WHITE.fade(before), align: .Center, anchor: .Middle)
+    g.text(l.x, l.y, "CO₂", size: 62.0, weight: 800.0, font: .Rounded, color: stage.WHITE.fade(after), align: .Center, anchor: .Middle)
+    g.text(r.x, r.y, "2 H₂O", size: 62.0, weight: 800.0, font: .Rounded, color: stage.WHITE.fade(after), align: .Center, anchor: .Middle)
+}
+priv fn burn_ui(mut s: State, mut g: stage.Gfx) {
+    let b = s.live.burn
+    g.glass("time", stage.rect(420.0, 886.0, 1080.0, 130.0), radius: 48.0) { mut g =>
+        g.text(792.0, 951.0, "Before", size: 32.0, weight: 700.0, font: .Rounded, color: stage.WHITE, align: .Center, anchor: .Middle)
+        g.text(1420.0, 951.0, "After", size: 32.0, weight: 700.0, font: .Rounded, color: stage.WHITE, align: .Center, anchor: .Middle)
+    }
+    let u = g.slider("burn", stage.rect(860.0, 921.0, 494.0, 60.0), b.u, 0.0, 1.0, "How far the reaction has gone", CORAL)
+    if u != b.u { b.going = false }
+    b.u = u
+    if g.play_button("burn-play", stage.rect(450.0, 908.0, 260.0, 86.0), b.going, at_end: b.u >= 1.0, label: "Burn it", tint: CORAL) { stage.toggle_play(mut b.u, mut b.going, 1.0) }
+    s.live.burn = b
+}

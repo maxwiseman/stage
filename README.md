@@ -107,6 +107,30 @@ Pass any [deck folder](decks) to `./stage present` or `./stage web`. For example
       Rewind the calculation to see which terms cancel.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <a href="docs/media/fractions.webp"><img src="docs/media/fractions.webp" alt="A pizza cut from colored paper in four equal slices beside the words Fair shares"></a>
+      <br><a href="decks/fractions"><strong>Fair shares</strong></a> · Slide&nbsp;1<br>
+      Cut paper pizzas, fold sheets and fit fraction tiles. Grades 3 to 5.
+    </td>
+    <td valign="top">
+      <a href="docs/media/moon.webp"><img src="docs/media/moon.webp" alt="The Moon on its orbit in a halftone print, outside the shadow that Earth casts away from the Sun"></a>
+      <br><a href="decks/moon"><strong>Why does the Moon change shape?</strong></a> · Slide&nbsp;6<br>
+      Drag the Moon around Earth and look for the shadow. Grades 4 to 6.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <a href="docs/media/moths.webp"><img src="docs/media/moths.webp" alt="A pixel art robin hunts pale and dark moths on pale bark beside a chart of dark moths"></a>
+      <br><a href="decks/moths"><strong>Moth hunt</strong></a> · Slide&nbsp;2<br>
+      Be the bird. Your own hunting changes the next generation. High school biology.
+    </td>
+    <td valign="top">
+      <a href="docs/media/reactions.webp"><img src="docs/media/reactions.webp" alt="A clay balance is level with two hydrogen and one oxygen molecule on one side and two water molecules on the other"></a>
+      <br><a href="decks/reactions"><strong>Nothing disappears</strong></a> · Slide&nbsp;4<br>
+      Balance an equation on a real scale made of clay. High school chemistry.
+    </td>
+  </tr>
 </table>
 
 ## How a deck works

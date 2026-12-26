@@ -1,0 +1,26 @@
+namespace moon
+
+fn half_slide() -> stage.Slide<State> {
+    stage.Slide { key: "half", title: "Half of it is always lit", draw: half, notes: """
+        We are above the North Pole, looking down. The Sun is on the right, far away.
+
+        Drag the Moon around Earth. Ask: when does less than half of the Moon have daylight? Never. One half always faces the Sun, just like Earth.
+
+        So the Moon itself does not change. Something else must.
+
+        Earth and the Moon are drawn much too close together, and the Sun much too small.
+        """ }
+}
+priv fn half(mut s: State, mut g: stage.Gfx) {
+    drag_moon(mut s, g)
+    title(mut g, "Half of the\nMoon is\nalways lit.")
+    copy(mut g, LEFT, 440.0, "Drag the Moon around Earth.\nCan you find a place where\nless of it has sunlight?")
+    hint(s, mut g)
+}
+/// A finger-sized ring that says what can be moved, until someone does.
+fn hint(s: State, mut g: stage.Gfx) {
+    if s.held || g.in.preview() { return }
+    let m = moon_at(s)
+    let u = std.f32.rem_euclid(g.t * 0.6, 1.0)
+    g.arc(m.x, m.y, s.view.moon_r + 14.0 + 40.0 * u, 4.0, 0.0, stage.TAU, MUSTARD.fade(1.0 - u))
+}

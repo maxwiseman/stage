@@ -1,0 +1,205 @@
+/// Colored paper. Every piece is one small shader: scissors that wander a little, fibers in the sheet, light on
+/// the cut edge, and a shadow that grows as the piece is lifted.
+namespace fractions
+
+const TOMATO: stage.Color = stage.Color { r: 0.886, g: 0.302, b: 0.204 }
+const BUTTER: stage.Color = stage.Color { r: 0.973, g: 0.776, b: 0.298 }
+const LEAF: stage.Color = stage.Color { r: 0.322, g: 0.624, b: 0.384 }
+const POND: stage.Color = stage.Color { r: 0.353, g: 0.675, b: 0.788 }
+const DEEP: stage.Color = stage.Color { r: 0.133, g: 0.443, b: 0.459 }
+const PLUM: stage.Color = stage.Color { r: 0.388, g: 0.278, b: 0.482 }
+const PEACH: stage.Color = stage.Color { r: 0.969, g: 0.678, b: 0.522 }
+const MINT: stage.Color = stage.Color { r: 0.753, g: 0.878, b: 0.780 }
+const CREAM: stage.Color = stage.Color { r: 0.984, g: 0.949, b: 0.875 }
+const COCOA: stage.Color = stage.Color { r: 0.427, g: 0.267, b: 0.188 }
+const INK: stage.Color = stage.Color { r: 0.157, g: 0.145, b: 0.188 }
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+
+const FIBERS: str = """
+    static float hash(float2 p) { float3 h=fract(float3(p.x,p.y,p.x)*.1031); h+=dot(h,h.yzx+33.33); return fract((h.x+h.y)*h.z); }
+    static float noise(float2 p) {
+        float2 i=floor(p), u=fract(p);
+        u=u*u*(3.-2.*u);
+        return mix(mix(hash(i),hash(i+float2(1.,0.)),u.x),mix(hash(i+float2(0.,1.)),hash(i+1.),u.x),u.y);
+    }
+    static float fibers(float2 p) {
+        return (noise(p*.62)-.5)*.42+(noise(p*float2(.045,.52)+9.)-.5)*.34+(noise(p*float2(.48,.05)+31.)-.5)*.34+(noise(p*.017)-.5)*.16;
+    }
+    static float2 wander(float2 q, float seed) {
+        return q+float2(noise(q*.021+seed)-.5,noise(q*.023+seed+40.)-.5)*5.+float2(noise(q*.16+seed)-.5,noise(q*.17+seed+7.)-.5)*1.1;
+    }
+    static float2 turned(float2 v, float a) { return float2(cos(a)*v.x+sin(a)*v.y,cos(a)*v.y-sin(a)*v.x); }
+    static float pie(float2 p, float r, float h) {
+        if (h>3.1) return length(p)-r;
+        float2 c=float2(sin(h),cos(h));
+        p.x=abs(p.x);
+        float m=length(p-c*clamp(dot(p,c),0.,r));
+        return max(length(p)-r,m*sign(c.y*p.x-c.x*p.y));
+    }
+    """
+/// `p`: kind (0 card, 1 wedge pointing along y), color, lift, seed, sizes, turn, alpha.
+const PIECE: str = """
+    static float outline(float2 q, float kind, float3 s, float seed) {
+        q=wander(q,seed);
+        if (kind>.5) return pie(q,s.x,s.y);
+        float2 d=abs(q)-s.xy+s.z;
+        return length(max(d,0.))+min(max(d.x,d.y),0.)-s.z;
+    }
+    float4 shade(float2 uv, float2 px, constant Frame &f, texture2d<float> a, texture2d<float> b) {
+        float2 q=px-f.size*.5;
+        float3 s=float3(f.p[6],f.p[7],f.p[8]);
+        float kind=f.p[0], lift=f.p[4], seed=f.p[5], alpha=f.p[10];
+        float2 light=turned(float2(.5,.87),f.p[9]);
+        float d=outline(q,kind,s,seed);
+        float cover=smoothstep(.7,-.7,d);
+        float3 c=float3(f.p[1],f.p[2],f.p[3])*(1.+.17*fibers(px+seed*37.));
+        float facing=outline(q-light*2.4,kind,s,seed)-d;
+        c+=smoothstep(-3.4,-.2,d)*facing*.045;
+        float soft=2.+lift*1.15;
+        float shadow=.34*smoothstep(soft,-soft,outline(q-light*(1.+lift*.75),kind,s,seed));
+        shadow=max(shadow,.22*smoothstep(3.5,-2.,outline(q-light*1.6,kind,s,seed)));
+        float full=cover+shadow*(1.-cover);
+        return float4(saturate(c.x)*cover,saturate(c.y)*cover,saturate(c.z)*cover,full)*alpha;
+    }
+    """
+/// One slice of pizza, all its layers at once. `p`: radius, half its angle, turn, lift, seed, alpha.
+const SLICE: str = """
+    static float3 lay(float3 under, float3 c, float d, float up, float grain) {
+        under*=1.-.30*smoothstep(7.,-2.,up);
+        return mix(under,c*(1.+.17*grain)+smoothstep(-3.,-.2,d)*(up-d)*.05,smoothstep(.7,-.7,d));
+    }
+    float4 shade(float2 uv, float2 px, constant Frame &f, texture2d<float> a, texture2d<float> b) {
+        float r=f.p[0], h=f.p[1], lift=f.p[3], seed=f.p[4];
+        float2 q=px-float2(f.size.x*.5,f.p[6]);
+        float2 light=turned(float2(.5,.87),f.p[2]);
+        float2 w=wander(q,seed), l=wander(q-light*3.,seed);
+        float d=pie(w,r,h);
+        float cover=smoothstep(.7,-.7,d), g=fibers(px+seed*31.);
+        float3 c=float3(.86,.61,.34)*(1.+.2*g)+smoothstep(-3.4,-.2,d)*(pie(l,r,h)-d)*.045;
+        c=lay(c,float3(.80,.22,.14),pie(w,r*.90,h),pie(l,r*.90,h),g);
+        float edge=r*.855+8.*(noise(w*.05+seed)-.5);
+        c=lay(c,float3(.985,.80,.38),pie(w,edge,h),pie(l,edge,h),g);
+        float spread=min(h*.5,.42);
+        for (int i=0;i<3;i++) {
+            float k=float(i);
+            float at=k<.5?0.:(k<1.5?1.:-1.);
+            float far=k<.5?(h<.5?.60:.36):.66;
+            float2 m=float2(sin(at*spread),cos(at*spread))*r*far;
+            float size=r*.088*(k<.5||h>.5?1.:0.);
+            if (size>1.) {
+                float2 e=q-m;
+                float wob=1.6*(noise(e*.09+seed+k*5.)-.5);
+                c=lay(c,float3(.72,.16,.13),length(e)-size+wob,length(e-light*3.)-size+wob,g);
+                c=mix(c,c*1.18,smoothstep(1.,-1.,length(e+size*.25)-size*.22));
+            }
+        }
+        float soft=2.+lift*1.15;
+        float shadow=.34*smoothstep(soft,-soft,pie(wander(q-light*(1.+lift*.75),seed),r,h));
+        shadow=max(shadow,.22*smoothstep(3.5,-2.,pie(l,r,h)));
+        float full=cover+shadow*(1.-cover);
+        return float4(saturate(c.x)*cover,saturate(c.y)*cover,saturate(c.z)*cover,full)*f.p[5];
+    }
+    """
+
+/// How a piece lies. `lift` is its height over the sheet, and `seed` picks another pair of scissors.
+@derive(Copy)
+pub struct Lie { pub lift: f32 = 5.0, pub seed: f32 = 1.0, pub angle: f32 = 0.0, pub alpha: f32 = 1.0, pub round: f32 = 5.0 }
+
+priv fn piece(mut g: stage.Gfx, kind: f32, x: f32, y: f32, across: f32, down: f32, a: f32, b: f32, c: stage.Color, p: Lie) {
+    if p.alpha <= 0.004 { return }
+    let m = 16.0 + p.lift * 2.6
+    let r = stage.rect(0.0 - across - m, 0.0 - down - m, (across + m) * 2.0, (down + m) * 2.0)
+    g.group(x: x, y: y, angle: p.angle) { mut g =>
+        g.shader(r, "$FIBERS$PIECE", [kind, c.r, c.g, c.b, p.lift, p.seed, a, b, p.round, p.angle, p.alpha])
+    }
+}
+/// A card, `w` by `h`, centred on `x, y`.
+fn card(mut g: stage.Gfx, x: f32, y: f32, w: f32, h: f32, c: stage.Color, p: Lie = Lie {}) {
+    piece(mut g, 0.0, x, y, w * 0.5, h * 0.5, w * 0.5, h * 0.5, c, p)
+}
+fn disc(mut g: stage.Gfx, x: f32, y: f32, r: f32, c: stage.Color, p: Lie = Lie {}) { piece(mut g, 1.0, x, y, r, r, r, 3.2, c, p) }
+/// A wedge with its point at `x, y`, opening down the page before `angle` turns it. `half` is half its angle.
+fn wedge(mut g: stage.Gfx, x: f32, y: f32, r: f32, half: f32, c: stage.Color, p: Lie = Lie {}) { piece(mut g, 1.0, x, y, r, r, r, half, c, p) }
+/// The colored sheet under a slide. It is a little larger than the canvas, so its edge shows only as it moves.
+fn sheet(mut g: stage.Gfx, c: stage.Color, seed: f32 = 1.0) {
+    let p = g.fit()
+    let w = g.w / p.scale + 44.0
+    let h = g.h / p.scale + 44.0
+    card(mut g, 960.0, 540.0, w, h, c, lift: 26.0, seed: seed)
+}
+
+/// Where slice `i` of `n` points, clockwise from the top.
+fn slice_angle(i: f32, n: f32) -> f32 { (i + 0.5) / n * stage.TAU }
+/// Slice `i` of `n`, pulled out by `out` from 0 to 1.
+fn slice(mut g: stage.Gfx, x: f32, y: f32, r: f32, i: f32, n: f32, out: f32, alpha: f32 = 1.0) {
+    if alpha <= 0.004 { return }
+    let a = slice_angle(i, n)
+    let half = if n < 1.5 { 3.2 } else { stage.TAU * 0.5 / n }
+    let far = (if n < 1.5 { 0.0 } else { 3.5 / std.f32.max(sin(half), 0.2) * 0.5 }) + out * r * 0.24
+    let lift = 5.0 + 17.0 * std.f32.clamp(out, 0.0, 1.3)
+    let m = 16.0 + lift * 2.6
+    let across = if half > 1.57 { r } else { r * sin(half) }
+    let back = if half > 1.57 { r + m } else { m }
+    // The shader's wedge opens down the page, so half a turn more points it up.
+    g.group(x: x + sin(a) * far, y: y - cos(a) * far, angle: a + stage.TAU * 0.5) { mut g =>
+        g.shader(stage.rect(0.0 - across - m, 0.0 - back, (across + m) * 2.0, back + r + m), "$FIBERS$SLICE",
+            [r, half, a + stage.TAU * 0.5, lift, i * 3.7 + n, alpha, back])
+    }
+}
+/// Which slice of `n` is under the pointer.
+fn slice_under(g: stage.Gfx, x: f32, y: f32, r: f32, n: u32) -> Option<u32> {
+    let .Some(p) = g.local(g.in.px, g.in.py) else { return .None }
+    let dx = p.x - x
+    let dy = p.y - y
+    if std.f32.hypot(dx, dy) > r * 1.18 { return .None }
+    let turn = std.f32.rem_euclid(std.f32.atan2(dx, 0.0 - dy), stage.TAU) / stage.TAU
+    .Some(std.num.min((turn * n.to_f32()).to_u32(), n - 1))
+}
+
+@derive(Copy, Eq)
+pub enum Who { Bear, Rabbit, Fox, Frog }
+/// A paper animal's head. `mood` runs from -1, sad, to 1.
+fn head(mut g: stage.Gfx, x: f32, y: f32, r: f32, who: Who, mood: f32, lift: f32 = 8.0) {
+    let k = r / 100.0
+    g.group(x: x, y: y, scale: k) { mut g =>
+        let skin = match who { .Bear => stage.rgb(0x9a6240), .Rabbit => stage.rgb(0xf3ece4), .Fox => stage.rgb(0xe07a35), .Frog => stage.rgb(0x5fae57) }
+        let pale = match who { .Bear => stage.rgb(0xd9a878), .Rabbit => stage.rgb(0xf0aeb0), .Fox => stage.rgb(0xfbf0e2), .Frog => stage.rgb(0xd6ecb0) }
+        for i in 0..2 {
+            let side: f32 = if i == 0 { -1.0 } else { 1.0 }
+            let seed = 3.0 + i.to_f32()
+            if who == .Bear {
+                disc(mut g, side * 74.0, -70.0, 38.0, skin, lift: 4.0, seed: seed)
+                disc(mut g, side * 74.0, -70.0, 21.0, pale, lift: 1.0, seed: seed)
+            } else if who == .Rabbit {
+                card(mut g, side * 38.0, -138.0, 50.0, 150.0, skin, lift: 4.0, seed: seed, angle: side * 0.16, round: 25.0)
+                card(mut g, side * 38.0, -138.0, 24.0, 108.0, pale, lift: 1.0, seed: seed, angle: side * 0.16, round: 12.0)
+            } else if who == .Fox {
+                wedge(mut g, side * 84.0, -132.0, 118.0, 0.42, skin, lift: 4.0, seed: seed, angle: side * 0.42)
+            } else {
+                disc(mut g, side * 52.0, -78.0, 34.0, skin, lift: 4.0, seed: seed)
+            }
+        }
+        disc(mut g, 0.0, 0.0, 100.0, skin, lift: lift, seed: 5.0)
+        let eye = if who == .Frog { -84.0f32 } else { -16.0f32 }
+        let gap = if who == .Frog { 52.0f32 } else { 38.0f32 }
+        if who != .Frog { disc(mut g, 0.0, 34.0, 42.0, pale, lift: 2.0, seed: 6.0) }
+        for side in [-1.0f32, 1.0] {
+            if who == .Frog { disc(mut g, side * gap, eye, 20.0, CREAM, lift: 1.0, seed: 8.0) }
+            g.circle(side * gap, eye, 10.0, fill: INK)
+            g.circle(side * gap + 3.5, eye - 3.5, 3.2, fill: stage.WHITE)
+        }
+        if who != .Frog { g.rect(stage.rect(-14.0, 10.0, 28.0, 18.0), fill: INK, radius: 9.0) }
+        let mouth: Vec<math.Vec2> = []
+        let wide = if who == .Frog { 52.0f32 } else { 24.0f32 }
+        let base = if who == .Frog { 20.0f32 } else { 46.0f32 }
+        for i in 0..13 {
+            let u = i.to_f32() / 6.0 - 1.0
+            mouth.push(math.Vec2.new(u * wide, base + mood * 15.0 * (1.0 - u * u) - mood * 5.0))
+        }
+        g.path(mouth, 6.0, INK)
+        g.circle(0.0 - wide, base - mood * 5.0, 3.0, fill: INK)
+        g.circle(wide, base - mood * 5.0, 3.0, fill: INK)
+    }
+}

@@ -1,0 +1,136 @@
+/// A burning candle gets lighter, unless nothing can leave.
+namespace reactions
+
+@derive(Copy) @repr(C)
+pub struct Candle {
+    pub covered: bool = false
+    /// 0 with the jar standing beside the candle, 1 with it over the candle.
+    pub jar: stage.Spring = stage.Spring {}
+    pub lit: bool = true
+    pub flame: f32 = 1.0
+    /// Wax burned so far, in grams, and how much of it is still under the jar as gas.
+    pub burned: f32 = 0.0
+    pub trapped: f32 = 0.0
+    /// Seconds of burning left in the air under the jar.
+    pub air: f32 = 5.0
+    pub lifted: bool = false
+}
+/// A candle burns about 0.1 g of wax a minute. This one is shown ten times as fast.
+const BURNS: f32 = 0.1 / 60.0 * 10.0
+
+fn candle_slide() -> stage.Slide<State> {
+    stage.Slide { key: "candle", title: "Where does the wax go?", draw: candle, ui: .Some(candle_ui),
+        scene: .Some(stage.Scene { tick: candle_tick, shot: candle_shot, set: candle_set }), notes: """
+        Watch the reading before you say anything. The candle and the jar are both on the scale the whole time.
+
+        Ask: where does the wax go? Many students say it melts away or just disappears. Melted wax would still be on the scale.
+
+        Cover the candle. The flame burns on for a few seconds but the reading stands still. Drops form on the glass. Then lift the jar: the reading falls at once, by just the amount that burned under it. Something was in the jar, and it left.
+
+        Time runs ten times as fast as it would. A candle burns about a tenth of a gram a minute.
+        """ }
+}
+fn Candle.reading(c: Candle) -> f32 { 52.40 - c.burned + c.trapped }
+priv fn candle_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.live.candle = Candle {} }
+    let c = s.live.candle
+    c.jar.to(if c.covered { 1.0 } else { 0.0 }, 0.9, 0.0, in.dt)
+    let shut = c.jar.x > 0.97
+    if c.lit {
+        let wax = BURNS * in.dt * c.flame
+        c.burned += wax
+        if shut {
+            c.trapped += wax
+            c.air -= in.dt
+            if c.air <= 0.0 { c.lit = false }
+        }
+    }
+    if !shut {
+        stage.chase(mut c.trapped, 0.0, 0.35, in.dt)
+        if !c.covered { c.air = 5.0 }
+    }
+    // It gets smaller as the air runs out.
+    let want = if !c.lit { 0.0 } else if shut { 0.35 + 0.65 * stage.span(c.air, 0.0, 4.0) } else { 1.0 }
+    stage.chase(mut c.flame, want, 0.18, in.dt)
+    s.live.candle = c
+}
+priv fn candle_shot(s: State, g: stage.Gfx) -> stage.Shot {
+    let at = stage.v3(stop(0.0), 5.1, 0.0)
+    stage.Shot { cam: stage.Camera { shift: 0.30, ..stage.orbit(at, 40.0, 0.10, 0.16, 20.0) }, focus: stage.v3(at.x, 0.0, 0.0), reach: 13.0 }
+}
+priv fn candle_set(s: State, mut sp: stage.Space) {
+    let p = s.held
+    let c = p.candle
+    slab(p, mut sp, stage.v3(0.0, 1.05, 0.0), stage.v3(8.6, 2.1, 4.8), 0.55, CORAL, 1)
+    slab(p, mut sp, stage.v3(0.0, 2.45, 0.0), stage.v3(9.2, 0.42, 5.0), 0.18, WHITE, 2)
+    slab(p, mut sp, stage.v3(0.0, 1.05, 2.42), stage.v3(4.6, 1.35, 0.30), 0.13, INK, 3)
+    let cents = std.f32.round(c.reading() * 100.0).to_u32()
+    let part = cents % 100
+    let say = "${cents / 100}.${if part < 10 { "0" } else { "" }}$part g"
+    sp.text(stage.v3(0.0, 0.72, 2.60), say, stage.Mat { color: stage.rgb(0xbdf59b), rough: 0.6, glow: 0.7, casts: false }, size: 0.98, depth: 0.05, weight: 700.0)
+
+    let top: f32 = 2.66
+    let x: f32 = -2.0
+    roll(p, mut sp, stage.v3(x, top, 0.0), 0.95, 0.86, 3.1, YELLOW, 6)
+    // Runs of wax down the side.
+    for k in 0..5u32 {
+        let a = k.to_f32() * 1.31 - 0.9
+        let long = 0.35 + dice(k + 3) * 0.75
+        sp.egg(stage.v3(x + sin(a) * 0.84, top + 3.05 - long, cos(a) * 0.84), stage.v3(0.17, long, 0.15), putty(stage.rgb(0xffd878)))
+    }
+    sp.rod(stage.v3(x, top + 3.0, 0.0), stage.v3(x + 0.04, top + 3.55, 0.0), 0.07, putty(INK))
+    flame(p, mut sp, stage.v3(x, top + 3.3, 0.0), c.flame * 0.92)
+    if c.flame > 0.05 { sp.lamp(stage.v3(x, top + 4.4, 0.8), 15.0, stage.rgb(0xffa44a), 26.0 * c.flame * (0.92 + 0.08 * sin(p.t * 23.0))) }
+    // Up, across and down again.
+    let u = std.f32.clamp(c.jar.x, 0.0, 1.0)
+    let at = stage.v3(stage.mix(2.35, x, stage.ease_in_out(stage.span(u, 0.22, 0.56))), top + 6.4 * stage.ease_out(stage.span(u, 0.0, 0.4)) * (1.0 - stage.ease_in_out(stage.span(u, 0.62, 0.38))), 0.0)
+    // Water from the flame gathers on the glass.
+    let wet = stage.span(c.trapped, 0.015, 0.05)
+    if wet > 0.0 {
+        for k in 0..14u32 {
+            let a = -1.25 + dice(k * 5) * 2.5
+            let h = 2.6 + dice(k * 5 + 1) * 2.6
+            let r = 0.07 + 0.09 * dice(k * 5 + 2)
+            sp.egg(at.add(stage.v3(sin(a) * 1.70, h, cos(a) * 1.70)), stage.v3(r, r * 1.25, r).scale(stage.span(wet, dice(k * 5 + 3) * 0.6, 0.4)), stage.Mat { color: stage.rgb(0x9fdcff), rough: 0.15, coat: 1.0, casts: false })
+        }
+    }
+    jar(mut sp, at, 1.72, 6.3)
+}
+priv fn candle(mut s: State, mut g: stage.Gfx) {
+    let c = s.live.candle
+    title(mut g, "Where does\nthe wax go?")
+    let say = if c.covered && c.jar.x > 0.9 { "Now nothing can leave.\nThe scale stands still." } else if !c.covered && c.lifted && c.jar.x < 0.9 { "Something left the jar." } else { "The candle burns.\nThe scale goes down." }
+    copy(mut g, LEFT + 4.0, 330.0, say, stage.WHITE, 46.0, .Left, 700.0)
+    copy(mut g, LEFT + 4.0, 958.0, "10 times as fast as real life", stage.WHITE.fade(0.72), 30.0)
+}
+priv fn candle_ui(mut s: State, mut g: stage.Gfx) {
+    let c = s.live.candle
+    let r = stage.rect(LEFT, 500.0, 360.0, 98.0)
+    if c.covered {
+        if g.main_button("lift", r, "Lift the jar", symbol: "arrow.up", tint: CORAL) {
+            c.covered = false
+            c.lifted = true
+        }
+    } else if !c.lit {
+        if g.main_button("light", r, "Light it again", symbol: "flame.fill", tint: CORAL) {
+            c.lit = true
+            c.lifted = false
+        }
+    } else if g.main_button("cover", r, "Cover it", symbol: "arrow.down", tint: CORAL) { c.covered = true }
+    s.live.candle = c
+}
+test "under the jar the reading stands still, and lifting it gives the whole loss" {
+    let s = State {}
+    let in = stage.Input { dt: 0.05 }
+    candle_tick(mut s, in, true)
+    s.live.candle.covered = true
+    for _ in 0..40 { candle_tick(mut s, in, false) }
+    let shut = s.live.candle.reading()
+    let burned = s.live.candle.burned
+    for _ in 0..200 { candle_tick(mut s, in, false) }
+    assert std.f32.abs(s.live.candle.reading() - shut) < 0.0001
+    assert !s.live.candle.lit && s.live.candle.burned > burned + 0.03
+    s.live.candle.covered = false
+    for _ in 0..200 { candle_tick(mut s, in, false) }
+    assert std.f32.abs(s.live.candle.reading() - (52.40 - s.live.candle.burned)) < 0.0001
+}

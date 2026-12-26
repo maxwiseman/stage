@@ -1,0 +1,17 @@
+namespace moths
+
+fn soot_slide() -> stage.Slide<State> {
+    stage.Slide { key: "soot", title: "Hunt on sooty bark", draw: soot, ui: .Some(hunt_ui), notes: """
+        The same kind of moths as before: 20 pale, 4 dark. Only the tree has changed. Ask for predictions before the first hunt.
+
+        Play four or five generations with different birds. Dark moths go from rare to common.
+
+        Keep asking: did any single moth change color? No. Each moth stays as it was born. The population changed.
+        """ }
+}
+priv fn soot(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "soot") { s.hunt = first_moths(mut s.dice) }
+    s.scenery = 1.0
+    s.soot = 1.0
+    play_hunt(mut s, mut g)
+}

@@ -1,0 +1,75 @@
+/// The two kinds of number in a formula, and what changing each one does.
+namespace reactions
+
+@derive(Copy) @repr(C)
+pub struct Count { pub many: u32 = 1, pub peroxide: bool = false, pub fresh: f32 = 9.0, pub spread: f32 = 0.0 }
+
+fn numbers_slide() -> stage.Slide<State> {
+    stage.Slide { key: "numbers", title: "Two kinds of number", draw: numbers, ui: .Some(numbers_ui),
+        scene: .Some(stage.Scene { tick: numbers_tick, shot: numbers_shot, set: numbers_set }), notes: """
+        The most common mistake in balancing is changing a little number. Try it here before anyone does it on paper.
+
+        Step the big number up. More of the same: still water. Now change the little number instead. It is one oxygen atom more, and it is hydrogen peroxide, which bleaches hair. You would not drink it.
+
+        Ask: how many hydrogen atoms are in 3 H₂O? The big number counts everything after it.
+
+        So when you balance, only the big numbers may change.
+        """ }
+}
+priv fn numbers_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.live.count = Count {} }
+    if in.preview() { s.live.count = Count { many: 3, spread: 1.0 } }
+    s.live.count.fresh += in.dt
+    stage.chase(mut s.live.count.spread, if s.live.count.many > 1 { 1.0 } else { 0.0 }, 0.09, in.dt)
+}
+priv fn numbers_shot(s: State, g: stage.Gfx) -> stage.Shot {
+    let at = stage.v3(stop(2.0), 3.7, 0.0)
+    stage.Shot { cam: stage.orbit(at, 40.0, 0.0, 0.16, 20.0), focus: stage.v3(at.x, 0.0, 0.0), reach: 14.0 }
+}
+priv fn numbers_set(s: State, mut sp: stage.Space) {
+    let p = s.held
+    let c = p.count
+    let y: f32 = 0.05
+    letters(p, mut sp, stage.v3(-9.5, y, 0.0), "${c.many}", 5.2, CORAL, 1)
+    letters(p, mut sp, stage.v3(-5.9, y, 0.0), "H", 3.7, WHITE, 2)
+    letters(p, mut sp, stage.v3(-3.75, y, 0.3), "2", 1.8, BLUE, 3)
+    letters(p, mut sp, stage.v3(-1.55, y, 0.0), "O", 3.7, WHITE, 4)
+    if c.peroxide { letters(p, mut sp, stage.v3(0.72, y, 0.3), "2", 1.8, BLUE, 5) }
+    let kind = if c.peroxide { PEROXIDE } else { WATER }
+    let low = depth_below(kind)
+    for i in 0..c.many {
+        let row = (i / 2).to_f32()
+        let x = 6.3 + ((i % 2).to_f32() * 4.1 - 2.05) * c.spread
+        let new = i + 1 == c.many
+        let u = if new { stage.span(c.fresh, 0.0, 0.42) } else { 1.0 }
+        let grow = if new { stage.ease_back(u) } else { 1.0 }
+        let sway = 0.25 * sin(p.t * 0.9 + i.to_f32() * 1.7)
+        sp.group(x: x, y: low + 0.02 + row * 3.35 + (if row > 0.0 { 0.10 * sin(p.t * 1.6 + i.to_f32()) + 0.15 } else { 0.0 }), z: 0.0 - row * 0.8, yaw: sway + 0.12, scale: std.f32.max(grow, 0.01)) { mut sp =>
+            molecule(p, mut sp, kind, i, true)
+        }
+    }
+}
+priv fn numbers(mut s: State, mut g: stage.Gfx) {
+    let c = s.live.count
+    title(mut g, "Big number: how many.\nLittle number: what it is.", INK, 1160.0, 76.0)
+    let each = if c.peroxide { 2u32 } else { 1u32 }
+    let x: f32 = 1500.0
+    badge(mut g, x, 122.0, H, 34.0)
+    g.text(x + 50.0, 122.0, "${c.many * 2}", size: 58.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle)
+    badge(mut g, x + 170.0, 122.0, O, 34.0)
+    g.text(x + 220.0, 122.0, "${c.many * each}", size: 58.0, weight: 800.0, font: .Rounded, color: INK, anchor: .Middle)
+    copy(mut g, 1810.0, 178.0, if c.peroxide { "Hydrogen peroxide" } else { "Water" }, INK, 48.0, .Right, 600.0)
+}
+priv fn numbers_ui(mut s: State, mut g: stage.Gfx) {
+    let c = s.live.count
+    g.glass("numbers", stage.rect(LEFT, 900.0, 1580.0, 126.0), radius: 46.0) { mut g =>
+        g.text(LEFT + 46.0, 963.0, "Big number", size: 34.0, weight: 700.0, font: .Rounded, color: stage.WHITE, anchor: .Middle)
+        g.text(LEFT + 812.0, 963.0, "Little number", size: 34.0, weight: 700.0, font: .Rounded, color: stage.WHITE, anchor: .Middle)
+    }
+    let many = g.segments("many", stage.rect(LEFT + 290.0, 926.0, 480.0, 74.0), "1\n2\n3\n4", c.many - 1, tint: CORAL) + 1
+    let two = g.segments("little", stage.rect(LEFT + 1084.0, 926.0, 460.0, 74.0), "H₂O\nH₂O₂", if c.peroxide { 1 } else { 0 }, tint: CORAL) == 1
+    if many > c.many || two != c.peroxide { c.fresh = 0.0 }
+    c.many = many
+    c.peroxide = two
+    s.live.count = c
+}

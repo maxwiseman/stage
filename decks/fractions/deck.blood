@@ -1,0 +1,38 @@
+/// Fair shares: fractions for ages 8 to 11, cut out of colored paper.
+namespace fractions
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    /// Where the pile of sheets is open, counted in slides from the current one. 0 at rest.
+    pub turn: stage.Spring = stage.Spring {}
+    /// The slide whose experiment has to start afresh the next time it is drawn.
+    pub entered: u32 = 0
+    pub place: u32 = 0
+    /// How far each slice of a pizza has been pulled out, shared by the pizza slides.
+    pub out: [stage.Spring; 12] = [stage.Spring {}; 12]
+    pub taken: u32 = 0
+    pub cut: f32 = 0.3
+    pub friends: f32 = 4.0
+    pub pieces: u32 = 1
+    pub hop: Hop = Hop {}
+    pub fold: Fold = Fold {}
+    pub pick: u32 = 0
+    pub lined: bool = false
+    pub twelfths: bool = false
+    pub line_up: stage.Spring = stage.Spring {}
+    pub slice_up: f32 = 0.0
+    pub measure: f32 = 4.0
+    pub bar: Bar = Bar {}
+}
+
+@export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+@export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+@export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+    let g = stage.Gfx.new(in)
+    let slides = order()
+    s.nav.step(slides, mut g)
+    if !s.nav.covered() { direct(mut s, slides, mut g) }
+    s.nav.curtain(mut g)
+    g.finish(mut words, mut text, mut out)
+}

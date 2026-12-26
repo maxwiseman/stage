@@ -1,0 +1,174 @@
+/// One picture for the whole talk: Sun, Earth, Moon, and the Moon as it looks from here. A slide only says
+/// where these should be, and they glide there from wherever they are.
+namespace moon
+
+@derive(Copy) @repr(C)
+pub struct View {
+    pub earth_x: f32 = 2500.0
+    pub earth_y: f32 = 560.0
+    pub earth_r: f32 = 84.0
+    pub reach: f32 = 330.0
+    pub moon_r: f32 = 46.0
+    pub sun_x: f32 = 2700.0
+    pub ring: f32 = 0.0
+    pub shadow: f32 = 0.0
+    pub sight: f32 = 0.0
+    /// The Moon as seen from Earth.
+    pub face_x: f32 = 1370.0
+    pub face_y: f32 = 540.0
+    pub face_r: f32 = 430.0
+    pub tone: stage.Color = TEAL
+}
+/// The Moon model, the Earth and the Sun on the right, leaving the left for words.
+const ORBIT: View = View { earth_x: 1230.0, sun_x: 2010.0, ring: 1.0, face_x: 300.0, face_y: 690.0, face_r: 0.0 }
+
+/// A slide that is not known here, such as one made during a talk, gets a quiet sheet of color.
+fn view_of(key: u32) -> View {
+    if key == stage.wire.id("why") { return View {} }
+    if key == stage.wire.id("vote") { return View { face_x: 960.0, face_y: 1400.0, face_r: 0.0, tone: MUSTARD } }
+    if key == stage.wire.id("half") { return ORBIT }
+    if key == stage.wire.id("look") { return View { sight: 1.0, face_r: 190.0, ..ORBIT } }
+    if key == stage.wire.id("guess") { return View { sight: 1.0, face_r: 0.0, tone: stage.rgb(0x7a2f2a), ..ORBIT } }
+    if key == stage.wire.id("shadow") { return View { shadow: 1.0, face_r: 170.0, face_y: 725.0, ..ORBIT } }
+    if key == stage.wire.id("tilt") { return View { earth_x: 1560.0, earth_y: 540.0, earth_r: 66.0, reach: 640.0, moon_r: 18.0, sun_x: 2090.0, shadow: 1.0, face_r: 170.0, face_y: 600.0, ring: 0.0 , face_x: 300.0 } }
+    if key == stage.wire.id("month") { return View { face_x: 390.0, face_y: 580.0, face_r: 215.0, tone: BRICK } }
+    if key == stage.wire.id("place") { return View { face_r: 180.0, face_y: 590.0, tone: stage.rgb(0x1f3f63), ..ORBIT } }
+    View { face_x: 960.0, face_y: 1500.0, face_r: 0.0 }
+}
+priv fn glide(mut a: View, b: View, dt: f32) {
+    let k = 1.0 - std.f32.exp(0.0 - dt * 5.2)
+    a.earth_x = stage.mix(a.earth_x, b.earth_x, k)
+    a.earth_y = stage.mix(a.earth_y, b.earth_y, k)
+    a.earth_r = stage.mix(a.earth_r, b.earth_r, k)
+    a.reach = stage.mix(a.reach, b.reach, k)
+    a.moon_r = stage.mix(a.moon_r, b.moon_r, k)
+    a.sun_x = stage.mix(a.sun_x, b.sun_x, k)
+    a.ring = stage.mix(a.ring, b.ring, k)
+    a.shadow = stage.mix(a.shadow, b.shadow, k)
+    a.sight = stage.mix(a.sight, b.sight, k)
+    a.face_x = stage.mix(a.face_x, b.face_x, k)
+    a.face_y = stage.mix(a.face_y, b.face_y, k)
+    a.face_r = stage.mix(a.face_r, b.face_r, k)
+    a.tone = a.tone.mix(b.tone, k)
+}
+
+/// Old words fade out, new ones fade in. Turning back mid way just reverses it.
+priv fn dissolve(mut s: State, dt: f32) {
+    if s.shown == 0 { s.shown = s.nav.at }
+    if s.shown != s.nav.at {
+        s.ink -= dt / 0.18
+        if s.ink <= 0.0 {
+            s.ink = 0.0
+            s.shown = s.nav.at
+        }
+    } else { s.ink = std.f32.min(s.ink + dt / 0.35, 1.0) }
+    if s.shown == s.nav.at && s.ink >= 1.0 && s.nav.clock > 0.65 { s.nav.arrive() }
+}
+
+fn direct(mut s: State, all: Vec<stage.Slide<State>>, mut g: stage.Gfx) {
+    if s.nav.fresh() { enter(mut s, s.nav.at) }
+    if g.in.preview() {
+        pose(mut s, s.nav.at)
+        s.view = view_of(s.nav.at)
+        s.shown = s.nav.at
+        s.ink = 1.0
+    } else {
+        glide(mut s.view, view_of(s.nav.at), g.dt)
+        dissolve(mut s, g.dt)
+    }
+    let place = s.nav
+    place.at = s.shown
+    let i = place.index(all)
+    let p = g.fit()
+    g.group(p) { mut g => heavens(s, mut g) }
+    let draw = all[i].draw
+    g.group(stage.Place { alpha: s.ink, ..p }) { mut g => draw(mut s, mut g) }
+    let ready = s.nav.from == 0 && !s.nav.waiting
+    g.group(p) { mut g => stage.show_ui(mut s, all[s.nav.index(all)], ready, mut g) }
+}
+/// Each slide starts its experiment afresh. The class's vote is kept for the end.
+priv fn enter(mut s: State, key: u32) {
+    s.held = false
+    s.pick = 0
+    s.checked = false
+    s.idle = 0.0
+    if key == stage.wire.id("half") { s.phase = 0.12 }
+    if key == stage.wire.id("look") { s.phase = 0.04 }
+    if key == stage.wire.id("guess") {
+        s.round = 0
+        s.phase = ROUNDS[0].phase
+    }
+    if key == stage.wire.id("shadow") { s.phase = 0.25 }
+    if key == stage.wire.id("tilt") {
+        s.phase = 0.5
+        s.height = 4.0
+    }
+    if key == stage.wire.id("month") { s.day = 7.0 }
+    if key == stage.wire.id("place") {
+        s.round = 0
+        s.phase = 0.0
+    }
+}
+priv fn pose(mut s: State, key: u32) {
+    s.phase = 0.2
+    if key == stage.wire.id("shadow") { s.phase = 0.25 }
+    if key == stage.wire.id("guess") { s.phase = 0.25 }
+    if key == stage.wire.id("place") { s.phase = 0.7 }
+    s.height = 0.7
+    s.day = 7.0
+}
+
+/// Everything behind the words.
+priv fn heavens(s: State, mut g: stage.Gfx) {
+    let v = s.view
+    let p = g.fit()
+    let x0 = 0.0 - p.x / p.scale
+    let y0 = 0.0 - p.y / p.scale
+    let m = moon_at(s)
+    g.shader(stage.rect(x0, y0, g.w / p.scale, g.h / p.scale), "$PRINT$HEAVENS",
+        [v.earth_x, v.earth_y, v.earth_r, v.reach, m.x, m.y, v.moon_r, v.sun_x, x0, y0, v.ring, v.shadow, v.sight, v.tone.r, v.tone.g, v.tone.b])
+    if v.face_r > 4.0 {
+        if s.nav.at == stage.wire.id("tilt") { face(mut g, v.face_x, v.face_y, v.face_r, 0.5, v.tone, eclipse(s.height)) } else {
+            face(mut g, v.face_x, v.face_y, v.face_r, seen(s), v.tone)
+        }
+    }
+}
+/// The phase of the big Moon on each slide.
+priv fn seen(s: State) -> f32 {
+    if s.nav.at == stage.wire.id("month") { return s.day / MONTH }
+    if s.nav.at == stage.wire.id("place") { return TARGETS[(s.round % 6).to_u64()] }
+    s.phase
+}
+fn moon_at(s: State) -> math.Vec2 {
+    let v = s.view
+    if s.nav.at == stage.wire.id("tilt") { return math.Vec2.new(v.earth_x - v.reach, v.earth_y - lifted(s.height) * v.earth_r) }
+    let a = s.phase * stage.TAU
+    math.Vec2.new(v.earth_x + v.reach * std.f32.cos(a), v.earth_y - v.reach * std.f32.sin(a))
+}
+/// Take hold of the Moon anywhere near its orbit and carry it round.
+fn drag_moon(mut s: State, g: stage.Gfx) {
+    if g.in.preview() { return }
+    let v = s.view
+    if g.in.down == 0 { s.held = false }
+    let .Some(p) = g.local(g.in.px, g.in.py) else { return }
+    let dx = p.x - v.earth_x
+    let dy = v.earth_y - p.y
+    let far = std.f32.hypot(dx, dy)
+    if g.in.pressed != 0 && far > v.earth_r * 1.1 && far < v.reach * 1.5 { s.held = true }
+    if s.held { s.phase = std.f32.rem_euclid(std.f32.atan2(dy, dx) / stage.TAU, 1.0) }
+}
+
+test "another keypress keeps the picture where it is and only changes where it is going" {
+    let s = State {}
+    let all = order()
+    for j in 0..40 {
+        let hits = if j == 1 || j == 4 { 2u32 } else if j == 7 { 1u32 } else { 0u32 }
+        let g = stage.Gfx.new(stage.Input { dt: 0.03, hits })
+        let before = s.view
+        s.nav.step(all, mut g)
+        direct(mut s, all, mut g)
+        assert j == 0 || std.f32.abs(s.view.earth_x - before.earth_x) < 260.0
+        assert s.ink >= 0.0 && s.ink <= 1.0
+    }
+    assert s.nav.at == stage.wire.id("vote") && s.nav.from == 0 && s.shown == s.nav.at
+}

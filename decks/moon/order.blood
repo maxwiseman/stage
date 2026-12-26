@@ -1,0 +1,15 @@
+namespace moon
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        why_slide()
+        vote_slide()
+        half_slide()
+        look_slide()
+        guess_slide()
+        shadow_slide()
+        tilt_slide()
+        month_slide()
+        place_slide()
+    ]
+}

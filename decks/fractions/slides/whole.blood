@@ -1,0 +1,109 @@
+/// The game: fill one whole exactly.
+namespace fractions
+
+fn whole_slide() -> stage.Slide<State> {
+    stage.Slide { key: "whole", title: "Make exactly one", draw: whole, ui: .Some(whole_ui), notes: """
+        Click a tile to add it to the bar. Tiles that are too big for the gap bounce back.
+
+        Start freely, then raise the stakes: use at least three different tiles. No tile twice. No halves allowed. Ask what is missing before each tile goes in.
+
+        Without repeats there are two ways: 1/2 + 1/3 + 1/6 and 1/2 + 1/4 + 1/6 + 1/12.
+        """ }
+}
+/// `tiles` holds kinds in the order they were laid. Lengths are counted in twenty-fourths, so sums stay exact.
+@derive(Copy) @repr(C)
+pub struct Bar { pub count: u32 = 0, pub tiles: [u32; 12] = [0u32; 12], pub drop: f32 = 1.0, pub refused: f32 = 0.0, pub which: u32 = 0, pub party: f32 = 0.0 }
+priv fn tile_size(kind: u32) -> u32 { match kind { 0 => 12, 1 => 8, 2 => 6, 3 => 4, 4 => 3, _ => 2 } }
+priv fn tile_paint(kind: u32) -> stage.Color {
+    match kind { 0 => TOMATO, 1 => stage.rgb(0x2f86ad), 2 => BUTTER, 3 => LEAF, 4 => PLUM, _ => PEACH }
+}
+fn Bar.sum(b: Bar) -> u32 {
+    let n: u32 = 0
+    for i in 0..b.count.to_u64() { n += tile_size(b.tiles[i]) }
+    n
+}
+fn Bar.repeats(b: Bar) -> bool {
+    for i in 0..b.count.to_u64() { for j in 0..i { if b.tiles[i] == b.tiles[j] { return true } } }
+    false
+}
+fn Bar.add(mut b: Bar, kind: u32) {
+    if b.sum() == 24 { return }
+    b.which = kind
+    if b.count >= 12 || b.sum() + tile_size(kind) > 24 {
+        b.refused = 1.0
+        return
+    }
+    b.tiles[b.count.to_u64()] = kind
+    b.count += 1
+    b.drop = 0.0
+}
+const BAR_X: f32 = 210.0
+const BAR_W: f32 = 1500.0
+priv fn whole(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "whole") { s.bar = Bar {} }
+    let b = s.bar
+    b.drop = std.f32.min(b.drop + g.dt / 0.35, 1.0)
+    b.refused = std.f32.max(b.refused - g.dt / 0.5, 0.0)
+    let sum = b.sum()
+    let won = sum == 24
+    b.party = if won { b.party + g.dt } else { 0.0 }
+    sheet(mut g, stage.rgb(0x2b8a80), 9.0)
+    let say = if won && !b.repeats() { "One whole, and no tile twice!" } else if won { "Exactly one whole!" } else if b.refused > 0.0 { "Too big for the gap." } else { "Make exactly one whole." }
+    title(mut g, say, CREAM, 1500.0, 96.0)
+    let y: f32 = 400.0
+    card(mut g, BAR_X + BAR_W * 0.5, y, BAR_W + 26.0, 196.0, stage.rgb(0x1c5f5b), lift: 1.0, seed: 2.0)
+    let from: u32 = 0
+    for i in 0..b.count.to_u64() {
+        let kind = b.tiles[i]
+        let wide = BAR_W * tile_size(kind).to_f32() / 24.0
+        let x = BAR_X + BAR_W * from.to_f32() / 24.0 + wide * 0.5
+        let high = if i + 1 == b.count.to_u64() { 1.0 - stage.ease_out(b.drop) } else { 0.0 }
+        tile(mut g, x, y - 80.0 * high, wide - 6.0, 170.0, kind, 6.0 + 24.0 * high, 0.0)
+        from += tile_size(kind)
+    }
+    // The tiles to choose from, in true proportion to each other and two thirds as long as on the bar.
+    let at: f32 = BAR_X
+    for kind in 0..6u32 {
+        let shown = BAR_W * tile_size(kind).to_f32() / 24.0 * 0.66
+        let r = stage.rect(at, 640.0, shown, 170.0)
+        let over = false
+        if g.local(g.in.px, g.in.py) is .Some(p) { over = r.contains(p.x, p.y) && !g.in.preview() }
+        let shake = if b.refused > 0.0 && b.which == kind { sin(b.refused * 34.0) * 13.0 * b.refused } else { 0.0 }
+        tile(mut g, r.cx() + shake, r.cy() - (if over && !won { 8.0 } else { 0.0 }), shown, r.h, kind, if over && !won { 17.0 } else { 8.0 }, 0.0)
+        if over && g.in.pressed != 0 { b.add(kind) }
+        at += shown + 30.0
+    }
+    if won { confetti(mut g, b.party) }
+    s.bar = b
+}
+priv fn tile(mut g: stage.Gfx, x: f32, y: f32, w: f32, h: f32, kind: u32, lift: f32, angle: f32) {
+    card(mut g, x, y, w, h, tile_paint(kind), lift: lift, seed: 3.0 + kind.to_f32(), angle: angle, round: 6.0)
+    let ink = if kind == 2 || kind == 5 { INK } else { CREAM }
+    fraction(mut g, x, y, 1, 24 / tile_size(kind), if kind == 5 { 48.0 } else { 62.0 }, ink, ink)
+}
+priv fn confetti(mut g: stage.Gfx, t: f32) {
+    if t > 4.0 { return }
+    for i in 0..46u32 {
+        let k = i.to_f32()
+        let r = std.f32.rem_euclid(sin(k * 12.9898) * 43758.547, 1.0)
+        let q = std.f32.rem_euclid(sin(k * 78.233) * 12543.123, 1.0)
+        let y = 380.0 - (700.0 + 500.0 * q) * t + 900.0 * t * t
+        if y > 1120.0 { continue }
+        card(mut g, BAR_X + BAR_W * r + (q - 0.5) * 420.0 * t, y, 26.0, 16.0, tile_paint(i % 6), lift: 9.0, seed: k, angle: k + t * (3.0 + 5.0 * q), round: 2.0)
+    }
+}
+priv fn whole_ui(mut s: State, mut g: stage.Gfx) {
+    if g.button("undo", stage.rect(1330.0, 900.0, 220.0, 90.0), "Undo", symbol: "arrow.left", disabled: s.bar.count == 0) && s.bar.count > 0 { s.bar.count -= 1 }
+    if g.main_button("again", stage.rect(1570.0, 900.0, 240.0, 90.0), "Clear", symbol: "arrow.counterclockwise", tint: TOMATO) { s.bar = Bar {} }
+}
+test "tiles only fit while there is room, and the two ways without repeats make one" {
+    let b = Bar {}
+    for kind in [0u32, 1, 3] { b.add(kind) }
+    assert b.sum() == 24 && !b.repeats()
+    let c = Bar {}
+    for kind in [0u32, 2, 3, 5] { c.add(kind) }
+    assert c.sum() == 24 && !c.repeats()
+    let d = Bar {}
+    for kind in [0u32, 1, 2] { d.add(kind) }
+    assert d.count == 2 && d.refused == 1.0
+}

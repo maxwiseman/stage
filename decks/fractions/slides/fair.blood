@@ -1,0 +1,65 @@
+namespace fractions
+
+fn fair_slide() -> stage.Slide<State> {
+    stage.Slide { key: "fair", title: "Is this fair?", draw: fair, notes: """
+        Ask first: Bear and Rabbit each get a piece. Is that half each? Many children say yes, because there are two pieces.
+
+        Drag the cut until both animals are happy. The word "half" only appears when the pieces are equal.
+
+        Say it together: halves are two EQUAL parts.
+        """ }
+}
+const CAKE_X: f32 = 960.0
+const CAKE_Y: f32 = 535.0
+const CAKE_W: f32 = 1060.0
+const CAKE_H: f32 = 250.0
+
+priv fn fair(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "fair") { s.cut = 0.27 }
+    sheet(mut g, BUTTER, 2.0)
+    if g.in.down != 0 && !g.in.preview() {
+        if g.local(g.in.px, g.in.py) is .Some(p) {
+            if stage.rect(CAKE_X - CAKE_W * 0.56, CAKE_Y - 240.0, CAKE_W * 1.12, 460.0).contains(p.x, p.y) {
+                let to = std.f32.clamp((p.x - CAKE_X) / CAKE_W + 0.5, 0.08, 0.92)
+                // A steady hand is not the lesson, so close is close enough.
+                s.cut = if std.f32.abs(to - 0.5) < 0.014 { 0.5 } else { to }
+            }
+        }
+    }
+    let half = s.cut == 0.5
+    title(mut g, if half { "Two equal parts.\nNow they are halves." } else { "Bear and Rabbit get a piece each.\nIs that half each?" }, INK, 1500.0, 80.0)
+    let gap: f32 = 34.0
+    let mid = CAKE_X + (s.cut - 0.5) * CAKE_W
+    cake(mut g, CAKE_X - CAKE_W * 0.5 - gap * 0.5, s.cut * CAKE_W, 1.0)
+    cake(mut g, mid + gap * 0.5, (1.0 - s.cut) * CAKE_W, 2.0)
+    g.dashes(mid, CAKE_Y - 205.0, mid, CAKE_Y + 178.0, 5.0, 18.0, 14.0, 0.0, INK.fade(0.75))
+    disc(mut g, mid, CAKE_Y - 212.0, 40.0, TOMATO, lift: 9.0, seed: 7.0)
+    g.group(x: mid, y: CAKE_Y - 212.0, angle: stage.TAU * 0.25) { mut g => g.symbol(0.0, 0.0, "scissors", 42.0, CREAM) }
+    let bear = std.f32.clamp(1.0 - std.f32.max(0.5 - s.cut, 0.0) * 9.0, -1.0, 1.0)
+    let rabbit = std.f32.clamp(1.0 - std.f32.max(s.cut - 0.5, 0.0) * 9.0, -1.0, 1.0)
+    head(mut g, 560.0, 850.0, 92.0, .Bear, bear)
+    head(mut g, 1360.0, 850.0, 92.0, .Rabbit, rabbit)
+    if half {
+        fraction(mut g, 760.0, 850.0, 1, 2, 104.0, TOMATO, INK)
+        fraction(mut g, 1160.0, 850.0, 1, 2, 104.0, TOMATO, INK)
+    } else {
+        copy(mut g, 960.0, 826.0, "Drag the cut", INK.fade(0.8), 38.0, .Center)
+    }
+}
+/// A piece of iced cake `w` wide, its left edge at `x`.
+priv fn cake(mut g: stage.Gfx, x: f32, w: f32, seed: f32) {
+    card(mut g, x + w * 0.5, CAKE_Y, w, CAKE_H, COCOA, lift: 9.0, seed: seed, round: 8.0)
+    card(mut g, x + w * 0.5, CAKE_Y - 44.0, w - 6.0, CAKE_H - 92.0, stage.rgb(0xf29bb0), lift: 3.0, seed: seed + 3.0, round: 10.0)
+    let paint = [CREAM, POND, BUTTER, LEAF]
+    // Sprinkles stay put on the cake while the cut moves.
+    for i in 0..22u32 {
+        let k = i.to_f32()
+        let at = CAKE_X - CAKE_W * 0.5 + 24.0 + k * 48.0
+        let shift = if x < CAKE_X - CAKE_W * 0.5 { -17.0f32 } else { 17.0f32 }
+        let px = at + shift
+        if px < x + 22.0 || px > x + w - 22.0 { continue }
+        g.group(x: px, y: CAKE_Y - 46.0 + 48.0 * sin(k * 2.4), angle: k * 1.9) { mut g =>
+            g.rect(stage.rect(-13.0, -4.0, 26.0, 8.0), fill: paint[(i % 4).to_u64()], radius: 4.0)
+        }
+    }
+}

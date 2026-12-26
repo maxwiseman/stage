@@ -26,6 +26,27 @@ Use [Inertia’s director](../../../decks/inertia/direct.blood) as a working exa
 3. **Other transitions:** Continue from current blend weights or reverse a reversible effect. For an effect that cannot redirect, composite from the current picture, excluding native UI. If a snapshot isn't available, finish a short safe segment and transition straight to the latest destination. Keep the choice in the script, not in a global host camera.
 4. Settle exactly on the destination. Call `arrive()` only for the active trip. Check that the title, notes, controls and actual scene agree. A direct jump, a newly inserted slide and a reversal must work without assuming a particular neighbor.
 
+## Give a deck its own look
+
+Choose the look and the main action together, and let one file own the look. These decks need no models or photographs:
+
+| Deck | Look | How it is made |
+| --- | --- | --- |
+| [Fair shares](../../../decks/fractions/paper.blood) | Cut construction paper | A shader per piece for fibers, torn edges and shadows. Changing slides pulls the next sheet off a pile |
+| [Moon](../../../decks/moon/print.blood) | Halftone screenprint | One shader for the sky and one for the Moon's face. The same Sun, Earth and Moon glide between slides |
+| [Moth hunt](../../../decks/moths/screen.blood) | 8-bit game | Sprites drawn into a layer, which one shader reads once per pixel. Slides change with a dithered dissolve |
+| [Nothing disappears](../../../decks/reactions/clay.blood) | Stop-motion clay | Kneaded meshes in three takes. The scene draws a copy of the state that is renewed 12 times a second, while the camera and controls stay smooth |
+
+A deck for a class works best in this order: ask what they think, let them try it, name the idea, then use it somewhere new. Put the common wrong answers on the slide and let the experiment answer them. Keep amounts true: a fraction tile, a balance or a graph bar that is only roughly right teaches the wrong thing.
+
+Known traps with `g.shader`:
+
+- **A shader compiles on Linux but not on a Mac, or the other way round.** Metal's type names such as `half2` can't name a function, and `patch` is reserved in GLSL. Test in a browser too, since Linux and the web translate the source and the Mac does not.
+- **See-through parts of a layer are too bright.** Layers arrive premultiplied, so use `c*(1.-top.w)+top.xyz`. The web player used to pass straight alpha. To check it, compare the lamp's glow on the first slide of `decks/moths` in `shot` and in a browser.
+- **A faded group doesn't fade its shader.** `g.shader` ignores the group's alpha. Pass it as a parameter.
+- **Pixel art is blurred in a small window.** Layers shrink with the window. Draw the layer at the size of the canvas and sample the middle of each cell. A coarser layer looks right in `shot` and soft in `present`.
+- **A mesh is missing or flickers and the log is silent.** A corner may not be a number: `pow` of a value just below zero, as `sin` gives at half a turn, is NaN. Clamp first, and test `is_finite` over `m.verts` as [clay.blood](../../../decks/reactions/clay.blood) does.
+
 ## Author for the room
 
 Inspect a full slide before polishing a close-up. Check a character's silhouette, eyes, contact with surfaces and contrast from the angles the audience actually sees. Compare matched frames before changing models. Try framing, a local fill light and material adjustments before paying for assets. Preserve named GLB parts, coordinate conventions, pivots and moving components. Keep simulation behavior independent of artwork. Use shader references for ideas, not as drop-in GLSL in Metal.
@@ -179,6 +200,8 @@ Use [Stage physics](../../../sdk/physics.blood) on desktop and the web. The seve
 
 ### Playback checks
 
+In a browser the slide counter covers the bottom right corner, about 220 by 80 canvas units. Keep controls out of it.
+
 Run `./stage web decks/<name>` for live edits. In a scratch copy, set a slider, then insert a slide into `order.blood` while leaving the current key intact. Check that the count updates, the slider stays put and Next reaches the new slide. An incomplete build should leave the old presentation running. Append state fields only. Browser slides use the same commands with shadcn controls, Canvas text, WebGPU for 3D and WebGL 2 for custom slide effects. Check line wraps, button hit targets and panels in a browser. For shader code use the common math subset in [the web guide](../../../README.md#run-a-deck-in-a-browser). GLSL rejects implicit vector initialization and integer loop indices multiplied by floats. Use explicit constructors and `float(i)`. Check Lensing and Calculus Forge after changing shader translation.
 
 After SDK or host changes, run `./tools/check-physics.sh`. It exports all seven physics examples and drives the compiled Blood decks and physics engine, including a reload mid-push on Inertia and the motion checks above. Also run `./tools/portability/check.sh` to compare native and WebAssembly poses, commands and text across all eight decks on macOS or Linux. This comparison needs no display or Coast asset pack. If changing the wire format update `sdk/`, `host/native/stage.h`, the Blood engine and its device adapters, `web/deck.js` and the layout check in `tools/web.py` together.
@@ -198,6 +221,8 @@ If a deck build reports a `package.lock` ref pin mismatch after a Blood upgrade,
 Use `./stage` for macOS, Linux and web playback. Run `./tools/check-renderer.sh` and inspect the saved Inertia frames. Linux needs ImageMagick for the pixel checks. Check the Brake button and mass slider in `./stage present decks/inertia`. The log line `stage: WebGPU rendered` confirms the first 3D scene. AppKit and Metal handle the Mac windows, controls, 2D layers and custom slide shaders.
 
 On [Linux](../../../docs/linux.md), `./stage shot` runs headlessly through Cairo, Pango and wgpu-native. Use `STAGE_SHOT_SAMPLES=2` for quick checks on software Vulkan and the default 24 samples for the final inspection. Test custom effects with EGL as well as the browser. Use `python3 tools/check-linux.py --headless` for PNGs and `python3 tools/check-linux.py` for GTK on a private Xvfb display. If a 3D shot reports no Vulkan adapter, check the GPU driver or install Mesa’s software Vulkan driver. Falling back to the OpenGL ES backend used to fail on the scene shader’s depth texture loads. The native 3D player now requires Vulkan. Custom `g.shader` effects still use EGL.
+
+If the GTK check stops at `present needs a desktop display`, start `Xvfb` by hand and read its log. Without `/usr/bin/xkbcomp` it can't start, so install `x11-xkb-utils`. Presenting several decks at once from one checkout can fail with a missing `.ll` file, because the builds share a cache. Start them one after another. A ring or arc used to be joined by a hairline to the text drawn before it. [render.c](../../../host/linux/render.c) now begins a new path for each arc.
 
 Two Linux regressions are covered by the GTK check. Click a switch and segments in the dark row of `tools/controls` and compare all three rows. Applying programmatic widget updates as user events used to restore an old switch value or highlight multiple segments. Guard setters and keep the pending edit until the deck reflects it. Also inspect the actual presenter in a live 3D scene. With Mesa software rendering it could stay blank despite a valid `STAGE_WINDOW_PNG` because a busy timer starved redraws. The frame timer now runs at a lower priority than GDK redraws.
 

@@ -1,0 +1,34 @@
+namespace moon
+
+fn month_slide() -> stage.Slide<State> {
+    stage.Slide { key: "month", title: "One trip takes 29½ days", draw: month, notes: """
+        Drag across the calendar. Growing Moons are lit on the right and shrinking Moons on the left. In the southern half of the world it is the other way round.
+
+        Ask: if there is a full Moon tonight, how long until the next one? About four weeks. What will we see one week from now?
+
+        Homework: look for the Moon at the same time every day for a week and draw it.
+        """ }
+}
+const MONTH: f32 = 29.5
+priv fn spot(i: u32) -> math.Vec2 { math.Vec2.new(880.0 + (i % 6).to_f32() * 164.0, 160.0 + (i / 6).to_f32() * 184.0) }
+priv fn month(mut s: State, mut g: stage.Gfx) {
+    if g.in.down != 0 && !g.in.preview() {
+        if g.local(g.in.px, g.in.py) is .Some(p) {
+            for i in 0..30u32 {
+                let c = spot(i)
+                if std.f32.abs(p.x - c.x) < 82.0 && std.f32.abs(p.y - c.y) < 92.0 { s.day = i.to_f32() }
+            }
+        }
+    }
+    let day = s.day.to_u32()
+    title(mut g, "One trip takes\n29½ days.", CREAM, 88.0, 620.0)
+    for i in 0..30u32 {
+        let c = spot(i)
+        let on = i == day
+        if on { g.rect(stage.rect(c.x - 78.0, c.y - 80.0, 156.0, 172.0), fill: INK, radius: 14.0) }
+        if s.ink > 0.6 { face(mut g, c.x, c.y - 12.0, 54.0, i.to_f32() / MONTH, BRICK) } else { g.circle(c.x, c.y - 12.0, 54.0, fill: BRICK.mix(INK, 0.5)) }
+        g.text(c.x, c.y + 66.0, "${i + 1}", size: 28.0, weight: 700.0, color: if on { MUSTARD } else { CREAM.fade(0.9) }, align: .Center, anchor: .Middle)
+    }
+    label(mut g, s.view.face_x, 830.0, name(s.day / MONTH), CREAM, 54.0)
+    copy(mut g, s.view.face_x, 906.0, "Day ${day + 1}", MUSTARD.mix(CREAM, 0.3), 42.0, 400.0, .Center)
+}

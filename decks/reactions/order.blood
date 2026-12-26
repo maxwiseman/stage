@@ -1,0 +1,12 @@
+namespace reactions
+
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        candle_slide()
+        burn_slide()
+        numbers_slide()
+        scale_slide()
+        lab_slide()
+        rocket_slide()
+    ]
+}

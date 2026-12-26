@@ -1,0 +1,59 @@
+/// Three explanations people really give, and what the hunt says about each.
+namespace moths
+
+fn how_slide() -> stage.Slide<State> {
+    stage.Slide { key: "how", title: "How did they get darker?", draw: how, ui: .Some(how_ui), notes: """
+        Let the class vote before you press a number. Then ask what they saw in the game that supports it.
+
+        1 mixes up dirt with inheritance. Soot on a wing is not passed on to young.
+        2 is the most common mistake. Moths cannot choose a color, and needing one does not create it.
+        3 is natural selection. Nobody planned it. Birds ate what they could see, and the survivors had the young.
+        """ }
+}
+const IDEAS: [str; 3] = ["SOOT STAINED THEIR WINGS.", "THEY TURNED DARK TO HIDE.", "DARK ONES GOT EATEN LESS\nAND HAD MORE YOUNG."]
+priv fn how(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "how") { s.vote = 0 }
+    if g.in.preview() { s.vote = 3 }
+    say(mut g, 18.0, 14.0, "HOW DID THE MOTHS\nGET DARKER?", WHITE, 2.0)
+    let t = g.t
+    for i in 0..3u32 {
+        let y = 62.0 + i.to_f32() * 27.0
+        let on = s.vote == i + 1
+        let c = if s.vote == 0 || on { WHITE } else { GREY.fade(0.6) }
+        say(mut g, 50.0, if i == 2 { y } else { y + 5.0 }, IDEAS[i.to_u64()], if on { if i == 2 { GREEN } else { RED } } else { c })
+        // Each idea acted out in a corner, over and over.
+        let u = std.f32.rem_euclid(t * 0.45, 1.0)
+        let x: f32 = 252.0
+        if i == 0 {
+            sprite(mut g, REST, x, y + 9.0, u > 0.5)
+            for k in 0..5u32 {
+                let fall = std.f32.rem_euclid(u * 2.0 + k.to_f32() * 0.21, 1.0)
+                g.rect(stage.rect(x - 8.0 + k.to_f32() * 4.0, std.f32.floor(y - 5.0 + fall * 12.0), 1.0, 1.0), fill: GREY)
+            }
+        } else if i == 1 {
+            sprite(mut g, REST, x, y + 9.0, u > 0.5)
+            say(mut g, x + 11.0, y - 2.0, if u > 0.5 { "!" } else { "?" }, GOLD)
+        } else {
+            for k in 0..4u32 {
+                let gone = k < 3 && u > 0.25 + k.to_f32() * 0.12
+                let at = x - 24.0 + k.to_f32() * 17.0
+                if u > 0.72 { sprite(mut g, REST, at, y + 9.0, true) } else if !gone { sprite(mut g, REST, at, y + 9.0, k == 3) }
+            }
+        }
+    }
+    if s.vote != 0 {
+        dialog(mut g, 14.0, 143.0, 292.0, 30.0)
+        let why = match s.vote {
+            1 => "DIRT DOES NOT PASS TO YOUNG.\nTHEIR WINGS GROW IN CLEAN."
+            2 => "NO MOTH CHANGED IN OUR HUNT.\nEACH ONE STAYS AS IT WAS BORN."
+            _ => "THIS IS NATURAL SELECTION.\nMOTHS DID NOT CHANGE. THE MIX DID."
+        }
+        say(mut g, 160.0, 149.0, why, if s.vote == 3 { GREEN } else { WHITE }, 1.0, 1.0)
+    }
+}
+priv fn how_ui(mut s: State, mut g: stage.Gfx) {
+    for i in 0..3u32 {
+        let r = stage.rect(108.0, 372.0 + i.to_f32() * 162.0, 150.0, 84.0)
+        if g.button("idea-$i", r, "${i + 1}") || g.in.hit(.Digit(i + 1)) { s.vote = i + 1 }
+    }
+}

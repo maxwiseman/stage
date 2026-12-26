@@ -1,0 +1,121 @@
+/// Pixel art, written as letters. `.` is see-through and the others name a color in `tint`.
+namespace moths
+
+const REST: str = """
+....c.....c....
+.....c...c.....
+.aaaa.ccc.aaaa.
+aabaaacccaaabaa
+abaabaacaabaaba
+aaabaabcbaabaaa
+.aabaaacaaabaa.
+..aaabacabaaa..
+...abaacaaba...
+....aa.c.aa....
+.......c.......
+"""
+const FLY: str = """
+aa.......aa
+aaa.c.c.aaa
+.aab.c.baa.
+.aaabcbaaa.
+..aabcbaa..
+....ccc....
+.....c.....
+"""
+const TINY: str = """
+aa.aa
+aacaa
+.aca.
+..c..
+"""
+const BIRD: str = """
+....nnnn.......
+...nnnnnn......
+..nnnknnrr.....
+gggnnnrrrr.....
+..nnrrrrrrnn...
+...rrrrrrnnnn..
+...wrrrrnnnnnn.
+....wwrrnnnnnnn
+.....wwwnnn..nn
+......l..l.....
+.....ll.ll.....
+"""
+const PUFF: str = """
+.w...w.
+..w.w..
+w.....w
+...w...
+w.....w
+..w.w..
+.w...w.
+"""
+const LAMP: str = """
+...tt...
+..tttt..
+.tggggt.
+.tgwwgt.
+.tgwwgt.
+.tggggt.
+..tttt..
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+...tt...
+..tttt..
+.tttttt.
+"""
+priv fn tint(c: u8, dark: bool) -> stage.Color {
+    match c {
+        'a' => if dark { stage.rgb(0x2f2936) } else { stage.rgb(0xe7e1cc) }
+        'b' => if dark { stage.rgb(0x463d50) } else { stage.rgb(0x7a7464) }
+        'c' => if dark { stage.rgb(0x17131d) } else { stage.rgb(0xaaa38f) }
+        'n' => stage.rgb(0x8a6242)
+        'r' => stage.rgb(0xe4633a)
+        'w' => WHITE
+        'k' => BLACK
+        'g' => GOLD
+        'l' => stage.rgb(0x5b4030)
+        't' => stage.rgb(0x2c2338)
+        _ => RED
+    }
+}
+/// Draws `art` with its middle at `x, y`, on whole pixels. `flat` paints it all in one color.
+fn sprite(mut g: stage.Gfx, art: str, x: f32, y: f32, dark: bool = false, size: f32 = 1.0, flat: Option<stage.Color> = .None) {
+    let wide = art.find("\n") ?? art.len()
+    let step = wide + 1
+    let rows = (art.len() + 1) / step
+    let left = std.f32.floor(x - wide.to_f32() * size * 0.5)
+    let top = std.f32.floor(y - rows.to_f32() * size * 0.5)
+    for r in 0..rows {
+        let k: u64 = 0
+        while k < wide {
+            let c = art.byte(r * step + k)
+            let from = k
+            while k < wide && art.byte(r * step + k) == c { k += 1 }
+            if c == '.' { continue }
+            g.rect(stage.rect(left + from.to_f32() * size, top + r.to_f32() * size, (k - from).to_f32() * size, size), fill: flat ?? tint(c, dark))
+        }
+    }
+}
+test "sprites are rectangles of letters" {
+    for art in [REST, FLY, TINY, BIRD, PUFF, LAMP] {
+        let wide = art.find("\n") ?? 0
+        assert wide > 0
+        for line in art.split("\n") { assert line.len() == wide || line.len() == 0 }
+    }
+}

@@ -1,0 +1,272 @@
+/// Things made of clay. Every shape is pressed a little out of true, and there are three takes of each one.
+/// Swapping the takes makes it shimmer, as it does when hands have to touch a model for every picture.
+namespace reactions
+
+const WHITE: stage.Color = stage.Color { r: 0.985, g: 0.965, b: 0.925 }
+const INK: stage.Color = stage.Color { r: 0.145, g: 0.125, b: 0.180 }
+const RED: stage.Color = stage.Color { r: 0.880, g: 0.235, b: 0.200 }
+const CHAR: stage.Color = stage.Color { r: 0.205, g: 0.195, b: 0.235 }
+const BLUE: stage.Color = stage.Color { r: 0.215, g: 0.420, b: 0.850 }
+const CORAL: stage.Color = stage.Color { r: 0.955, g: 0.420, b: 0.330 }
+const YELLOW: stage.Color = stage.Color { r: 0.985, g: 0.760, b: 0.240 }
+const GREEN: stage.Color = stage.Color { r: 0.420, g: 0.780, b: 0.470 }
+const WOOD: stage.Color = stage.Color { r: 0.930, g: 0.690, b: 0.430 }
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+/// A repeatable random number from 0 to 1.
+fn dice(n: u32) -> f32 {
+    let k = (n.to_u64() * 2654435761 + 1013904223) % 4294967296
+    let m = ((k ^ (k >> 15)) * 2246822519) % 4294967296
+    ((m ^ (m >> 13)) % 65536).to_f32() / 65536.0
+}
+/// Where set `k` stands along the studio.
+fn stop(k: f32) -> f32 { k * 50.0 }
+/// Clay left lying between the sets, for the camera to ride past. It stays out of every slide's picture.
+fn scraps(s: Props, mut sp: stage.Space, x: f32) {
+    for k in 0..5u32 {
+        let mid = stop(k.to_f32() + 0.5)
+        if std.f32.abs(mid - x) > 34.0 { continue }
+        for i in 0..7u32 {
+            let n = k * 20 + i + 200
+            let r = 0.5 + 1.5 * dice(n)
+            let c = match (i + k) % 6 { 0 => RED, 1 => WHITE, 2 => YELLOW, 3 => BLUE, 4 => CORAL, _ => GREEN }
+            lump(s, mut sp, stage.v3(mid + (dice(n + 50) - 0.5) * 8.0, r * 0.92, -5.0 + dice(n + 90) * 7.0), r, c, n)
+        }
+    }
+}
+/// The sheet of card behind each set.
+fn tone(k: u32) -> stage.Color {
+    match k {
+        0 => stage.rgb(0x4d3f86)
+        1 => stage.rgb(0x1f8d88)
+        2 => stage.rgb(0xfdb92f)
+        3 => stage.rgb(0x3f93d2)
+        4 => stage.rgb(0x4aa169)
+        _ => stage.rgb(0x35448c)
+    }
+}
+/// Soft clay: a dull shine, and a little light gets into it.
+fn putty(c: stage.Color) -> stage.Mat { stage.Mat { color: c, rough: 0.58, soft: 0.10 } }
+
+/// A floor that curves up into the wall, so there is no line behind the models. It changes color between sets.
+fn backdrop(mut sp: stage.Space, x: f32) {
+    let k = std.f32.clamp(x / stop(1.0), 0.0, 5.0)
+    let low = std.f32.floor(k)
+    let c = tone(low.to_u32()).mix(tone(std.num.min(low.to_u32() + 1, 5)), stage.ease_in_out(stage.span(k - low, 0.2, 0.6)))
+    sp.mesh("sweep", stage.v3(x, 0.0, 0.0), stage.v3(500.0, 1.0, 1.0), stage.Mat { color: c, rough: 1.0, casts: false, recentered: true }) { mut m => sweep(mut m) }
+}
+priv fn row(mut m: stage.Mesh, y: f32, z: f32, n: math.Vec3) {
+    let _ = m.vert(stage.v3(-0.5, y, z), n)
+    let _ = m.vert(stage.v3(0.5, y, z), n)
+}
+priv fn sweep(mut m: stage.Mesh) {
+    let r: f32 = 16.0
+    row(mut m, 0.0, 70.0, math.Vec3.Y)
+    for i in 0..=24u32 {
+        let a = i.to_f32() / 24.0 * stage.TAU * 0.25
+        row(mut m, r - r * cos(a), -12.0 - r * sin(a), stage.v3(0.0, cos(a), sin(a)))
+    }
+    row(mut m, 120.0, -12.0 - r, math.Vec3.Z)
+    m.grid(0, 27, 2)
+}
+
+/// Which take is in front of the camera. `seed` keeps neighbors from changing together.
+priv fn take(s: Props, seed: u32) -> u32 { ((s.t * 6.0).to_u32() + seed) % 3 }
+
+/// How far the surface at `p` is pushed out.
+priv fn swell(p: math.Vec3, seed: f32) -> f32 {
+    let lump = sin(p.x + 1.7 * sin(p.y * 0.9 + seed)) * sin(p.y * 1.1 + 1.3 * sin(p.z * 1.2 + seed * 1.7)) + 0.6 * sin(p.z * 1.3 + 1.5 * sin(p.x * 1.1 + seed * 2.3))
+    let fine = sin(p.x * 3.1 + 2.0 * sin(p.z * 2.3 + seed)) * sin(p.y * 2.9 + 1.7 * sin(p.x * 2.6 - seed))
+    lump * 0.7 + fine * 0.22
+}
+/// The shape every take shares, and a little that is new in each.
+priv fn dent(p: math.Vec3, a: f32, b: f32) -> f32 { swell(p, a) + swell(p, b) * 0.26 }
+/// Presses a finished shape out of true. `size` is the width of a dent.
+fn knead(mut m: stage.Mesh, amount: f32, size: f32, seed: u32, take: u32) {
+    let k = 2.4 / size
+    let h: f32 = 0.02
+    let a = seed.to_f32() * 3.7
+    let b = seed.to_f32() * 5.3 + take.to_f32() * 11.0 + 2.0
+    let i: u64 = 0
+    while i < m.verts.len() {
+        let p = stage.v3(m.verts[i], m.verts[i + 1], m.verts[i + 2])
+        let n = stage.v3(m.verts[i + 3], m.verts[i + 4], m.verts[i + 5])
+        let q = p.scale(k)
+        let v = dent(q, a, b)
+        let slope = stage.v3(dent(q.add(stage.v3(h, 0.0, 0.0)), a, b) - v, dent(q.add(stage.v3(0.0, h, 0.0)), a, b) - v, dent(q.add(stage.v3(0.0, 0.0, h)), a, b) - v).scale(k / h * amount)
+        let tilt = n.sub(slope.sub(n.scale(n.dot(slope)))).normalize_or_zero()
+        let at = p.add(n.scale(v * amount))
+        m.verts[i] = at.x
+        m.verts[i + 1] = at.y
+        m.verts[i + 2] = at.z
+        m.verts[i + 3] = tilt.x
+        m.verts[i + 4] = tilt.y
+        m.verts[i + 5] = tilt.z
+        i += 6
+    }
+}
+/// A ball rolled between two palms. `fine` is for the ones seen close up.
+fn lump(s: Props, mut sp: stage.Space, at: math.Vec3, r: f32, c: stage.Color, seed: u32, fine: bool = false) {
+    let v = take(s, seed)
+    let turn = math.Quat.from_rotation_y(dice(seed) * stage.TAU).mul(math.Quat.from_rotation_x(dice(seed + 9) * stage.TAU))
+    sp.turned(at, turn, math.Vec3.splat(r)) { mut sp =>
+        sp.mesh("lump $v $fine", math.Vec3.ZERO, math.Vec3.ONE, putty(c)) { mut m =>
+            m.ball(if fine { 72 } else { 32 })
+            knead(mut m, 0.040, 1.0, 1, v)
+        }
+    }
+}
+/// A block with soft edges, centered on `at`.
+fn slab(s: Props, mut sp: stage.Space, at: math.Vec3, size: math.Vec3, round: f32, c: stage.Color, seed: u32 = 0) {
+    let v = take(s, seed)
+    sp.mesh("slab ${size.x} ${size.y} ${size.z} $round $seed $v", at, math.Vec3.ONE, putty(c)) { mut m =>
+        brick(mut m, size, round)
+        knead(mut m, std.f32.min(0.045, size.y * 0.07), 1.7, seed + 2, v)
+    }
+}
+/// An upright roll of clay from radius `low` to `high`, standing on `at`.
+fn roll(s: Props, mut sp: stage.Space, at: math.Vec3, low: f32, high: f32, h: f32, c: stage.Color, seed: u32 = 0) {
+    let v = take(s, seed)
+    let press = std.f32.min(0.04, std.f32.min(low, h) * 0.10)
+    sp.mesh("roll $low $high $h $seed $v", at, math.Vec3.ONE, putty(c)) { mut m =>
+        drum(mut m, low, high, h)
+        knead(mut m, press, 1.3, seed + 5, v)
+    }
+}
+/// Fine enough to be kneaded, which `Mesh.block` is not.
+priv fn brick(mut m: stage.Mesh, size: math.Vec3, round: f32) {
+    let r = std.f32.min(round, std.f32.min(size.x, std.f32.min(size.y, size.z)) * 0.49)
+    let core = size.scale(0.5).sub(math.Vec3.splat(r))
+    for side in 0..6u32 {
+        // `u` runs across, `v` up and `n` out of each side.
+        let (u, v, n) = match side {
+            0 => (math.Vec3.Z.scale(-1.0), math.Vec3.Y, math.Vec3.X)
+            1 => (math.Vec3.Z, math.Vec3.Y, math.Vec3.X.scale(-1.0))
+            2 => (math.Vec3.X, math.Vec3.Z.scale(-1.0), math.Vec3.Y)
+            3 => (math.Vec3.X, math.Vec3.Z, math.Vec3.Y.scale(-1.0))
+            4 => (math.Vec3.X, math.Vec3.Y, math.Vec3.Z)
+            _ => (math.Vec3.X.scale(-1.0), math.Vec3.Y, math.Vec3.Z.scale(-1.0))
+        }
+        let across = ticks(std.f32.abs(core.dot(u)))
+        let up = ticks(std.f32.abs(core.dot(v)))
+        let first = (m.verts.len() / 6).to_u32()
+        for b in up {
+            for a in across {
+                let lean = u.scale(a.0).add(v.scale(b.0)).add(n).normalize_or_zero()
+                let base = u.scale(a.1).add(v.scale(b.1)).add(n.scale(std.f32.abs(core.dot(n))))
+                let _ = m.vert(base.add(lean.scale(r)), lean)
+            }
+        }
+        m.grid(first, up.len().to_u32(), across.len().to_u32())
+    }
+}
+/// Steps along one side of a brick: how far the surface leans there, and where on the core it is.
+priv fn ticks(half: f32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for i in 0..4u32 { out.push((0.0 - std.f32.tan((4 - i).to_f32() / 4.0 * stage.TAU / 8.0), 0.0 - half)) }
+    let n = std.num.clamp((half * 2.0 / 0.3).to_u32(), 1, 30)
+    for i in 0..=n { out.push((0.0, 0.0 - half + 2.0 * half * i.to_f32() / n.to_f32())) }
+    for i in 1..=4u32 { out.push((std.f32.tan(i.to_f32() / 4.0 * stage.TAU / 8.0), half)) }
+    out
+}
+priv fn drum(mut m: stage.Mesh, low: f32, high: f32, h: f32) {
+    let r = std.f32.min(0.16, std.f32.min(h, std.f32.min(low, high)) * 0.42)
+    let pts: Vec<math.Vec2> = []
+    let nrm: Vec<math.Vec2> = []
+    let lean = math.Vec2.new(h, low - high).normalize_or_zero()
+    for i in 0..5u32 {
+        pts.push(math.Vec2.new((low - r) * i.to_f32() / 4.0, 0.0))
+        nrm.push(math.Vec2.new(0.0, -1.0))
+    }
+    for i in 1..=5u32 {
+        let a = i.to_f32() / 5.0 * stage.TAU * 0.25
+        pts.push(math.Vec2.new(low - r + r * sin(a), r - r * cos(a)))
+        nrm.push(math.Vec2.new(sin(a), 0.0 - cos(a)))
+    }
+    let n = std.num.clamp((h / 0.25).to_u32(), 1, 30)
+    for i in 0..=n {
+        let u = i.to_f32() / n.to_f32()
+        pts.push(math.Vec2.new(stage.mix(low, high, u), stage.mix(r, h - r, u)))
+        nrm.push(lean)
+    }
+    for i in 1..=5u32 {
+        let a = i.to_f32() / 5.0 * stage.TAU * 0.25
+        pts.push(math.Vec2.new(high - r + r * cos(a), h - r + r * sin(a)))
+        nrm.push(math.Vec2.new(cos(a), sin(a)))
+    }
+    for i in 1..=4u32 {
+        pts.push(math.Vec2.new((high - r) * (1.0 - i.to_f32() / 4.0), h))
+        nrm.push(math.Vec2.new(0.0, 1.0))
+    }
+    m.lathe(pts, nrm, 40)
+}
+/// A tongue of flame standing on `at`, with a new shape for every picture.
+fn flame(s: Props, mut sp: stage.Space, at: math.Vec3, size: f32) {
+    if size < 0.03 { return }
+    let v = (s.t * 12.0).to_u32() % 4
+    let lick = sin(s.t * 9.0) * 0.10
+    for k in 0..2u32 {
+        let c = if k == 0 { stage.rgb(0xff7a1c) } else { stage.rgb(0xffd94a) }
+        let w = size * (if k == 0 { 1.0 } else { 0.50 })
+        sp.group(x: at.x, y: at.y + (if k == 0 { 0.0 } else { size * 0.22 }), z: at.z + (if k == 0 { 0.0 } else { size * 0.36 }), roll: lick, scale: w) { mut sp =>
+            sp.mesh("flame $v", math.Vec3.ZERO, math.Vec3.ONE, stage.Mat { color: c, rough: 0.6, glow: 0.75, casts: false }) { mut m =>
+                tongue(mut m, v)
+            }
+        }
+    }
+}
+priv fn tongue(mut m: stage.Mesh, v: u32) {
+    let pts: Vec<math.Vec2> = []
+    for i in 0..=20u32 {
+        let u = i.to_f32() / 20.0
+        pts.push(math.Vec2.new(0.60 * std.f32.pow(std.f32.max(sin(std.f32.pow(u, 0.62) * stage.TAU * 0.5), 0.0), 0.9) * (1.0 - 0.25 * u), u * 2.1))
+    }
+    let nrm: Vec<math.Vec2> = []
+    for i in 0..pts.len() {
+        let a = pts[if i == 0 { 0 } else { i - 1 }]
+        let b = pts[std.num.min(i + 1, pts.len() - 1)]
+        nrm.push(math.Vec2.new(b.y - a.y, a.x - b.x).normalize_or_zero())
+    }
+    m.lathe(pts, nrm, 28)
+    knead(mut m, 0.05, 0.9, 30 + v * 3, v)
+}
+/// A glass jar standing on its mouth at `at`. You see through it, so it has bright edges.
+fn jar(mut sp: stage.Space, at: math.Vec3, r: f32, h: f32) {
+    let glass = stage.Mat { color: stage.rgb(0xe6f6ff).fade(0.16), rough: 0.12, coat: 1.0, casts: false }
+    sp.mesh("jar $r $h", at, math.Vec3.ONE, glass) { mut m =>
+        let bend = r * 0.42
+        let pts: Vec<math.Vec2> = [math.Vec2.new(r, 0.0), math.Vec2.new(r, h * 0.5)]
+        let nrm: Vec<math.Vec2> = [math.Vec2.new(1.0, 0.0), math.Vec2.new(1.0, 0.0)]
+        for i in 0..=8u32 {
+            let a = i.to_f32() / 8.0 * stage.TAU * 0.25
+            pts.push(math.Vec2.new(r - bend + bend * cos(a), h - bend + bend * sin(a)))
+            nrm.push(math.Vec2.new(cos(a), sin(a)))
+        }
+        pts.push(math.Vec2.new(0.0, h))
+        nrm.push(math.Vec2.new(0.0, 1.0))
+        m.lathe(pts, nrm, 48)
+    }
+    let edge = stage.Mat { color: stage.rgb(0xeaf7ff).fade(0.75), rough: 0.2, coat: 1.0, casts: false }
+    sp.ring(at.add(stage.v3(0.0, 0.07, 0.0)), r, 0.07, edge)
+    // A streak of window light down one side.
+    let a: f32 = -0.75
+    sp.rod(at.add(stage.v3(sin(a) * r, h * 0.16, cos(a) * r)), at.add(stage.v3(sin(a) * r, h * 0.72, cos(a) * r)), 0.045, stage.Mat { color: stage.WHITE.fade(0.8), glow: 0.4, casts: false })
+}
+/// Letters cut from a clay sheet, nudged a little for every picture.
+fn letters(s: Props, mut sp: stage.Space, at: math.Vec3, say: str, size: f32, c: stage.Color, seed: u32 = 0) {
+    let v = take(s, seed)
+    sp.group(x: at.x, y: at.y, z: at.z, roll: (dice(seed * 3 + v) - 0.5) * 0.016, yaw: (dice(seed * 3 + v + 40) - 0.5) * 0.05) { mut sp =>
+        sp.text(math.Vec3.ZERO, say, putty(c), size: size, depth: 0.30, weight: 900.0)
+    }
+}
+
+test "every corner of a kneaded shape is a real number" {
+    let m = stage.Mesh {}
+    for v in 0..4u32 { tongue(mut m, v) }
+    drum(mut m, 0.95, 0.10, 3.1)
+    brick(mut m, stage.v3(9.2, 0.42, 5.0), 0.18)
+    knead(mut m, 0.04, 1.5, 2, 1)
+    assert m.verts.len() > 1000
+    for x in m.verts { assert std.f32.is_finite(x) }
+}

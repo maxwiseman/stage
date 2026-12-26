@@ -1,0 +1,23 @@
+namespace reactions
+
+fn scale_slide() -> stage.Slide<State> {
+    stage.Slide { key: "scale", title: "Balance water", draw: scale, ui: .Some(scale_ui),
+        scene: .Some(stage.Scene { tick: scale_tick, shot: scale_shot, set: scale_set }), notes: """
+        Hydrogen and oxygen make water. With one of each the left side is too heavy. Ask what is left over: one oxygen atom.
+
+        Let students call out the next step. Each fix breaks something else at first: a second water needs two more hydrogens. That is what balancing is like.
+
+        The arms tip by real masses: H is 1, C is 12, N is 14, O is 16. The counts at the top say why.
+
+        If someone finds 4, 2, 4, it is balanced too. Ask for the smallest numbers that work.
+        """ }
+}
+priv fn scale_tick(mut s: State, in: stage.Input, begin: bool) {
+    if begin { s.live.scale = Bench { tilt: stage.Spring { x: 0.165 } } }
+    if in.preview() { s.live.scale = Bench { n: [2, 1, 2, 1] } }
+    s.live.scale.step(in.dt)
+}
+priv fn scale_shot(s: State, g: stage.Gfx) -> stage.Shot { bench_shot(3.0) }
+priv fn scale_set(s: State, mut sp: stage.Space) { put_bench(s.held, s.held.scale, mut sp) }
+priv fn scale(mut s: State, mut g: stage.Gfx) { bench_words(s.live.scale, mut g) }
+priv fn scale_ui(mut s: State, mut g: stage.Gfx) { bench_ui(mut s.live.scale, mut g) }

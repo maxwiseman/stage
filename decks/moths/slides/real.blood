@@ -1,0 +1,118 @@
+/// Draw what you expect, then see what happened. The counts are from one light trap over forty summers.
+namespace moths
+
+fn real_slide() -> stage.Slide<State> {
+    stage.Slide { key: "real", title: "Then the air got cleaner", draw: real, ui: .Some(real_ui), notes: """
+        After 1956 Britain passed clean air laws and the trees slowly turned pale again. In 1959, 93 of 100 moths in this trap were dark.
+
+        Have someone draw the line they expect across the graph by dragging. Ask the class to argue about its shape. Then show the data.
+
+        It fell from 93% in 1959 to 12% in 1998, slowly at first and then fast. That is the same rule running the other way.
+
+        Data: 18,255 moths trapped at Caldy Common, near Liverpool. Table 1 of the 1999 paper by Grant and Clarke in the Journal of the Lepidopterists' Society 53(3).
+        """ }
+}
+/// Dark moths and all others caught each summer from 1959 to 1998.
+const CAUGHT: [[f32; 2]; 40] = [
+    [264.0, 19.0], [212.0, 13.0], [401.0, 30.0], [747.0, 55.0], [910.0, 85.0], [573.0, 62.0], [431.0, 47.0], [273.0, 26.0]
+    [366.0, 31.0], [425.0, 52.0], [565.0, 45.0], [770.0, 78.0], [188.0, 19.0], [247.0, 29.0], [283.0, 35.0], [277.0, 36.0]
+    [233.0, 36.0], [371.0, 75.0], [428.0, 62.0], [296.0, 59.0], [498.0, 134.0], [482.0, 155.0], [296.0, 111.0], [88.0, 34.0]
+    [445.0, 244.0], [215.0, 137.0], [460.0, 400.0], [382.0, 423.0], [182.0, 262.0], [73.0, 106.0], [65.0, 154.0], [51.0, 103.0]
+    [241.0, 692.0], [259.0, 861.0], [63.0, 211.0], [65.0, 283.0], [46.0, 215.0], [17.0, 184.0], [17.0, 221.0], [26.0, 200.0]
+]
+fn share_in(i: u64) -> f32 { CAUGHT[i][0] / (CAUGHT[i][0] + CAUGHT[i][1]) }
+/// `line` is what the audience drew for each year, below 0 where nothing is drawn yet.
+@derive(Copy) @repr(C)
+pub struct Guess { pub line: [f32; 40] = [-1.0; 40], pub last: u32 = 99, pub told: f32 = 0.0, pub show: bool = false }
+const PLOT_X: f32 = 44.0
+const PLOT_Y: f32 = 42.0
+const PLOT_H: f32 = 92.0
+const YEAR: f32 = 6.0
+
+priv fn real(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "real") { s.guess = Guess {} }
+    let q = grid(g)
+    let p = s.guess
+    if g.in.preview() {
+        p.show = true
+        p.told = 1.0
+    }
+    p.line[0] = share_in(0)
+    let at = pointer(g, q)
+    let inside = at.x >= PLOT_X && at.x < PLOT_X + 40.0 * YEAR && at.y >= PLOT_Y - 6.0 && at.y < PLOT_Y + PLOT_H + 6.0
+    if g.in.down != 0 && inside && !p.show && !g.in.preview() {
+        let year = std.num.clamp(((at.x - PLOT_X) / YEAR).to_u32(), 1, 39)
+        let value = std.f32.clamp(1.0 - (at.y - PLOT_Y) / PLOT_H, 0.0, 1.0)
+        // A quick stroke skips years, so fill in the ones it passed.
+        if p.last < 40 && p.last != year {
+            let from = p.line[p.last.to_u64()]
+            let lo = std.num.min(p.last, year)
+            let hi = std.num.max(p.last, year)
+            for k in lo..hi {
+                if k == 0 { continue }
+                let u = std.f32.abs(k.to_f32() - p.last.to_f32()) / (hi - lo).to_f32()
+                p.line[k.to_u64()] = stage.mix(from, value, u)
+            }
+        }
+        p.line[year.to_u64()] = value
+        p.last = year
+    } else { p.last = 99 }
+    if p.show { p.told = std.f32.min(p.told + g.dt / 2.4, 1.0) }
+    say(mut g, 14.0, 12.0, if p.told >= 1.0 { "93% DARK. THEN 12%." } else { "THE AIR GETS CLEAN." }, WHITE, 2.0)
+    g.rect(stage.rect(PLOT_X, PLOT_Y, 40.0 * YEAR, PLOT_H), fill: SLATE)
+    for k in 0..5u32 {
+        let y = PLOT_Y + PLOT_H * k.to_f32() * 0.25
+        g.rect(stage.rect(PLOT_X, std.f32.min(y, PLOT_Y + PLOT_H - 1.0), 40.0 * YEAR, 1.0), fill: BLACK)
+        if k % 2 == 0 { say(mut g, PLOT_X - 4.0, y - 3.0, "${100 - k * 25}%", GREY, 1.0, 2.0) }
+    }
+    for k in 0..4u32 { say(mut g, PLOT_X + (k * 10 + 1).to_f32() * YEAR + 3.0, PLOT_Y + PLOT_H + 5.0, "${1960 + k * 10}", GREY, 1.0, 1.0) }
+    let shown = (p.told * 40.0).to_u64()
+    for i in 0..40 {
+        let x = PLOT_X + i.to_f32() * YEAR
+        if i < shown || i == 0 {
+            let tall = std.f32.round(share_in(i) * PLOT_H)
+            g.rect(stage.rect(x, PLOT_Y, YEAR - 1.0, PLOT_H), fill: PALE)
+            g.rect(stage.rect(x, PLOT_Y + PLOT_H - tall, YEAR - 1.0, tall), fill: DARK)
+        }
+    }
+    if p.told >= 1.0 {
+        say(mut g, PLOT_X + 10.0, PLOT_Y + PLOT_H - 14.0, "DARK", PALE)
+        say(mut g, PLOT_X + 40.0 * YEAR - 10.0, PLOT_Y + 8.0, "PALE", DARK, 1.0, 2.0)
+    }
+    let any = false
+    for i in 1..40 {
+        if p.line[i] < 0.0 { continue }
+        any = true
+        let y = std.f32.round((1.0 - p.line[i]) * (PLOT_H - 2.0))
+        let before = if p.line[i - 1] < 0.0 { y } else { std.f32.round((1.0 - p.line[i - 1]) * (PLOT_H - 2.0)) }
+        let x = PLOT_X + i.to_f32() * YEAR
+        g.rect(stage.rect(x - 1.0, PLOT_Y + std.f32.min(y, before), 2.0, std.f32.abs(y - before) + 2.0), fill: RED)
+        g.rect(stage.rect(x, PLOT_Y + y, YEAR, 2.0), fill: RED)
+    }
+    if !any && !p.show {
+        say(mut g, PLOT_X + 124.0, PLOT_Y + 38.0, "DRAW WHAT YOU THINK\nHAPPENS NEXT", if std.f32.rem_euclid(g.t, 1.4) < 1.0 { GOLD } else { GREY }, 1.0, 1.0)
+    }
+    s.guess = p
+}
+priv fn real_ui(mut s: State, mut g: stage.Gfx) {
+    if !s.guess.show {
+        if g.main_button("reveal", stage.rect(1440.0, 900.0, 396.0, 96.0), "Show the data", symbol: "eye", tint: RED) { s.guess.show = true }
+    }
+    if g.button("redraw", stage.rect(1140.0, 900.0, 276.0, 96.0), "Start over", symbol: "arrow.counterclockwise") { s.guess = Guess {} }
+}
+test "the counts add up to the paper's total, and their shares match" {
+    let sum: f32 = 0.0
+    for row in CAUGHT { sum += row[0] + row[1] }
+    assert sum == 18255.0
+    assert std.f32.abs(share_in(0) - 0.933) < 0.001 && std.f32.abs(share_in(39) - 0.115) < 0.001
+}
+test "a quick stroke across the graph leaves no gaps" {
+    let s = State {}
+    for k in 0..4u32 {
+        // Cells are 6 canvas units wide at 1920 by 1080.
+        let g = stage.Gfx.new(stage.Input { dt: 0.016, down: 1, px: (PLOT_X + 8.0 + k.to_f32() * 74.0) * 6.0, py: (PLOT_Y + 10.0 + k.to_f32() * 20.0) * 6.0 })
+        real(mut s, mut g)
+    }
+    for i in 1..38 { assert s.guess.line[i] >= 0.0 && s.guess.line[i] <= 1.0 }
+    assert s.guess.line[2] > s.guess.line[36]
+}

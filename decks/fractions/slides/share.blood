@@ -1,0 +1,42 @@
+namespace fractions
+
+fn share_slide() -> stage.Slide<State> {
+    stage.Slide { key: "share", title: "Fair shares", draw: share, notes: """
+        Click a slice to pull it out. Click again to put it back.
+
+        Ask: four friends want to share this pizza. How much does each one get? Take every answer. "One slice", "a quarter" and "a fourth" are all right. "Four" is worth asking about: four what?
+        """ }
+}
+priv fn share(mut s: State, mut g: stage.Gfx) {
+    if begins(mut s, "share") { s.taken = 0 }
+    sheet(mut g, DEEP, 1.0)
+    let x: f32 = 1330.0
+    pizza(mut s, mut g, x, 540.0, 390.0, 4)
+    cut(mut g, LEFT - 4.0, 330.0, "Fair\nshares", 196.0, CREAM, .Left)
+    copy(mut g, LEFT + 6.0, 590.0, "One pizza, four friends.\nHow much does each one get?", CREAM, 44.0, .Left, 700.0)
+}
+/// A pizza whose slices come out when they are clicked. A plate waits underneath.
+fn pizza(mut s: State, mut g: stage.Gfx, x: f32, y: f32, r: f32, n: u32, live: bool = true) {
+    disc(mut g, x, y, r * 1.13, CREAM, lift: 7.0, seed: 4.0)
+    disc(mut g, x, y, r * 0.98, stage.rgb(0xefe2cb), lift: 1.0, seed: 9.0)
+    if live && g.in.pressed != 0 && !g.in.preview() {
+        if slice_under(g, x, y, r, n) is .Some(i) { s.taken ^= 1u32 << i }
+    }
+    for i in 0..n {
+        let k = i.to_u64()
+        let to: f32 = if (s.taken >> i) & 1 == 1 { 1.0 } else { 0.0 }
+        if g.in.preview() { s.out[k] = stage.Spring { x: to } } else { s.out[k].to(to, 0.36, 0.35, g.dt) }
+    }
+    // Lifted slices go on top of the ones still lying down.
+    for pass in 0..2 {
+        for i in 0..n {
+            let up = s.out[i.to_u64()].x
+            if (up > 0.04) == (pass == 1) { slice(mut g, x, y, r, i.to_f32(), n.to_f32(), up) }
+        }
+    }
+}
+fn how_many(bits: u32) -> u32 {
+    let n: u32 = 0
+    for i in 0..12u32 { n += (bits >> i) & 1 }
+    n
+}
