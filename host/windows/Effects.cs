@@ -34,7 +34,7 @@ internal sealed class Effects : IDisposable
     {
         string body = Regex.Replace(source, @",\s*constant\s+Frame\s*&\s*f,\s*texture2d<float>\s+a,\s*texture2d<float>\s+b", ", StageFrame f");
         body = Regex.Replace(body, @"\b(in|out|pass|line|point|sample|texture|matrix|linear|triangle|vector|shared|uniform|technique|filter|noise)\b(?!\s*\(smp)", "stage_$1");
-        body = Regex.Replace(body, @"\b([ab])\.sample\(smp,\s*", "stage_$1.Sample(stage_$1_sampler,");
+        body = Regex.Replace(body, @"\b([ab])\.sample\(smp,\s*", "sample_$1(");
         body = Regex.Replace(body, @"\bfloat([234])\(\s*(-?[\d.]+)\s*\)", "((float$1)($2))");
         string shader = """
             #define mix lerp
@@ -47,14 +47,28 @@ internal sealed class Effects : IDisposable
                 float4 p1;
                 float4 p2;
                 float4 p3;
+                float4 layerSizes;
             };
             Texture2D stage_a : register(t0);
             Texture2D stage_b : register(t1);
             SamplerState stage_a_sampler : register(s0);
             SamplerState stage_b_sampler : register(s1);
+            // Direct2D can tile or pad its input textures. Map normalized deck
+            // coordinates relative to the current pixel using D2D's texel steps.
+            static float4 coordA, coordB;
+            static float2 origin;
+            float4 sample_a(float2 uv) {
+                return stage_a.Sample(stage_a_sampler, coordA.xy + (uv * layerSizes.xy - origin) * coordA.zw);
+            }
+            float4 sample_b(float2 uv) {
+                return stage_b.Sample(stage_b_sampler, coordB.xy + (uv * layerSizes.zw - origin) * coordB.zw);
+            }
             """ + "\n" + body + "\n" + """
             float4 main(float4 position : SV_POSITION, float4 scene : SCENE_POSITION,
                         float4 uv0 : TEXCOORD0, float4 uv1 : TEXCOORD1) : SV_TARGET {
+                origin = scene.xy;
+                coordA = uv0;
+                coordB = uv1;
                 StageFrame f;
                 f.size = viewport.xy;
                 f.scale = viewport.z;
@@ -67,7 +81,8 @@ internal sealed class Effects : IDisposable
             }
             """;
         byte[] bytes = Encoding.UTF8.GetBytes(shader);
-        int result = D3DCompile(bytes, (nuint)bytes.Length, 0, 0, 0, "main", "ps_5_0", 0, 0, out var code, out var errors);
+        // Win2D's PixelShaderEffect accepts shader model 4 bytecode.
+        int result = D3DCompile(bytes, (nuint)bytes.Length, 0, 0, 0, "main", "ps_4_0", 0, 0, out var code, out var errors);
         try
         {
             if (result < 0) throw new InvalidDataException(Encoding.UTF8.GetString(Blob(errors)).TrimEnd('\0'));
@@ -88,8 +103,19 @@ internal sealed class Effects : IDisposable
         {
             if (!shaders.TryGetValue(source, out var effect))
                 shaders.Add(source, effect = new PixelShaderEffect(Compile(source)));
-            if (layers.TryGetValue((int)a[10], out var first)) effect.Source1 = first;
-            if (layers.TryGetValue((int)a[11], out var second)) effect.Source2 = second;
+            if (layers.TryGetValue((int)a[10], out var first))
+            {
+                effect.Source1Mapping = SamplerCoordinateMapping.Unknown;
+                effect.Source1 = first;
+            }
+            if (layers.TryGetValue((int)a[11], out var second))
+            {
+                effect.Source2Mapping = SamplerCoordinateMapping.Unknown;
+                effect.Source2 = second;
+            }
+            if (effect.Properties.ContainsKey("layerSizes"))
+                effect.Properties["layerSizes"] = new Vector4((float)(first?.Size.Width ?? 0), (float)(first?.Size.Height ?? 0),
+                    (float)(second?.Size.Width ?? 0), (float)(second?.Size.Height ?? 0)) * (ds.Dpi / 96);
             effect.Properties["viewport"] = new Vector4(a[6], a[7], ds.Dpi / 96, a[12]);
             for (int i = 0; i < 4; i++)
             {

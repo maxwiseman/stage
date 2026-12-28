@@ -2,6 +2,7 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -14,6 +15,7 @@ namespace Stage;
 
 internal sealed partial class Audience : Window
 {
+    private readonly TitleBar titleBar = new();
     private readonly CanvasControl surface = new() { ClearColor = Colors.Black, IsTabStop = true };
     private readonly Canvas panels = new() { IsHitTestVisible = false };
     private readonly CanvasControl labels = new() { IsHitTestVisible = false, ClearColor = Colors.Transparent };
@@ -24,27 +26,52 @@ internal sealed partial class Audience : Window
     private bool paused;
     private bool fullscreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
 
-    public Audience(Presenter owner, string title)
+    public Audience(Presenter owner)
     {
         presenter = owner;
-        Title = title;
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        var fullScreenButton = new Button
+        {
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+            Width = 40, Height = 32, Padding = new Thickness(0),
+            Content = new FontIcon { Glyph = "\uE740", FontSize = 16 }
+        };
+        AutomationProperties.SetName(fullScreenButton, "Full screen");
+        AutomationProperties.SetAcceleratorKey(fullScreenButton, "F11");
+        ToolTipService.SetToolTip(fullScreenButton, "Full screen (F11)");
+        fullScreenButton.Click += (_, _) =>
+        {
+            surface.Focus(FocusState.Programmatic);
+            FullScreen();
+        };
+        // A header normally expands the bar to 48 DIPs. Keep this single
+        // action level with the standard caption buttons.
+        titleBar.Resources["TitleBarExpandedHeight"] = fullScreenButton.Height;
+        titleBar.Resources["TitleBarMinDragRegionWidth"] = 8d;
+        titleBar.RightHeader = fullScreenButton;
+
         widgets = new(controls, panels);
         labels.Visibility = Visibility.Collapsed;
         widgets.Fade(labels);
-        var root = new Grid { Children = { surface, panels, labels, controls } };
+        var stage = new Grid { Children = { surface, panels, labels, controls } };
+        var root = new Grid { Children = { titleBar, stage } };
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(stage, 1);
         Content = root;
-        AppWindow.Resize(new SizeInt32(1280, 760));
-        var current = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Primary);
-        // FindAll returns a WinRT vector view. Some displays expose indexed
-        // access but not the separate IIterable interface requested by LINQ.
-        var displays = DisplayArea.FindAll();
-        for (int i = 0; i < displays.Count; i++)
-        {
-            var display = displays[i];
-            if (display.DisplayId.Value == current.DisplayId.Value) continue;
-            AppWindow.MoveAndResize(display.WorkArea);
-            break;
-        }
+        SetTitleBar(titleBar);
+
+        // WorkArea is display-relative. Give Restore a centered window on the
+        // presenter's monitor and let Windows handle maximizing to the taskbar.
+        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
+        var area = display.WorkArea;
+        int width = Math.Min(1280, area.Width * 4 / 5);
+        int height = Math.Min(760, area.Height * 4 / 5);
+        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2,
+            area.Y + (area.Height - height) / 2, width, height), display);
+        ((OverlappedPresenter)AppWindow.Presenter).Maximize();
+
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) => Keyboard(e, true)), true);
         root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, e) => Keyboard(e, false)), true);
         surface.Loaded += (_, _) => surface.Focus(FocusState.Programmatic);
@@ -100,7 +127,11 @@ internal sealed partial class Audience : Window
         return f.Fields;
     }
 
-    public void FullScreen() => AppWindow.SetPresenter(fullscreen ? AppWindowPresenterKind.Default : AppWindowPresenterKind.FullScreen);
+    public void FullScreen()
+    {
+        AppWindow.SetPresenter(fullscreen ? AppWindowPresenterKind.Default : AppWindowPresenterKind.FullScreen);
+        titleBar.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     public void Keyboard(KeyRoutedEventArgs e, bool pressed)
     {
@@ -129,8 +160,9 @@ internal sealed partial class Audience : Window
         if (e.Key != VirtualKey.Tab) e.Handled = true;
     }
 
-    public void Resume()
+    public void Resume(string title)
     {
+        titleBar.Title = Title = title;
         widgets.Clear();
         last = 0;
         paused = false;

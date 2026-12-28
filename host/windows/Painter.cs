@@ -275,7 +275,7 @@ internal sealed class Painter(Presentation package, CanvasDevice device) : IDisp
         {
             var a = frame.Words.AsSpan(start, (int)frame.Words[start - 1]);
             var bounds = new Rect(a[1], a[2], a[3], a[4]);
-            float radius = frame.Canvas[start - 1];
+            float radius = (float)Widgets.PanelRadius.TopLeft / canvasScale;
             using var shape = CanvasGeometry.CreateRoundedRectangle(device, bounds, radius, radius);
             using (ds.CreateLayer(1, shape))
             {

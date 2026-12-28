@@ -16,6 +16,7 @@ namespace Stage;
 
 internal sealed partial class Presenter : Window
 {
+    private readonly TitleBar titleBar = new();
     private readonly Grid content = new() { Padding = new Thickness(28, 16, 28, 24), RowSpacing = 16 };
     private readonly TextBlock heading = new() { FontSize = 30, TextWrapping = TextWrapping.Wrap,
         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
@@ -43,7 +44,7 @@ internal sealed partial class Presenter : Window
 
     public Presenter(string[] args)
     {
-        Title = "Stage";
+        titleBar.Title = Title = "Stage";
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new SizeInt32(990, 700));
         for (int i = 0; i < 5; i++)
@@ -91,7 +92,7 @@ internal sealed partial class Presenter : Window
                 examples.Children.Add(Action(name, "\uE768", () => Open(folder)));
         }
         card.Children.Add(examples);
-        card.Children.Add(new Border { CornerRadius = new CornerRadius(8), Child = preview });
+        card.Children.Add(new Border { CornerRadius = Widgets.PanelRadius, Child = preview });
         card.SizeChanged += (_, _) => preview.Height = card.ActualWidth * 9 / 16;
         Grid.SetColumn(card, 1);
         body.Children.Add(card);
@@ -105,7 +106,15 @@ internal sealed partial class Presenter : Window
         navigation.Children.Add(next);
         bottom.Children.Add(navigation);
         Row(bottom, 4);
-        Content = content;
+        ExtendsContentIntoTitleBar = true;
+        var root = new Grid();
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        root.Children.Add(titleBar);
+        Grid.SetRow(content, 1);
+        root.Children.Add(content);
+        Content = root;
+        SetTitleBar(titleBar);
         content.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Tab && !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
@@ -274,10 +283,9 @@ internal sealed partial class Presenter : Window
             present.IsEnabled = true;
             save.IsEnabled = Document.Editable;
             string title = Path.GetFileNameWithoutExtension(Document.PathName);
-            Title = $"{title} — Stage";
-            audience ??= new Audience(this, title);
-            audience.Title = title;
-            audience.Resume();
+            titleBar.Title = Title = $"{title} — Stage";
+            audience ??= new Audience(this);
+            audience.Resume(title);
             if (!reload) audience.Activate();
         }
         catch (Exception error) { Report(error); }
@@ -306,8 +314,9 @@ internal sealed partial class Presenter : Window
         try
         {
             var draw = GetPainter(sender.Device);
-            var frame = Document.Player.Next(draw.Type.Measure);
-            float scale = Math.Min((float)sender.ActualWidth / frame.Floats[Wire.Input.w], (float)sender.ActualHeight / 1080);
+            // Lay out the thumbnail for its own canvas, independent of the projector's aspect ratio.
+            float scale = (float)sender.ActualHeight / 1080;
+            var frame = Document.Player.Next(draw.Type.Measure, (float)sender.ActualWidth / scale);
             draw.Draw(args.DrawingSession, frame, scale, true);
         }
         catch (Exception e) { Report(e); }
@@ -383,7 +392,7 @@ internal sealed partial class Presenter : Window
         painter = null;
         Document?.Dispose();
         Document = null;
-        Title = "Stage";
+        titleBar.Title = Title = "Stage";
         heading.Text = "Open a presentation";
         notes.Text = "Choose a .stage folder to play a presentation, or open an editable deck to see changes as you work.";
         number.Text = "";

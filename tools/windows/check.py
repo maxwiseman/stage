@@ -62,7 +62,9 @@ def test(bundle, temp, gpu):
     starter = temp / "Starter.stage"
     inertia = temp / "Moving deck.stage"
     controls = temp / "Controls.stage"
-    for deck, output in [(source, starter), (ROOT / "decks/inertia", inertia), (ROOT / "tools/controls", controls)]:
+    moths = temp / "Moths.stage"
+    for deck, output in [(source, starter), (ROOT / "decks/inertia", inertia), (ROOT / "tools/controls", controls),
+                         (ROOT / "decks/moths", moths)]:
         run(cli, "build", deck, "--out", output)
         assert (output / "deck.wasm").read_bytes()[:4] == b"\0asm"
         assert not list(output.rglob("*.blood"))
@@ -78,7 +80,9 @@ def test(bundle, temp, gpu):
     for saved in (gallery, example):
         run(cli, "check", saved, env=env)
         assert not list(saved.rglob("*.blood"))
-    for deck, key, count in [(starter, "title", 0), (gallery, "controls", 24)] + ([(example, "hook", None)] if gpu else []):
+    # Moths exercises Win2D shader loading and offscreen layer sampling.
+    cases = [(starter, "title", 0), (gallery, "controls", 24), (moths, "start", None)]
+    for deck, key, count in cases + ([(example, "hook", None)] if gpu else []):
         report = temp / f"{key}.json"
         err = Path(str(report) + ".error")
         # A startup exception can terminate WinUI before a window exists to

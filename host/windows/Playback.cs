@@ -166,12 +166,12 @@ internal sealed class Playback : IDisposable
         return true;
     }
 
-    public Frame Next(TextMeasure measure)
+    public Frame Next(TextMeasure measure, float? width = null)
     {
         Live.State.CopyTo(Preview.State, 0);
         Preview.Time = Live.Time;
         Preview.Fields[Input.hits] = 1 << 1;
-        Step(Preview, 0, Live.Floats[Input.w], 1, measure);
+        Step(Preview, 0, width ?? Live.Floats[Input.w], 1, measure);
         return Preview;
     }
 

@@ -53,6 +53,8 @@ internal sealed class Widgets(Canvas overlay, Canvas panels)
         items.Clear();
     }
 
+    internal static CornerRadius PanelRadius => (CornerRadius)Application.Current.Resources["OverlayCornerRadius"];
+
     private void Glass(Frame frame, double scale)
     {
         int slot = 0;
@@ -65,7 +67,7 @@ internal sealed class Widgets(Canvas overlay, Canvas panels)
             {
                 var glass = new Border
                 {
-                    Background = new AcrylicBrush(), BorderThickness = new Thickness(1),
+                    CornerRadius = PanelRadius, Background = new AcrylicBrush(), BorderThickness = new Thickness(1),
                     BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(55, 255, 255, 255))
                 };
                 Fade(glass);
@@ -80,7 +82,6 @@ internal sealed class Widgets(Canvas overlay, Canvas panels)
             if (brush.TintColor != tint) brush.TintColor = tint;
             if (brush.TintOpacity != opacity) brush.TintOpacity = opacity;
             if (brush.FallbackColor != baseColor) brush.FallbackColor = baseColor;
-            panel.CornerRadius = new CornerRadius(frame.Canvas[start - 1] * scale);
             panel.Width = bounds.Width * scale;
             panel.Height = bounds.Height * scale;
             Canvas.SetLeft(panel, bounds.X * scale);

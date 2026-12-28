@@ -7,7 +7,7 @@ The x64 player uses WinUI 3 for both windows. The presenter has a Mica backdrop,
 1. Extract all of `stage-windows-x86_64.zip` to a local directory. Keep the DLLs, program files and subfolders together. The build targets x64 Windows 10 version 2004 and later. For the full Windows material effects use Windows 11.
 2. Run **StagePlayer.exe**. Under **Try an example**, choose **Inertia** for the braking experiment or **Controls** for the native control gallery. Both run offline. For your own presentation, choose **Open** and select the whole `.stage` folder. A compiled presentation needs no Blood installation, browser or server. Use only presentations you trust.
 3. Use **Space**, **Return**, **Page Down** or the right arrow to advance. Use **Page Up** or the left arrow to go back. When a native control has focus, it can take keyboard input. Click the picture to return focus to the slide.
-4. Use **Full screen**, **F5** or **F11** to toggle full screen. **Esc** leaves full screen. The audience window starts on a second display when one is available. Close the audience window to return to the picker.
+4. The audience window opens maximized on the same monitor as the presenter. Drag its title bar to move it to another display. Select **Full screen** in the audience title bar or presenter toolbar, or press **F5** or **F11** to hide the title bar and taskbar. **Esc** returns to the window. Close the audience window to return to the picker.
 
 ```powershell
 .\StagePlayer.exe "C:\Talks\My talk.stage"
