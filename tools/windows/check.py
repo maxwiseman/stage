@@ -76,10 +76,21 @@ def test(bundle, temp, gpu):
         assert not list(saved.rglob("*.blood"))
     for deck, key, count in [(starter, "title", 0), (gallery, "controls", 24)] + ([(example, "hook", None)] if gpu else []):
         report = temp / f"{key}.json"
-        run(exe, "--smoke", report, deck, env=env)
         err = Path(str(report) + ".error")
+        # A startup exception can terminate WinUI before a window exists to
+        # write the smoke report. Only surface a log updated by this launch.
+        log = Path(os.environ["LOCALAPPDATA"]) / "Stage/last-error.txt"
+        before = log.stat().st_mtime_ns if log.exists() else None
+        try:
+            run(exe, "--smoke", report, deck, env=env)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failure:
+            if err.exists():
+                raise RuntimeError(err.read_text(encoding="utf-8")) from failure
+            if log.exists() and log.stat().st_mtime_ns != before:
+                raise RuntimeError(log.read_text(encoding="utf-8")) from failure
+            raise
         if err.exists():
-            raise RuntimeError(err.read_text())
+            raise RuntimeError(err.read_text(encoding="utf-8"))
         data = json.loads(report.read_text())
         assert data["frames"] >= 4 and data["key"] == key, data
         if count is not None:

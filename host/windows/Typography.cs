@@ -117,7 +117,7 @@ internal sealed class Typography(CanvasDevice device)
         void Vertex(Vector2 p, float z, Vector3 normal)
         {
             indices.Add((uint)vertices.Count / 6);
-            vertices.AddRange([p.X, p.Y, z, normal.X, normal.Y, normal.Z]);
+            vertices.AddRange(new[] { p.X, p.Y, z, normal.X, normal.Y, normal.Z });
         }
         foreach (var t in path.Tessellate())
         {
