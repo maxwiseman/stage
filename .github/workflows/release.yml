@@ -161,6 +161,14 @@ jobs:
           cd smoke
           "$cli" export ../decks/inertia --web --out export
           node ../tools/check-web.mjs export
+      - name: Save the Windows shader test build
+        if: github.ref == 'refs/heads/fix/windows-shader-model-4' && inputs.target == 'windows-x86_64' && needs.draft.outputs.id == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: .stage/dist/stage-windows-x86_64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload verified archives directly to the draft
         id: upload
         if: needs.draft.outputs.id != ''
