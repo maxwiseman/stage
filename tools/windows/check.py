@@ -29,8 +29,12 @@ def files(bundle):
                 "wasmtime.dotnet.dll", "winrt.runtime.dll", "stageplayer.runtimeconfig.json"}
     if missing := required - names:
         raise SystemExit(f"Incomplete Windows archive, missing {sorted(missing)}")
-    if not any(name.endswith(".pri") for name in names):
-        raise SystemExit("Missing WinUI resource indexes")
+    # Dependency indexes (e.g. Microsoft.UI.Xaml.pri) cannot substitute for
+    # the resources used by the application itself.
+    indexes = sorted(name for name in names if name.endswith(".pri"))
+    print("WinUI resource indexes:", indexes, flush=True)
+    if not names.intersection({"resources.pri", "stageplayer.pri"}):
+        raise SystemExit("Missing StagePlayer resource index")
     for item in ["runtime/stage.wgsl", "runtime/engine.wasm", "sdk/package.blood",
                  "Starter/package.blood", "web/wire.js", "Examples/Inertia.stage/models.sgm",
                  "Examples/Inertia.stage/deck.wasm", "Examples/Controls.stage/deck.wasm"]:
@@ -84,6 +88,9 @@ def test(bundle, temp, gpu):
         try:
             run(exe, "--smoke", report, deck, env=env)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failure:
+            status = Path(str(report) + ".status")
+            phase = status.read_text(encoding="utf-8") if status.exists() else "starting the WinUI runtime"
+            print(f"StagePlayer stopped while {phase}", flush=True)
             if err.exists():
                 raise RuntimeError(err.read_text(encoding="utf-8")) from failure
             if log.exists() and log.stat().st_mtime_ns != before:
