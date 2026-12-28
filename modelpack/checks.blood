@@ -1,0 +1,63 @@
+namespace modelpack
+
+test "shared texture bytes and sampler flags determine the image ID" {
+    let p = Pack.new()
+    let image: [u8;3] = [1,2,3]
+    assert p.image(image,64) == 1
+    assert p.image(image,64) == 1
+    assert p.image(image,96) == 2
+    assert p.material([1,2,0]) == 1
+    assert p.material([1,2,0]) == 1
+    assert p.bytes.len() == 4+2*20+16
+}
+
+test "GLB conversion preserves both pivots and generates missing normals" {
+    let json = """
+        {"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],
+         "nodes":[{"name":"arm","translation":[2,0,0],"children":[1]},{"translation":[0,3,0],"mesh":0}],
+         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1}}]}],
+         "accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126},
+                      {"bufferView":0,"byteOffset":12,"count":3,"type":"VEC3","componentType":5121,"normalized":true}],
+         "bufferViews":[{"buffer":0,"byteLength":48,"byteStride":16}]}
+        """
+    while json.len()%4 != 0 { json.push(" ") }
+    let glb = std.bytes.Bytes.new()
+    for v in [0x46546c67u32,2u32,(28+json.len()+48).to_u32(),json.len().to_u32(),0x4e4f534au32] { glb.push_u32_le(v) }
+    glb.push_str(json)
+    glb.push_u32_le(48)
+    glb.push_u32_le(0x004e4942)
+    for i in 0..3 {
+        glb.push_u32_le(std.f32.to_bits(if i == 1 { 1.0 } else { 0.0 }))
+        glb.push_u32_le(std.f32.to_bits(if i == 2 { 1.0 } else { 0.0 }))
+        glb.push_u32_le(0)
+        glb.push_u32_le(255)
+    }
+    let p = Pack.new()
+    let ok = try { p.glb("rig.glb",glb)?; true } catch { Invalid { .. } => false }
+    assert ok
+    let data = p.bytes.view_of()
+    assert data.len() == 20+192+144+12
+    assert word(data,4) == 3
+    assert std.f32.from_bits(word(data,20)) == stage.wire.id("rig.glb").to_f32()
+    assert std.f32.from_bits(word(data,24)) == stage.wire.id("arm").to_f32()
+    assert std.f32.from_bits(word(data,20+14*4)) == 3.0
+    assert std.f32.from_bits(word(data,20+25*4)) == 2.0
+    assert std.f32.from_bits(word(data,212+6*4)) == 1.0
+    assert std.f32.from_bits(word(data,212+8*4)) == 1.0
+    assert std.f32.from_bits(word(data,212+11*4)) == 1.0
+    assert word(data,data.len()-4) == 2
+}
+
+test "out of range and overflowing vertex spans are rejected before decoding" {
+    let json = """
+        {"accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126}],
+         "bufferViews":[{"buffer":0,"byteLength":32,"byteStride":18446744073709551615}]}
+        """
+    let doc = std.json.Value.parse(json) ?? .Null
+    let invalid = try { let _ = accessor(doc,32,0,3)?; false } catch { Invalid { .. } => true }
+    assert invalid
+    let pack = Pack.new()
+    let header: [u8;10] = [0;10]
+    let incomplete = try { pack.glb("broken.glb",header)?; false } catch { Invalid { .. } => true }
+    assert incomplete
+}

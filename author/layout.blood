@@ -1,0 +1,208 @@
+/// The compiler's C header is the source of truth for opaque deck state.
+/// Reconstruct @repr(C) records in declaration order, including tail padding
+/// and array strides. Compare against the compiler's own size assertions.
+namespace author
+
+struct Field { name: str, record: u64, offset: u64 = 0, dimensions: Vec<u64> = [] }
+struct Record { name: str, size: u64 = 0, alignment: u64 = 1, fields: Vec<Field> = [] }
+struct Layout { records: Vec<Record> = [], state: u64 = 0, motion: u64 = 0 }
+
+fn align(n: u64, unit: u64) -> u64 { ((n+unit-1)/unit)*unit }
+
+fn Layout.find(layout: Layout, name: str) -> u64 fails { Problem } {
+    for i in 0..layout.records.len() { if layout.records[i].name == name { return i } }
+    fail problem("Unknown type '$name' in deck header")
+}
+
+fn Layout.add(mut layout: Layout, name: str, size: u64) {
+    layout.records.push(Record { name: name.clone(), size, alignment: size })
+}
+
+fn Layout.field(layout: Layout, line: str, mut record: Record) fails { Problem } {
+    let words = line.replace(";","").split(" ")
+    if words.len() != 2 { fail problem("Invalid field '$line' in deck header") }
+    let id = layout.find(words[0])?
+    let names = words[1].replace("]","").split("[")
+    let dimensions: Vec<u64> = []
+    let size = layout.records[id].size
+    for i in 1..names.len() {
+        let n = std.num.parse_u64(names[i]) ?? fail problem("Invalid array length in $line")
+        if n == 0 || size > 0xffffffff/n { fail problem("Invalid array size in $line") }
+        dimensions.push(n)
+        size *= n
+    }
+    let alignment = layout.records[id].alignment
+    record.alignment = std.num.max(record.alignment,alignment)
+    let offset = align(record.size,alignment)
+    record.fields.push(Field { name: names[0].clone(), record: id, offset, dimensions })
+    record.size = offset+size
+}
+
+fn layout_of(header: str) -> Layout fails { Problem } {
+    let layout = Layout {}
+    layout.add("bool",1)
+    layout.add("float",4)
+    layout.add("double",8)
+    for bits in [8u64,16u64,32u64,64u64] {
+        layout.add("int${bits}_t",bits/8)
+        layout.add("uint${bits}_t",bits/8)
+    }
+    let name = ""
+    let current = Record { name: "" }
+    let sizes: Map<str,u64> = Map.new()
+    for line in header.lines() {
+        if line.starts_with("typedef struct ") {
+            let words = line.split(" ")
+            current = Record { name: words.get(2) ?? "" }
+        } else if !current.name.is_empty() {
+            if line.starts_with("}") {
+                current.size = align(current.size,current.alignment)
+                layout.records.push(move current)
+                current = Record { name: "" }
+            } else { layout.field(line.trim(),mut current)? }
+        } else if line.starts_with("static_assert(sizeof(") {
+            let fields = line.split(") == ")
+            if fields.len() != 2 { fail problem("Malformed size assertion in deck header") }
+            let size = std.num.parse_u64(fields[1].split(",")[0]) ?? fail problem("Invalid record size in deck header")
+            sizes.insert(fields[0].replace("static_assert(sizeof(",""),size)
+        } else if line.starts_with("extern void deck_init(") {
+            name = line.replace("extern void deck_init(","").split(" ")[0].clone()
+        }
+    }
+    for record in layout.records {
+        if !record.fields.is_empty() && (sizes.get(record.name) ?? 0) != record.size {
+            fail problem("Unexpected native layout for ${record.name}")
+        }
+    }
+    layout.state = layout.find(name)?
+    layout.motion = layout.find("stage_Motion")?
+    if layout.records[layout.find("stage_Input")?].size != std.mem.size_of<stage.Input>() ||
+        layout.records[layout.find("stage_Out")?].size != std.mem.size_of<stage.Out>() ||
+        layout.records[layout.motion].size != std.mem.size_of<stage.Motion>() {
+        fail problem("Stage SDK and player have different wire layouts")
+    }
+    layout
+}
+
+fn path_parts(path: str) -> Vec<str> fails { Problem } {
+    let parts: Vec<str> = []
+    let i: u64 = 0
+    let invalid = "Invalid field path '$path'"
+    while i < path.len() {
+        let start = i
+        while i < path.len() && path.byte(i) != '.' && path.byte(i) != '[' && path.byte(i) != ']' { i += 1 }
+        if i == start { fail problem(invalid) }
+        let name: view str = path[start..i]
+        parts.push(name.to_owned())
+        while i < path.len() && path.byte(i) == '[' {
+            i += 1
+            let from = i
+            while i < path.len() && path.byte(i) >= '0' && path.byte(i) <= '9' { i += 1 }
+            if from == i || i == path.len() || path.byte(i) != ']' { fail problem(invalid) }
+            let subscript: view str = path[from..i]
+            parts.push(subscript.to_owned())
+            i += 1
+        }
+        if i == path.len() { break }
+        if path.byte(i) != '.' || i+1 == path.len() { fail problem(invalid) }
+        i += 1
+    }
+    parts
+}
+
+fn unknown(path: str, part: str) -> Problem { problem("Unknown field '$path' at '$part'") }
+
+fn json_field(value: str, path: str) -> str fails { Problem } {
+    if path.is_empty() { return value.clone() }
+    json_path(std.json.Cursor.new(value),path,path_parts(path)?)?
+}
+
+fn json_path(node: std.json.Cursor, path: str, parts: [str]) -> str fails { Problem } {
+    if parts.len() == 0 { return std.text.from_utf8_lossy(node.raw() ?? fail problem("Invalid JSON value")) }
+    let part = parts[0].clone()
+    if (node.kind() ?? fail unknown(path,part)) is .Array {
+        let i = std.num.parse_u64(part) ?? fail unknown(path,part)
+        return json_path(node.index(i) ?? fail unknown(path,part),path,parts[1..])?
+    }
+    json_path(node.field(part) ?? fail unknown(path,part),path,parts[1..])?
+}
+
+fn scalar(name: str, bytes: [u8]) -> str fails { Problem } {
+    let raw: u64 = 0
+    for i in 0..bytes.len() { raw |= bytes[i].to_u64() << (i*8) }
+    if name == "bool" { return std.json.encode(raw != 0) }
+    if name == "double" || name == "float" {
+        let x = if name == "double" { std.f64.from_bits(raw) } else { std.f32.from_bits(raw.to_u32()).to_f64() }
+        if !std.f64.is_finite(x) { fail problem("Non-finite number in deck state") }
+        return std.json.encode(x)
+    }
+    if name.starts_with("int") && bytes[bytes.len()-1] >= 128 {
+        let mask = std.u64.MAX >> (64-bytes.len()*8)
+        return "-${(raw ^ mask)+1}"
+    }
+    "$raw"
+}
+
+/// Descend only the requested branch. An 'until' on a single value should
+/// not allocate a JSON tree for an entire deck on every tick.
+fn Layout.value(layout: Layout, record: u64, dimensions: [u64], bytes: [u8], path: str, parts: [str]) -> str fails { Problem } {
+    if dimensions.len() > 0 {
+        let n = dimensions[0]
+        let stride = bytes.len()/n
+        if parts.len() > 0 {
+            let i = std.num.parse_u64(parts[0]) ?? fail unknown(path,parts[0])
+            if i >= n { fail unknown(path,parts[0]) }
+            return layout.value(record,dimensions[1..],bytes[i*stride..(i+1)*stride],path,parts[1..])?
+        }
+        let out = "["
+        for i in 0..n {
+            if i > 0 { out.push(",") }
+            out.push(layout.value(record,dimensions[1..],bytes[i*stride..(i+1)*stride],path,parts)?)
+        }
+        out.push("]")
+        return out
+    }
+    let out = "{"
+    for f in layout.records[record].fields {
+        if parts.len() > 0 && parts[0] != f.name { continue }
+        let size = layout.records[f.record].size
+        for n in f.dimensions { size *= n }
+        let slice = bytes[f.offset..f.offset+size]
+        if parts.len() > 0 { return layout.value(f.record,f.dimensions,slice,path,parts[1..])? }
+        if out.len() > 1 { out.push(",") }
+        out.push(std.json.encode(f.name))
+        out.push(":")
+        out.push(layout.value(f.record,f.dimensions,slice,path,parts)?)
+    }
+    if parts.len() > 0 { fail unknown(path,parts[0]) }
+    if layout.records[record].fields.is_empty() { return scalar(layout.records[record].name,bytes)? }
+    out.push("}")
+    out
+}
+
+fn Layout.read(layout: Layout, record: u64, bytes: [u8], path: str) -> str fails { Problem } {
+    if bytes.len() != layout.records[record].size { fail problem("Mismatched state size") }
+    let empty: Vec<u64> = []
+    layout.value(record,empty,bytes,path,path_parts(path)?)?
+}
+
+/// All players keep state only when all existing fields have the same
+/// declaration and layout. End at the last byte used, before tail padding,
+/// so an appended field initialized by deck_init keeps its default.
+fn Layout.state_fields(layout: Layout, record: u64) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    for field in layout.records[record].fields {
+        let ty = layout.records[field.record]
+        let size = ty.size
+        let name = field.name.clone()
+        for n in field.dimensions { size *= n; name.push("[$n]") }
+        name.push(";")
+        let row = std.buf.new<std.json.Value>()
+        row.push(.Str { value: ty.name.clone() })
+        row.push(.Str { value: move name })
+        row.push(std.json.Value.from_u64(field.offset+size))
+        row.push(if ty.fields.is_empty() { .Null } else { layout.state_fields(field.record) })
+        rows.push(.List { items: move row })
+    }
+    .List { items: move rows }
+}

@@ -1,0 +1,194 @@
+/// A compiled presentation is a portable, read-only directory. Include only
+/// runtime assets. Neither the compiler, the SDK nor the original deck is
+/// consulted when opening one.
+namespace author
+
+@derive(std.Json)
+struct Asset { path: str, sha256: str }
+
+@derive(std.Json)
+struct Presentation {
+    format: u32
+    abi: str
+    name: str
+    layout: std.json.Value
+    models: Vec<str>
+    files: Vec<Asset>
+}
+
+fn is_presentation(deck: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    !std.sys.Fs.exists("$deck/package.blood")? && std.sys.Fs.exists("$deck/manifest.json")?
+}
+
+fn portable_path(path: str) -> bool {
+    // Presentations built on a case-sensitive POSIX volume must extract
+    // cleanly on Windows too, including names with an image extension.
+    if path.is_empty() { return false }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c < 32 || c == '\\' || c == ':' || c == '?' || c == '*' || c == '"' || c == '<' || c == '>' || c == '|' { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(" ") || part.ends_with(".") { return false }
+        let base = std.text.ascii_lower_str(part.split(".")[0])
+        if base == "con" || base == "prn" || base == "aux" || base == "nul" { return false }
+        if base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")) &&
+            base.byte(3) >= '1' && base.byte(3) <= '9' { return false }
+    }
+    true
+}
+
+fn runtime_asset(path: str) -> bool {
+    let ext = extension(path)
+    (web_asset(ext) && ext != "glb") || path == "gpu/assets.stagepack" || (path.starts_with("gpu/") && ext == "wgsl")
+}
+
+/// Keep only compiler-issued type metadata needed by 'inspect'. No deck
+/// source, function bodies, toolchain paths or generated glue ship here.
+fn reflection(header: str) -> str {
+    let text = ""
+    let record = false
+    for line in header.lines() {
+        if line.starts_with("typedef struct ") { record = true }
+        if record || line.starts_with("static_assert(sizeof(") || line.starts_with("extern void deck_init(") {
+            text.push(line)
+            text.push("\n")
+        }
+        if line.starts_with("}") { record = false }
+    }
+    text
+}
+
+fn Presentation.add(mut p: Presentation, dir: str, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !portable_path(path) { fail problem("Invalid presentation asset path: $path") }
+    let target = "$dir/$path"
+    if std.sys.Fs.exists(target)? { fail problem("Two presentation files use $path") }
+    std.sys.Fs.make_dir_all(std.path.parent(target) ?? dir)?
+    std.sys.Fs.write(target,bytes)?
+    p.files.push(Asset { path: path.clone(), sha256: std.enc.hex_32(std.crypto.sha256(bytes)) })
+}
+
+fn Job.package(j: Job, dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    if !std.sys.Fs.exists("${j.deck}/package.blood")? { fail problem("Build requires an editable deck containing package.blood.") }
+    let m = j.compiled()?
+    let schema = reflection(m.header)
+    let layout = layout_of(schema)?
+    let p = Presentation { format: 1, abi: stage.wire.ABI, name: m.name.clone(),
+        layout: layout.state_fields(layout.state), models: [], files: [] }
+    p.add(dir,"deck.wasm",m.binary)?
+    p.add(dir,"deck.layout",std.bytes.of_str(schema))?
+    let files: Vec<str> = []
+    web_files(j.deck,"",mut files)?
+    files.sort()
+    let names: Set<str> = Set.new()
+    for path in files {
+        if extension(path) != "glb" && !runtime_asset(path) { continue }
+        let name = std.text.ascii_lower_str(path)
+        if names.contains(name) { fail problem("Two presentation files use $path") }
+        names.insert(name)
+        if extension(path) == "glb" {
+            if !portable_path(path) { fail problem("Invalid model path: $path") }
+            p.models.push(path.clone())
+        } else {
+            p.add(dir,path,std.sys.Fs.read("${j.deck}/$path")?)?
+        }
+    }
+    if !p.models.is_empty() {
+        let model = modelpack.bake_files(j.deck,"${j.shared()}/models",p.models)?
+        p.add(dir,"models.sgm",std.sys.Fs.read(model)?)?
+    }
+    std.sys.Fs.write("$dir/manifest.json",std.bytes.of_str(std.json.encode(p)))?
+}
+
+/// Build a list of real files by walking down from the presentation root.
+/// Never follow a link, including a link in an intermediate directory.
+fn inventory(dir: str, prefix: str, mut found: Set<str>) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    for file in std.sys.Fs.list("$dir/$prefix")? {
+        let path = "$prefix${file.name}"
+        if file.kind is .Dir { inventory(dir,"$path/",mut found)? }
+        else if file.kind is .File {
+            if !file.name.starts_with(".") { found.insert(path) }
+        } else { fail problem("Unexpected link or special file in presentation: $path") }
+    }
+}
+
+fn read_presentation(deck: str) -> Module needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let files: Set<str> = Set.new()
+    inventory(deck,"",mut files)?
+    if !files.contains("manifest.json") { fail problem("Missing presentation manifest.") }
+    let doc: Presentation = std.json.decode_bytes(std.sys.Fs.read("$deck/manifest.json")?) ?? fail problem("Invalid presentation manifest.")
+    if doc.format != 1 || doc.abi != stage.wire.ABI { fail problem("Incompatible Stage presentation. Rebuild it with this version of Stage.") }
+    let seen: Set<str> = Set.new()
+    let binary: Vec<u8> = []
+    let header = ""
+    for asset in doc.files {
+        let path = asset.path.clone()
+        if !portable_path(path) || seen.contains(path) || !files.contains(path) ||
+            !(runtime_asset(path) || path == "deck.wasm" || path == "deck.layout" || path == "models.sgm") {
+            fail problem("Invalid or missing presentation file: $path")
+        }
+        seen.insert(path.clone())
+        let data = std.sys.Fs.read("$deck/$path")?
+        if std.enc.hex_32(std.crypto.sha256(data)) != asset.sha256 { fail problem("Damaged presentation file: $path") }
+        if path == "deck.wasm" { binary = move data }
+        else if path == "deck.layout" { header = std.text.from_utf8_lossy(data) }
+    }
+    if files.len() != seen.len()+1 || binary.len() < 8 || modelpack.word(binary,0) != 0x6d736100 ||
+        header.is_empty() || seen.contains("models.sgm") != !doc.models.is_empty() {
+        fail problem("Incomplete or unexpected files in Stage presentation.")
+    }
+    for model in doc.models {
+        if !portable_path(model) || extension(model) != "glb" { fail problem("Invalid model name in presentation.") }
+    }
+    let layout = layout_of(header)?
+    if layout.state_fields(layout.state).encode() != doc.layout.encode() { fail problem("Inconsistent presentation state layout.") }
+    Module { name: doc.name.clone(), binary, header, packaged: true, models: doc.models.clone() }
+}
+
+fn create_starter(root: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let src = if std.sys.Fs.exists("$root/Starter/package.blood")? { "$root/Starter" } else { "$root/starter" }
+    let files: Vec<Source> = []
+    sources(src,"",false,mut files)?
+    for file in files { save(dir,file)? }
+    let _ = std.sys.Fs.copy_file("$src/AGENTS.md","$dir/AGENTS.md")?
+}
+
+const BUILD_USAGE: str = "Usage: Stage build DECK [--out NAME.stage]\n       Stage new FOLDER"
+
+fn create(args: Vec<str>, root: str, parent: str, external: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    let starter = args[0] == "new"
+    if args.len() < 2 || args[1].is_empty() || (args.len() != 2 && (starter || args.len() != 4 || args[2] != "--out")) {
+        fail problem(BUILD_USAGE)
+    }
+    let deck = std.sys.Fs.resolve(args[1])?
+    let target = if starter { deck.clone() } else { std.sys.Fs.resolve(args.get(3) ?? "$deck.stage")? }
+    if !starter && (!target.ends_with(".stage") || target == deck || std.path.is_under_in(std.path.host_flavor(),target,deck)) {
+        fail problem("Save the presentation outside the source deck with a .stage extension.")
+    }
+    if std.sys.Fs.exists(target)? { fail problem("Destination already exists: $target") }
+    let folder = std.path.parent(target) ?? "."
+    std.sys.Fs.make_dir_all(folder)?
+    let temp = std.test.TempDir.new_in(folder,".stage-save-")?
+    let dir = "${temp.path()}/ready"
+    defer { temp.close_quiet() }
+    std.sys.Fs.make_dir_all(dir)?
+    if starter { create_starter(root,dir)? }
+    else {
+        std.sys.Fs.make_dir_all(parent)?
+        let scratch = std.test.TempDir.new_in(parent,"build-")?
+        let work = scratch.path()
+        defer { scratch.close_quiet() }
+        let job = Job { root: root.clone(), deck, out: "$work/deck.wasm", work, external }
+        job.package(dir)?
+    }
+    if std.sys.Fs.exists(target)? { fail problem("Destination already exists: $target") }
+    std.sys.Fs.rename(dir,target)?
+    std.sys.Stdio.write_out("Created $target\n")?
+}
+
+test "compiled presentations only use portable relative paths" {
+    for bad in ["../x","a/../b","/tmp/a","a//b","C:/foo","a\\b",".hidden","a/./b","","NUL.jpg","com1/a.png","x?.png","a|b","a*.png"] {
+        assert !portable_path(bad)
+    }
+    assert portable_path("figures/Duck on ice.png")
+}

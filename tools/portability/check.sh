@@ -4,8 +4,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/stage-portability.XXXXXXXX")
+work=$(cd "$work" && pwd)
 echo "Scratch workspace $work"
 # Run both engines on the same inputs and verify the motion snapshots.
+python3 "$root/tools/bindings.py"
 python3 "$root/tools/gpu/build.py" web
 python3 "$root/tools/gpu/build.py" engine
 cd "$work"
@@ -34,3 +36,6 @@ for deck in "${decks[@]}"; do
     "${CC:-clang}" -Wall -O2 -I. -I"$root/.stage/gpu" "-DDeckState=${deck}_State" "$here/compare.c" "$root/.stage/gpu/engine.$ext" "$work/$deck-native.$ext" "${libs[@]}" -o compare
     node "$here/probe.mjs" "$deck.wasm" --trace | ./compare
 done
+# A failed comparison leaves its scratch builds available for inspection.
+cd "$root"
+rm -rf -- "$work"

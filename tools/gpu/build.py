@@ -22,6 +22,7 @@ NATIVE = OUT / "native"
 RELEASE = "v27.0.4.1"  # macOS needs the shared-queue accessor in this release.
 DIGESTS = {
     "macos-aarch64": "214fa6aa3a6d011643f1dcbc5a971db6f9d110f97f94a4c0b7e1e31271ef3b00",
+    "windows-x86_64-msvc": "cbb15ac6499476bd555190922142a466ba91ec9032cc6bef5e59063e829425ea",
     "linux-x86_64": "9385b8a9e4e6f0b00264757577511097104fedf6db7819aa3e34a106c3dc0a42",
     "linux-aarch64": "0d8b0172ccc811a811d6813c2d97e0a7e89926f8f618694b595a8c9f7f89e059",
 }
@@ -29,9 +30,13 @@ DIGESTS = {
 
 def wgpu():
     name = "macos-aarch64" if sys.platform == "darwin" else f"linux-{platform.machine()}"
+    if os.name == "nt" and platform.machine().lower() in ("amd64", "x86_64"):
+        name = "windows-x86_64-msvc"
     if name not in DIGESTS:
         raise SystemExit(f"No pinned wgpu-native library for {name}")
     library = "libwgpu_native.dylib" if sys.platform == "darwin" else "libwgpu_native.so"
+    if os.name == "nt":
+        library = "wgpu_native.dll"
     marker = NATIVE / "wgpu-native-meta/wgpu-native-git-tag"
     if marker.is_file() and marker.read_text().strip() == RELEASE and (NATIVE/"lib"/library).exists():
         return
@@ -95,7 +100,7 @@ def native(name):
     source = gpu/"bridge.c" if name=="renderer.dylib" else Path(__file__).parent/(name+".m")
     target = OUT/name
     if changed(target,[source, gpu/"gpu.c", gpu/"gpu.h", gpu/"scene.inc", lib, Path(__file__)]):
-        opts = ["-dynamiclib"] if name=="renderer.dylib" else ["-fobjc-arc","-framework","Metal","-framework","Foundation"]
+        opts = ["-dynamiclib", "-mmacosx-version-min=26.0"] if name=="renderer.dylib" else ["-fobjc-arc","-framework","Metal","-framework","Foundation"]
         subprocess.run(["clang","-Wall","-O3","-std=gnu11","-I",OUT,"-I",NATIVE/"include","-I",gpu,*opts,
                         gpu/"gpu.c",source,"-L",NATIVE/"lib","-lwgpu_native","-lz",lib,
                         "-Wl,-rpath,@loader_path","-Wl,-rpath,@loader_path/native/lib","-o",target],check=True)
@@ -110,7 +115,7 @@ def linux():
     ui = host / "linux"
     target = OUT / "renderer.so"
     sources = [gpu / "gpu.c", *(ui / s for s in ("render.c", "scene.c", "glyphs.c", "effects.c", "window.c"))]
-    if not changed(target, [*sources, *ui.glob("*.h"), host/"native/stage.h",
+    if not changed(target, [*sources, *ui.glob("*.h"), host/"runtime/view.h", host/"native/stage.h", host/"native/wire.h",
                             gpu/"gpu.h", gpu/"scene.inc", lib, Path(__file__)]):
         return
     try:
@@ -124,17 +129,66 @@ def linux():
                     "-o", target], check=True)
 
 
+def windows():
+    """Link the same C renderer and Blood engine used on the other desktops."""
+    import re
+    wgpu()
+    compile_blood(False)
+    zlib = Path(os.environ.get("STAGE_ZLIB", OUT / "zlib"))
+    if not (zlib / "include/zlib.h").is_file() or not (zlib / "lib/zlib.lib").is_file():
+        raise SystemExit("Set STAGE_ZLIB to the x64-windows-static-md zlib prefix. See docs/windows.md.")
+    # The compiler writes a DLL, but the linker's temporary import library
+    # isn't a public output. Derive its exports from the emitted header.
+    names = re.findall(r"^extern \w+ (stage_\w+)\(", (OUT/"engine.h").read_text(), re.M)
+    definition = OUT / "engine.def"
+    definition.write_text("LIBRARY engine.dll\nEXPORTS\n" + "\n".join(names) + "\n")
+    subprocess.run(["lld-link", "/lib", "/machine:x64", f"/def:{definition}", f"/out:{OUT/'engine.lib'}"], check=True)
+    functions = ["stage_gpu_create", "stage_gpu_free", "stage_gpu_load", "stage_gpu_budget",
+                 "stage_gpu_fixed_scale", "stage_gpu_readback", "stage_scene_create", "stage_scene_free",
+                 "stage_scene_image", "stage_scene_draw", "stage_scene_mesh"]
+    dll = OUT / "renderer.dll"
+    subprocess.run(["clang", "-O3", "-std=gnu11", "-fuse-ld=lld", "-fms-runtime-lib=dll", "-shared",
+                    "-I", OUT, "-I", NATIVE/"include", "-I", zlib/"include", ENGINE/"native/gpu.c",
+                    OUT/"engine.lib", NATIVE/"lib/wgpu_native.dll.lib", zlib/"lib/zlib.lib",
+                    *[f"-Wl,/export:{name}" for name in functions], "-o", dll], check=True)
+
+
+def runtime():
+    """Compile the native Wasm adapter without loading GTK or the GPU."""
+    host = ROOT / "host"
+    mac = sys.platform == "darwin"
+    target = OUT / ("stage-runtime.dylib" if mac else "stage-runtime.so")
+    source = host / "runtime/wasm.c"
+    engine = compile_blood(False)
+    if not changed(target, [source, source.with_name("runtime.h"), host / "native/stage.h",
+                            host / "native/wire.h", engine, Path(__file__)]):
+        return
+    if mac:
+        flags = ["-dynamiclib", "-mmacosx-version-min=26.0", "-framework", "JavaScriptCore",
+                 engine, "-Wl,-rpath,@loader_path"]
+    else:
+        js = subprocess.check_output(["pkg-config", "--cflags", "--libs", "javascriptcoregtk-4.1"], text=True)
+        flags = ["-shared", "-fPIC", *shlex.split(js), "-L", OUT, "-l:engine.so", "-Wl,-z,defs", "-Wl,-rpath,$ORIGIN"]
+    subprocess.run(["clang", "-O2", "-Wall", "-std=gnu11", "-I", OUT, source, *flags, "-o", target], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["probe","web","native","engine"])
     args = parser.parse_args()
     mode = args.mode
-    if (mode=="native" and sys.platform not in ("darwin","linux")) or (mode=="probe" and sys.platform!="darwin"):
+    if (mode=="native" and sys.platform not in ("darwin","linux","win32")) or (mode=="probe" and sys.platform!="darwin"):
         parser.error("Use engine to build the shared library and shaders for a native host, or web for the browser")
     OUT.mkdir(parents=True,exist_ok=True)
     source = shader(mode=="probe")
-    if mode == "engine":
-        compile_blood(False)
+    if os.name == "nt" and mode in ("native", "engine"):
+        if mode == "native":
+            windows()
+        else:
+            compile_blood(False)
+        return
+    if mode in ("engine", "native"):
+        runtime()
     if mode in ("probe","web"):
         compile_blood(True)
     if mode=="probe":

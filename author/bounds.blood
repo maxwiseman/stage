@@ -1,0 +1,127 @@
+/// Conservative 2D extents. A projected box can still be occluded.
+namespace author
+
+fn overlap(a: [f64], b: [f64]) -> bool {
+    a[0] < b[0]+b[2] && b[0] < a[0]+a[2] && a[1] < b[1]+b[3] && b[1] < a[1]+a[3]
+}
+
+fn inside(a: [f64], b: [f64]) -> bool {
+    for i in 0..2 {
+        if a[i] < b[i]-0.01 || a[i]+a[i+2] > b[i]+b[i+2]+0.01 { return false }
+    }
+    true
+}
+
+@derive(Copy)
+struct Extent { empty: bool = true, x: f64 = 0.0, y: f64 = 0.0, right: f64 = 0.0, bottom: f64 = 0.0 }
+
+fn Extent.add(mut e: Extent, x: f64, y: f64) {
+    if e.empty { e = Extent { empty: false, x, y, right: x, bottom: y }; return }
+    e.x = std.num.min(e.x,x)
+    e.y = std.num.min(e.y,y)
+    e.right = std.num.max(e.right,x)
+    e.bottom = std.num.max(e.bottom,y)
+}
+fn Extent.box(e: Extent) -> Vec<f64> { [e.x,e.y,e.right-e.x,e.bottom-e.y] }
+
+fn corners(a: [f32], x: f64, y: f64, w: f64, h: f64) -> Vec<f64> {
+    let e = Extent {}
+    for i in [x,x+w] {
+        for j in [y,y+h] {
+            e.add(a[4].to_f64()+i*a[0].to_f64()+j*a[2].to_f64(),a[5].to_f64()+i*a[1].to_f64()+j*a[3].to_f64())
+        }
+    }
+    e.box()
+}
+
+fn centered(a: [f32]) -> Vec<f64> {
+    let w = a[6].to_f64()
+    let h = a[7].to_f64()
+    corners(a,-w*0.5,-h*0.5,w,h)
+}
+
+fn mesh_bounds(a: [f32]) -> [f64;6] fails { Problem } {
+    if !valid_index(a[1],a.len()) || !valid_index(a[2],a.len()) { fail problem("Invalid mesh sizes") }
+    let n = a[1].to_u64()
+    let count = a[2].to_u64()
+    if n == 0 || 3+n*6+count != a.len() || count%3 != 0 { fail problem("Invalid mesh ${a[0].to_u32()}") }
+    for i in 3+n*6..a.len() {
+        if !valid_index(a[i],n-1) { fail problem("Mesh ${a[0].to_u32()} has an invalid index") }
+    }
+    let bounds: [f64;6] = [0.0;6]
+    for k in 0..3 {
+        let lo = a[3+k].to_f64()
+        let hi = lo
+        for i in 1..n {
+            let v = a[3+k+i*6].to_f64()
+            lo = std.num.min(lo,v)
+            hi = std.num.max(hi,v)
+        }
+        bounds[k] = (lo+hi)*0.5
+        bounds[k+3] = (hi-lo)*0.5
+    }
+    bounds
+}
+
+fn cross(a: [f64;3], b: [f64;3]) -> [f64;3] {
+    [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+}
+fn dot(a: [f64;3], b: [f64;3]) -> f64 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
+fn unit(a: [f64;3]) -> [f64;3] fails { Problem } {
+    let n = std.f64.sqrt(dot(a,a))
+    if !(n > 1.0e-8) { fail problem("Camera direction and up must define a view") }
+    [a[0]/n,a[1]/n,a[2]/n]
+}
+fn triple(a: [f32], i: u64) -> [f64;3] { [a[i].to_f64(),a[i+1].to_f64(),a[i+2].to_f64()] }
+fn matrix(a: [f32], at: u64) -> [f64;12] {
+    let m: [f64;12] = [0.0;12]
+    for i in 0..12 { m[i] = a[at+i].to_f64() }
+    m
+}
+
+struct Camera {
+    viewport: [f64;4], eye: [f64;3], forward: [f64;3], right: [f64;3], up: [f64;3]
+    near: f64, far: f64, x: f64, y: f64, focal: f64
+}
+
+fn camera(a: [f32]) -> Camera fails { Problem } {
+    let v = four(a,0)
+    let eye = triple(a,6)
+    let forward = unit([a[9].to_f64()-eye[0],a[10].to_f64()-eye[1],a[11].to_f64()-eye[2]])?
+    let right = unit(cross(forward,triple(a,12)))?
+    let near = std.num.max(0.001,a[38].to_f64())
+    let far = a[39].to_f64()
+    if v[2] <= 0.0 || v[3] <= 0.0 || a[15] <= 0.0 || a[15].to_f64() >= 3.141592653589793 || far <= near {
+        fail problem("Invalid camera viewport, lens or depth range")
+    }
+    Camera { viewport: v, eye, forward, right, up: cross(right,forward), near, far,
+        x: v[0]+v[2]*0.5*(1.0-a[16].to_f64()), y: v[1]+v[3]*0.5, focal: v[3]*0.5/std.f64.tan(a[15].to_f64()*0.5) }
+}
+
+fn span(axis: [f64;3], pos: [f64;3], m: [f64;12], bounds: [f64;6]) -> [f64;2] {
+    let mid = dot(axis,pos)
+    let half: f64 = 0.0
+    for k in 0..3 {
+        let d = m[3*k]*axis[0]+m[3*k+1]*axis[1]+m[3*k+2]*axis[2]
+        half += std.f64.abs(d)*bounds[3+k]
+    }
+    [mid-half,mid+half]
+}
+
+/// Clip along the camera axis before dividing by depth, including for
+/// objects that straddle the near plane during a transition.
+fn Camera.project(c: Camera, m: [f64;12], bounds: [f64;6], mut e: Extent) {
+    let p: [f64;3] = [0.0;3]
+    for i in 0..3 {
+        p[i] = m[i+9]-c.eye[i]+(m[i]*bounds[0]+m[i+3]*bounds[1]+m[i+6]*bounds[2])
+    }
+    let z = span(c.forward,p,m,bounds)
+    let lo = std.num.max(c.near,z[0])
+    let hi = std.num.min(c.far,z[1])
+    if lo > hi { return }
+    for x in span(c.right,p,m,bounds) {
+        for y in span(c.up,p,m,bounds) {
+            for d in [lo,hi] { e.add(c.x+c.focal*x/d,c.y-c.focal*y/d) }
+        }
+    }
+}

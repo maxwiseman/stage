@@ -1,0 +1,59 @@
+namespace author
+
+fn stamp_files(root: str, paths: Vec<str>, mut stamp: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in paths {
+        let s = std.sys.Fs.stat("$root/$path")?
+        stamp.push("${path.len()}:$path:${s.modified.ns}:${s.len}:${s.inode}\n")
+    }
+}
+
+fn Website.stamp(site: Website) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stamp = ""
+    for root in [site.job.deck.clone(),"${site.job.root}/sdk"] {
+        let files: Vec<str> = []
+        web_files(root,"",mut files)?
+        files.sort()
+        stamp_files(root,files,mut stamp)?
+    }
+    if site.source { stamp_files(site.job.root,base_shaders(site.job.root)?,mut stamp)? }
+    stamp
+}
+
+fn Website.watch(site: Website, initial: str, signals: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { std.sys.IoError } {
+    let previous = initial.clone()
+    while std.sys.Signals.wait(signals,.Some(350000000))? is .None {
+        // Renames and edits may race enumeration. Try again next tick.
+        let current = site.stamp() ?? continue
+        if current == previous { continue }
+        previous = move current
+        let why = try { site.publish(false)?; continue } catch {
+            Problem { message, .. } => message
+            modelpack.Invalid { message } => message
+            std.sys.IoError { path, kind } => "$path (${kind.message()})"
+        }
+        std.sys.Stdio.eprintln("Build rejected. Keeping the current presentation. $why")
+    }
+}
+
+fn Website.preview(site: Website, requested: u16) needs { std.sys.Net, std.sys.Signals, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Problem, modelpack.Invalid } {
+    let listener = std.sys.Net.listen(.localhost(requested),std.sys.ListenOptions {}) ?? fail problem("Could not listen on 127.0.0.1:$requested. Try another --port.")
+    defer { std.sys.Net.close_quiet(move listener) }
+    std.sys.Net.set_nonblocking(listener,true)?
+    let port = std.sys.Net.local_port(listener)?
+    let stamp = if site.live { site.stamp()? } else { "" }
+    site.publish(true)?
+    std.sys.Process.ignore_sigpipe()
+    // Install the signal watcher before starting any threads. Cancelling
+    // joins the workers before their temporary directory is removed.
+    let signals = std.sys.Signals.open([.Int,.Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    std.sys.Stdio.write_out("Stage live at http://127.0.0.1:$port/\n")?
+    scope {
+        let server = fork {
+            std.tasks.parallel_for(6) { _ => serve(listener,site.out,port) ?? () }
+        }
+        defer { std.tasks.Task.cancel(move server) }
+        if site.live { site.watch(stamp,signals)? }
+        else { let _ = std.sys.Signals.wait(signals,.None)? }
+    }
+}

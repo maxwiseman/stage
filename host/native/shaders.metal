@@ -28,7 +28,7 @@ struct Quad2 {
     float4 c1;
     float4 edge;   // border colour
     float4 p;      // kind, radius, border width, softness
-    float4 q;      // gradient angle | arc start, sweep, thickness
+    float4 q;      // gradient endpoint | arc start, sweep, thickness, radius
 };
 
 struct V2 {
@@ -69,33 +69,31 @@ fragment float4 fs_quad(V2 in [[stage_in]], const device Quad2 *quads [[buffer(0
     }
     if (kind == 2) {
         float2 p = in.local;
-        float r = half_size.x - q.q.z * 0.5;
-        float ang = atan2(p.x, -p.y) - q.q.x;
+        float r = q.q.w;
+        float ang = atan2(p.y, p.x) - q.q.x;
         ang = ang - floor(ang / (2 * PI)) * 2 * PI;
         float sweep = q.q.y;
         float d;
         if (ang <= sweep || sweep >= 2 * PI - 1e-3) {
             d = abs(length(p) - r) - q.q.z * 0.5;
         } else {
-            float2 a = r * float2(sin(q.q.x), -cos(q.q.x));
-            float2 b = r * float2(sin(q.q.x + sweep), -cos(q.q.x + sweep));
-            d = min(length(p - a), length(p - b)) - q.q.z * 0.5;
+            d = min(length(p - q.c1.xy), length(p - q.c1.zw)) - q.q.z * 0.5;
         }
         return q.c0 * saturate(0.5 - d / (fwidth(d) + 1e-5));
     }
     float d = sd_round(in.local, half_size, min(q.p.y, min(half_size.x, half_size.y)));
     float soft = q.p.w;
-    if (soft > 0.0) return q.c0 * smoothstep(soft, -soft, d);
     float aa = fwidth(d) + 1e-5;
     float cover = saturate(0.5 - d / aa); // exact for straight edges, so full-screen fills have no seam
     if (kind == 4) {
         float4 t = tex.sample(s_linear, in.uv);
         return t * (cover * q.c0.a);
     }
-    float2 dir = float2(cos(q.q.x), sin(q.q.x));
-    float span = abs(dir.x) * half_size.x + abs(dir.y) * half_size.y;
-    float g = clamp(dot(in.local, dir) / max(span, 1e-4) * 0.5 + 0.5, 0.0, 1.0);
+    float2 axis = q.q.xy;
+    float span = dot(axis, axis);
+    float g = span > 0 ? saturate(dot(in.local, axis) / span * 0.5 + 0.5) : 0;
     float4 fill = mix(q.c0, q.c1, g);
+    if (soft > 0.0) return fill * smoothstep(soft, -soft, d);
     if (q.p.z > 0.0) {
         float inner = saturate(0.5 - (d + q.p.z) / aa);
         fill = mix(q.edge + fill * (1.0 - q.edge.a), fill, inner);

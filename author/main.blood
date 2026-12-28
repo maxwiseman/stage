@@ -1,0 +1,78 @@
+namespace author
+
+struct Problem { message: str, status: u8 = 2 }
+fn problem(message: str) -> Problem { Problem { message: message.clone() } }
+fn failed(message: str) -> Problem { Problem { message: message.clone(), status: 1 } }
+
+fn send(ok: bool, tick: u64, fields: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("{\"ok\":$ok,\"tick\":$tick,$fields}\n")?
+}
+
+fn error_reply(e: Problem, tick: u64, action: str) -> u8 needs { std.sys.Stdio } {
+    let context = if action.is_empty() { "" } else { "\"action\":${std.json.encode(action)}," }
+    send(false,tick,"${context}\"error\":${std.json.encode(e.message)}") ?? return 1
+    e.status
+}
+
+fn rehearse(job: Job, header: str, o: Options) -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let gpu = std.sys.Env.var("STAGE_GPU_DIR") ?? fail problem("Missing Stage engine directory")
+    let layout = layout_of(header)?
+    defer { Native.close() }
+    check(Native.load())?
+    let p = Player.new(layout.records[layout.state].size)
+    let trace = recording(o,job.deck)?
+    if trace.width == 0 || trace.width > 8192 || trace.hz == 0 || trace.hz > 240 { fail problem("Invalid recording rate or width") }
+    let inspector = Inspector.new(job,gpu,o.mode == "validate")?
+    let session = Session { p, layout, inspector, trace, options: o.clone() }
+    if o.mode == "validate" { session.validate(job.out)?; return 0 }
+    try { session.play(job.out)?; 0 } catch {
+        Problem { message, status } => error_reply(Problem { message, status },session.p.tick,session.action)
+        std.sys.IoError { path, .. } => error_reply(problem("Could not use $path"),session.p.tick,session.action)
+    }
+}
+
+fn dispatch(args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    if args.len() > 0 && args[0] == "--rehearse" {
+        let o = options(args)?
+        let root = std.sys.Env.var("STAGE_ROOT") ?? "."
+        let deck = std.sys.Fs.resolve(args[2])?
+        let cache = std.sys.Env.var("STAGE_APP_WORK") ?? ""
+        let parent = if cache.is_empty() { "$root/.stage/sessions" } else { cache.clone() }
+        std.sys.Fs.make_dir_all(parent)?
+        let temp = std.test.TempDir.new_in(parent,"rehearse-")?
+        let work = temp.path()
+        defer { temp.close_quiet() }
+        let out = "$work/deck.wasm"
+        let job = Job { root, deck, work, out, external: cache.is_empty() }
+        return rehearse(job,job.build()?,o)?
+    }
+    if args.len() < 4 || args.len() > 5 { fail problem("Expected ROOT DECK WORK OUTPUT [PROPOSAL].") }
+    let job = Job { root: args[0].clone(), deck: args[1].clone(), work: args[2].clone(), out: args[3].clone(), proposal: args.get(4) ?? "",
+        external: !std.sys.Fs.exists("${args[0]}/build-id")? }
+    let header = job.build()?
+    if job.proposal.is_empty() { return 0 }
+    let slide = std.sys.Fs.read_text("${job.proposal}/slide") ?? fail problem("Missing proposed slide key.")
+    let o = Options { mode: "validate", actions: slide.trim(), checks: "${job.proposal}/checks.json" }
+    o.validate()?
+    rehearse(job,header,o)?
+}
+
+fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let e = try { return dispatch(args)? } catch {
+        Problem { message, status } => Problem { message, status }
+        std.sys.IoError { path, .. } => problem("Could not use $path")
+        modelpack.Invalid { message } => problem(message)
+    }
+    if (args.len() > 0 && args[0] == "--rehearse") || args.len() == 5 { return error_reply(e,0,"") }
+    std.sys.Stdio.eprintln("stage: ${e.message}")
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Signals, std.sys.Poll } {
+    let args = std.os.args()
+    if std.os.target() is .Windows || (!args.is_empty() && (args[0] == "build" || args[0] == "new" || args[0] == "web" || args[0] == "export")) {
+        provide { std.tasks.PoolTasks } { return web_main() }
+    }
+    provide { Native } { run() }
+}

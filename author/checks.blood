@@ -1,0 +1,98 @@
+namespace author
+
+test "state fields honor C array stride and record padding" {
+    let layout = Layout {}
+    layout.add("int16_t",2)
+    layout.add("bool",1)
+    let inner = Record { name: "Inner" }
+    let outer = Record { name: "Outer" }
+    let parsed = try {
+        layout.field("int16_t x;",mut inner)?
+        layout.field("bool on;",mut inner)?
+        inner.size = align(inner.size,inner.alignment)
+        layout.records.push(move inner)
+        layout.field("bool enabled;",mut outer)?
+        layout.field("Inner cell[1][2];",mut outer)?
+        layout.records.push(move outer)
+        true
+    } catch { Problem { .. } => false }
+    assert parsed
+    assert layout.state_fields(3).encode() == r#"[["bool","enabled;",1,null],["Inner","cell[1][2];",10,[["int16_t","x;",2,null],["bool","on;",3,null]]]]"#
+    let bytes: [u8;10] = [1,0,7,0,1,0,254,255,0,0]
+    assert (layout.read(3,bytes,"cell[0][1].x") ?? "") == "-2"
+    assert (layout.read(3,bytes,"cell[0][0].on") ?? "") == "true"
+    assert (layout.read(3,bytes,"cell[0][2]") ?? "unknown") == "unknown"
+    assert (layout.read(3,bytes,"cell[].on") ?? "invalid") == "invalid"
+}
+
+test "small shapes keep the original agent JSON keys" {
+    let line = Shape { kind: "line", bounds: [0.0,0.0,3.0,4.0], layer: 0, on_screen: true }
+    let json = std.json.encode(line)
+    assert !json.contains("radius") && !json.contains("name")
+    let rect = Shape { kind: "rect", bounds: [], layer: 0, on_screen: true, radius: .Some(0.0) }
+    assert std.json.encode(rect).contains("radius")
+    assert (json_field(json,"bounds[3]") ?? "") == "4.0"
+}
+
+test "quoted controls and comparisons preserve booleans and strings" {
+    let words = action_words("  \"brake again\"  1 ") ?? []
+    assert words.len() == 2 && words[0] == "brake again" && words[1] == "1"
+    assert (action_words("'end of talk'") ?? []).len() == 1
+    assert (action_words("'incomplete") ?? []).is_empty()
+    let passed = try {
+        let visible = condition("visible.brake == true")?
+        let title = condition("slide.title == First light")?
+        let n = condition("stop.phase>=1")?
+        visible.test("true")? && title.test("\"First light\"")? && n.test("1.0")? &&
+            !(visible.test("1") ?? false)
+    } catch { Problem { .. } => false }
+    assert passed
+}
+
+test "WGSL checks ignore comments but reject collisions and truncated passes" {
+    let names: Set<str> = Set.new()
+    let ok = try {
+        definitions("/* fn fs4() {} */ fn fs4() {} // fn fs4() {}\nfn vs4() {}",mut names)?
+        names.contains("vs4") && names.contains("fs4")
+    } catch { Problem { .. } => false }
+    assert ok
+    let duplicate = try { definitions("fn fs4() {}",mut names)?; false } catch { Problem { .. } => true }
+    assert duplicate
+    let plan: [f32;67] = [0.0;67]
+    let invalid = try { check_passes(plan,0,names)?; false } catch { Problem { .. } => true }
+    assert invalid
+}
+
+test "web preview serves a flat player directory and strips only the query" {
+    assert requested_file("/") == "index.html"
+    assert requested_file("/deck.json?v=2") == "deck.json"
+    assert requested_file("/0123456789abcdef01234567.wasm") == "0123456789abcdef01234567.wasm"
+    assert media_type("engine.wasm") == "application/wasm"
+    for path in ["/deck.blood","/deck.h","/deck.wasm","/../deck.json","/x/../art.js","/x\\y.js",
+        "/%2e%2e/controls.js","/.hidden.css","//art.js","/file:player.js","http://example.com/index.html"] {
+        assert requested_file(path).is_empty()
+    }
+    assert !hashed_file("0123456789abcdef01234567.foo.wasm")
+    assert !hashed_file("0123456789abcdef01234567.wasm/../../notes.js")
+}
+
+test "browser options distinguish static export from live preview" {
+    let valid = try {
+        let save = publish_options(["export","My Talk","--web","--out=Web Folder"])?
+        let preview = publish_options(["web","deck","--port","0"])?
+        save.out == "Web Folder" && !save.live && preview.live && preview.port == 0
+    } catch { Problem { .. } => false }
+    assert valid
+    let invalid: Vec<Vec<str>> = [["export","deck"],["web","deck","--out","target"],["web","deck","--port=65536"],
+        ["web","deck","--port=-1"],["export","deck","--web","--out"]]
+    for args in invalid {
+        let refused = try { let _ = publish_options(args)?; false } catch { Problem { .. } => true }
+        assert refused
+    }
+}
+
+test "a deck name cannot add compiler arguments" {
+    assert (package_name("Package { name: \"talk_42\" }") ?? "") == "talk_42"
+    assert (package_name("Package { name: \"--target\" }") ?? "invalid") == "invalid"
+    assert (package_name("// name: \"old\"\n    name: \"talk\"") ?? "") == "talk"
+}

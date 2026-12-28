@@ -1,0 +1,214 @@
+/// Publish the same WebAssembly module, state layout, shaders and models
+/// that the standalone player uses. Only the browser runtime goes online.
+namespace author
+
+@derive(std.Json)
+struct Manifest {
+    name: str, layout: std.json.Value, wasm: str, shader: str, abi: str = stage.wire.ABI
+    assets: Map<str,str> = Map.new(), live: bool, revision: str
+    @std.Json(omit_empty: true) pack: Option<str> = .None
+}
+
+struct Website {
+    job: Job, runtime: str, out: str, live: bool, source: bool
+}
+
+fn extension(path: str) -> str {
+    std.text.ascii_lower_str(std.path.extension(path) ?? "")
+}
+
+fn web_asset(ext: str) -> bool {
+    match ext {
+        "glb" | "png" | "jpg" | "jpeg" | "webp" | "tif" | "tiff" | "svg" | "avif" => true
+        _ => false
+    }
+}
+
+/// Keep browser paths slash-separated on every platform. Directory entries
+/// must be regular files or directories, never links into other projects.
+fn web_files(root: str, prefix: str, mut paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("$root/$prefix")? {
+        if e.name.starts_with(".") || e.name == "proposals" || e.name == "node_modules" { continue }
+        let path = "$prefix${e.name}"
+        if e.kind is .Dir { web_files(root,"$path/",mut paths)?; continue }
+        if !(e.kind is .File) { continue }
+        let ext = extension(path)
+        if web_asset(ext) || ext == "blood" || ext == "json" || ext == "csv" ||
+            (prefix == "gpu/" && (ext == "wgsl" || path == "gpu/assets.stagepack")) {
+            paths.push(move path)
+        }
+    }
+}
+
+fn fingerprint(data: [u8]) -> str {
+    let hash = std.enc.hex_32(std.crypto.sha256(data))
+    let key: view str = hash[0..24]
+    key.to_owned()
+}
+
+fn hashed_file(name: str) -> bool {
+    if name.len() < 26 || name.byte(24) != '.' { return false }
+    for i in 0..24 {
+        let c = name.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    let ext: view str = name[25..]
+    web_asset(ext) || ext == "wasm" || ext == "wgsl" || ext == "stagepack" || ext == "sgm"
+}
+
+fn Website.store(site: Website, data: [u8], ext: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = "${fingerprint(data)}.$ext"
+    let path = "${site.out}/$name"
+    if !std.sys.Fs.exists(path)? || !(std.sys.Fs.stat(path)?.kind is .File) || std.sys.Fs.stat(path)?.len != data.len() {
+        std.sys.Fs.write_atomic(path,data)?
+    }
+    name
+}
+
+fn Website.image(site: Website, path: str, ext: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Problem, std.sys.IoError } {
+    if ext != "tif" && ext != "tiff" { return site.store(std.sys.Fs.read(path)?,ext)? }
+    // TIFF isn't universally decoded by browsers. Use macOS's system image
+    // converter even when the app was launched with an empty PATH.
+    let png = "${site.job.work}/converted.png"
+    let cmd = std.sys.command("/usr/bin/sips")
+    if std.os.target() is .MacOs {
+        cmd.args = ["-s","format","png",path.clone(),"--out",png.clone()]
+    } else {
+        cmd.program = std.sys.which("magick",.BinaryOnly) ?? (std.sys.which("convert",.BinaryOnly) ?? fail problem("Exporting TIFF on this platform requires ImageMagick. You can also save the image as PNG."))
+        cmd.args = [path.clone(),png.clone()]
+    }
+    let result = std.sys.Process.run_status(cmd)?
+    if !(result.status is .Code(0)) { fail problem("Could not convert $path to PNG. ${result.stderr.trim()}") }
+    site.store(std.sys.Fs.read(png)?,"png")?
+}
+
+/// Source checkouts follow the renderer's WGSL files as well as deck
+/// layers. Release packages carry this exact shader preassembled.
+fn base_shaders(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let paths: Vec<str> = []
+    for file in std.sys.Fs.list("$root/engine/shaders")? {
+        if file.kind is .File && file.name.ends_with(".wgsl") && file.name != "probe.wgsl" && file.name != "common.wgsl" {
+            paths.push("engine/shaders/${file.name}")
+        }
+    }
+    paths.sort()
+    let ordered = ["engine/shaders/common.wgsl"]
+    for path in paths { ordered.push(path.clone()) }
+    ordered.push("engine/scene.wgsl")
+    ordered
+}
+
+fn Website.shader(site: Website) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let parts: Vec<str> = []
+    if site.source {
+        for path in base_shaders(site.job.root)? {
+            parts.push(std.sys.Fs.read_text("${site.job.root}/$path") ?? fail problem("Could not read $path"))
+        }
+    } else {
+        parts.push(std.sys.Fs.read_text("${site.runtime}/stage.wgsl") ?? fail problem("Missing Stage shaders"))
+    }
+    let layers = shader_layers(site.job.deck)?
+    for path in layers {
+        parts.push(std.sys.Fs.read_text(path) ?? fail problem("Could not read $path"))
+    }
+    let code = std.text.join(parts,"\n")
+    if !layers.is_empty() {
+        let names: Set<str> = Set.new()
+        definitions(code,mut names)?
+    }
+    site.store(std.bytes.of_str(code),"wgsl")?
+}
+
+fn Website.bundle(site: Website) -> Manifest needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    let module = site.job.compiled()?
+    let layout = layout_of(module.header)?
+    let manifest = Manifest {
+        name: module.name.clone(), layout: layout.state_fields(layout.state)
+        wasm: site.store(module.binary,"wasm")?, shader: site.shader()?
+        live: site.live, revision: "${std.sys.Clock.wall().ns}"
+    }
+    let deck = site.job.deck.clone()
+    let files: Vec<str> = []
+    web_files(deck,"",mut files)?
+    files.sort()
+    let models = module.models.clone()
+    for path in files {
+        let ext = extension(path)
+        if ext == "glb" { models.push(path.clone()) }
+        else if web_asset(ext) {
+            manifest.assets.insert(path.clone(),site.image("$deck/$path",ext)?)
+        } else if path == "gpu/assets.stagepack" {
+            manifest.pack = .Some(site.store(std.sys.Fs.read("$deck/$path")?,"stagepack")?)
+        }
+    }
+    if !models.is_empty() {
+        let baked = if module.packaged { "$deck/models.sgm" } else { modelpack.bake_files(deck,"${site.job.shared()}/models",models)? }
+        let key = site.store(std.sys.Fs.read(baked)?,"sgm")?
+        for path in models { manifest.assets.insert(path.clone(),key.clone()) }
+    }
+    manifest
+}
+
+fn Manifest.outputs(m: Manifest) -> Set<str> {
+    let names: Set<str> = Set.new()
+    let _ = names.insert(m.wasm.clone())
+    let _ = names.insert(m.shader.clone())
+    if m.pack is .Some(pack) { let _ = names.insert(pack.clone()) }
+    for name in m.assets.values_view() { let _ = names.insert(name.clone()) }
+    names
+}
+
+/// Leave user files untouched, including anything edited after export.
+/// Never interpret a path in an existing manifest as a filesystem path.
+fn obsolete(out: str, previous: Manifest, next: Manifest) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let before = previous.outputs()
+    let keep = next.outputs()
+    for e in std.sys.Fs.list(out)? {
+        if !(e.kind is .File) || !hashed_file(e.name) || !before.contains(e.name) || keep.contains(e.name) { continue }
+        let path = "$out/${e.name}"
+        let hash = std.enc.hex_32(modelpack.file_digest(path)?)
+        if e.name.starts_with(hash[0..24]) { std.sys.Fs.remove(path)? }
+    }
+}
+
+fn Website.copy_player(site: Website) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let web = "${site.job.root}/web"
+    for file in std.sys.Fs.list(web)? {
+        let name = file.name.clone()
+        if file.kind is .File && player_file(name) {
+            std.sys.Fs.write_atomic("${site.out}/$name",std.sys.Fs.read("$web/$name")?)?
+        }
+    }
+    std.sys.Fs.write_atomic("${site.out}/engine.wasm",std.sys.Fs.read("${site.runtime}/engine.wasm")?)?
+}
+
+fn Website.publish(site: Website, first: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    let out = site.out.clone()
+    let previous: Option<Manifest> = .None
+    if !site.live && !std.sys.Fs.list(out)?.is_empty() {
+        let invalid = "Choose an empty folder or an existing Stage web export."
+        let stat = std.sys.Fs.stat("$out/deck.json") ?? fail problem(invalid)
+        if !(stat.kind is .File) { fail problem(invalid) }
+        let old: Manifest = std.json.decode_bytes(std.sys.Fs.read("$out/deck.json")?) ?? fail problem(invalid)
+        if !hashed_file(old.wasm) || !hashed_file(old.shader) { fail problem(invalid) }
+        previous = .Some(move old)
+    }
+    // Finish static builds in a scratch folder first. A rejected edit must
+    // leave an empty destination reusable and an earlier website intact.
+    let scratch = std.test.TempDir.new_in(out,".publish-")?
+    defer { scratch.close_quiet() }
+    let target = site.clone()
+    if !site.live { target.out = scratch.path() }
+    let next = target.bundle()?
+    if first { target.copy_player()? }
+    if !site.live {
+        for file in std.sys.Fs.list(target.out)? {
+            std.sys.Fs.rename("${target.out}/${file.name}","$out/${file.name}")?
+        }
+    }
+    // Swapping the manifest is the only operation that makes a revision live.
+    // Retain earlier live assets for tabs still drawing the previous slide.
+    std.sys.Fs.write_atomic("$out/deck.json",std.bytes.of_str(std.json.encode(next)))?
+    if previous is .Some(old) { obsolete(out,old,next)? }
+    std.sys.Stdio.write_out("Published ${next.name} (${next.wasm})\n")?
+}

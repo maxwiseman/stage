@@ -1,0 +1,121 @@
+/// A loopback preview serves only the flat, generated player directory.
+/// One GET or HEAD per connection. Never serve source or compiler caches.
+namespace author
+
+fn player_file(name: str) -> bool {
+    (name.ends_with(".html") || name.ends_with(".css") || name.ends_with(".js")) &&
+        !name.starts_with(".") && !name.contains("/") && !name.contains("\\") && !name.contains(":")
+}
+
+fn requested_file(target: str) -> str {
+    let path = target.split("?")[0].clone()
+    if path == "/" { return "index.html" }
+    if !path.starts_with("/") { return "" }
+    let leaf: view str = path[1..]
+    for i in 0..leaf.len() {
+        let c = leaf.byte(i)
+        if !identifier(c) && c != '-' && c != '.' { return "" }
+    }
+    let name = leaf.to_owned()
+    if name == "deck.json" || name == "engine.wasm" || player_file(name) || hashed_file(name) { return name }
+    ""
+}
+
+fn media_type(name: str) -> str {
+    match extension(name) {
+        "js" => "text/javascript; charset=utf-8"
+        "css" => "text/css; charset=utf-8"
+        "html" => "text/html; charset=utf-8"
+        "json" => "application/json"
+        "wasm" => "application/wasm"
+        "wgsl" => "text/plain; charset=utf-8"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "webp" => "image/webp"
+        "svg" => "image/svg+xml"
+        "avif" => "image/avif"
+        _ => "application/octet-stream"
+    }
+}
+
+fn respond(fd: std.os.Fd, status: str, mime: str, size: u64) needs { std.sys.Net } fails { std.sys.IoError } {
+    let header = "HTTP/1.1 $status\r\nContent-Type: $mime\r\nContent-Length: $size\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\r\n"
+    std.sys.Net.send(fd,std.bytes.of_str(header))?
+}
+
+/// Bound each idle wait and recheck cancellation, including speculative
+/// connections the browser has opened but has yet to use.
+fn ready(mut poll: std.sys.Poller, until: u64) -> bool needs { std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    while !std.tasks.scope_cancelled() && std.sys.Clock.now() < until {
+        if std.sys.Poll.wait(mut poll,mut events,.Some(200000000))? > 0 { return true }
+    }
+    false
+}
+
+fn reply(fd: std.os.Fd, out: str, port: u16) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let token = std.sys.Token { raw: 1 }
+    std.sys.Poll.register_fd(mut poll,fd.borrow(),token,.of(.Readable))?
+    let buffer = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now()+3000000000
+    let request = ""
+    while buffer.len() < 16384 && ready(mut poll,until)? {
+        if std.sys.Net.recv_upto(fd,mut buffer,16384-buffer.len())? == 0 { return }
+        request = buffer.to_str() ?? continue
+        if request.contains("\r\n\r\n") { break }
+    }
+    if !request.contains("\r\n\r\n") { return }
+    let lines = request.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || (words[0] != "GET" && words[0] != "HEAD") {
+        return respond(fd,"405 Method Not Allowed","text/plain",0)?
+    }
+    let local = false
+    for line in lines {
+        if line.is_empty() { break }
+        let lower = std.text.ascii_lower_str(line)
+        if lower.starts_with("host:") {
+            let host = lower[5..].trim()
+            if local || (host != "127.0.0.1:$port" && host != "localhost:$port" &&
+                !(port == 80 && (host == "localhost" || host == "127.0.0.1"))) {
+                return respond(fd,"403 Forbidden","text/plain",0)?
+            }
+            local = true
+        }
+    }
+    let name = requested_file(words[1])
+    if !local || name.is_empty() { return respond(fd,"404 Not Found","text/plain",0)? }
+    let file = std.sys.Fs.open("$out/$name",.Read) ?? return respond(fd,"404 Not Found","text/plain",0)?
+    defer { std.sys.Fs.close_quiet(move file) }
+    let size = std.sys.Fs.stat_fd(file)?.len
+    respond(fd,"200 OK",media_type(name),size)?
+    if words[0] == "HEAD" { return }
+    // Stream large model packs without buffering a copy per client.
+    std.sys.Poll.modify_fd(mut poll,fd.borrow(),token,.of(.Writable))?
+    let pos: u64 = 0
+    while pos < size && !std.tasks.scope_cancelled() {
+        let n = try { std.sys.Net.sendfile(fd,file,pos,size-pos)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                if !ready(mut poll,std.sys.Clock.now()+10000000000)? { return }
+                continue
+            }
+            std.sys.IoError { .. } => return
+        }
+        if n == 0 { return }
+        pos += n
+    }
+}
+
+fn serve(listener: std.os.Fd, out: str, port: u16) needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 1 },.of(.Readable))?
+    while ready(mut poll,std.u64.MAX)? {
+        let fd = std.sys.Net.accept_nonblocking(listener) ?? continue
+        defer { std.sys.Net.close_quiet(move fd) }
+        // A disconnected tab must not interrupt builds or other viewers.
+        reply(fd,out,port) ?? ()
+    }
+}

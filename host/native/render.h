@@ -29,6 +29,7 @@ typedef struct {
     size_t count;
     const uint8_t *text;
     size_t textCount;
+    const float *canvas;
 } Commands;
 
 // Gfx.new writes this optional header before all drawing commands.
@@ -41,7 +42,7 @@ static inline float renderCost(Commands c) {
 // A copy of the commands inside one glass panel.
 @interface GlassGhost : NSObject {
   @public
-    NSData *words, *text;
+    NSData *words, *text, *canvas;
     float alpha;
 }
 @end
@@ -77,8 +78,8 @@ static inline float renderCost(Commands c) {
 @end
 
 NSString *StageString(const Commands *c, float off, float len);
-// The arguments of the last panel drawn under a point, or NULL. Decides which panel a control belongs to.
-const float *StagePanel(const Commands *c, float x, float y);
+// Follow the canvas plan to the panel owning this control, or NULL for a bare control.
+const float *StagePanel(const Commands *c, const float *control);
 // Where the controls are that sit straight on the picture, as fractions of a canvas `width` units wide.
 NSArray<NSValue *> *StageBare(const Commands *c, float width);
 // Bare controls are the dark kind on a picture dimmer than this.

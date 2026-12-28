@@ -1,0 +1,152 @@
+/// The same action language drives interactive input, saved rehearsals
+/// and optional assertions attached to a live suggestion.
+namespace author
+
+fn number(token: str) -> f64 fails { Problem } {
+    let v = std.num.parse_f64(token) ?? fail problem("Expected a finite number")
+    if !std.f64.is_finite(v) || std.f64.abs(v) > 3.4e38 { fail problem("Expected a finite number") }
+    v
+}
+
+fn count(token: str) -> u64 fails { Problem } {
+    let n = std.num.parse_u64(token) ?? fail problem("Expected 0 to $MAX_TICKS steps")
+    if n > MAX_TICKS { fail problem("Expected 0 to $MAX_TICKS steps") }
+    n
+}
+
+fn action_words(args: str) -> Vec<str> fails { Problem } {
+    let words: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let active = false
+    let i: u64 = 0
+    while i < args.len() {
+        let c = args.byte(i)
+        i += 1
+        if quote == 0 && (c == ' ' || c == '\t') {
+            if active { words.push(word.to_str() ?? ""); word.clear(); active = false }
+            continue
+        }
+        active = true
+        if quote == 0 && (c == '"' || c == 39) { quote = c; continue }
+        if quote != 0 && c == quote { quote = 0; continue }
+        if c == '\\' && quote != 39 {
+            if i == args.len() { fail problem("Incomplete escape in action") }
+            if quote == '"' && args.byte(i) != '"' && args.byte(i) != '\\' { word.push_byte(c) }
+            word.push_byte(args.byte(i))
+            i += 1
+        } else { word.push_byte(c) }
+    }
+    if quote != 0 { fail problem("Unclosed quote in action") }
+    if active { words.push(word.to_str() ?? "") }
+    words
+}
+
+fn Player.control(p: Player, args: str) -> Event fails { Problem } {
+    let tokens = action_words(args)?
+    if tokens.len() < 1 || tokens.len() > 2 { fail problem("Expected use NAME [VALUE], quote names with spaces") }
+    let name = tokens[0].clone()
+    let absent = "Control '$name' is absent or disabled. Visible: ${std.json.encode(p.controls.keys_view().to_vec())}"
+    let ctl = p.controls.get(name) ?? fail problem(absent)
+    if ctl.disabled { fail problem(absent) }
+    let v = if tokens.len() == 2 { number(tokens[1])? } else { 1.0 }
+    if v < ctl.min || v > ctl.max || ((ctl.kind == "segments" || ctl.kind == "toggle") && std.f64.floor(v) != v) {
+        fail problem("Invalid value for '$name', expected ${ctl.min} to ${ctl.max}")
+    }
+    Event { control: stage.wire.Ctl { id: stage.wire.id(name), value: v.to_f32(), event: 1 } }
+}
+
+struct Condition { path: str, op: str, wanted: std.json.Value }
+
+fn condition(query: str) -> Condition fails { Problem } {
+    let at = query.len()
+    let op = ""
+    for symbol in ["==","!=",">=","<=",">","<"] {
+        let i = query.find(symbol) ?? continue
+        if i < at { at = i; op = symbol.clone() }
+    }
+    let path = query[0..at].trim()
+    let value = query[at+op.len()..].trim()
+    if path.is_empty() || value.is_empty() { fail problem("Expected PATH OP VALUE") }
+    let wanted = std.json.Value.parse(value) ?? .Str(value)
+    Condition { path, op, wanted }
+}
+
+fn Condition.test(c: Condition, actual: str) -> bool fails { Problem } {
+    let a = std.json.Value.parse(actual) ?? fail problem("Invalid inspection result")
+    let b = c.wanted.clone()
+    if a.is_bool() != b.is_bool() { fail problem("Use true or false for a boolean comparison") }
+    let equal = a.encode() == b.encode()
+    let less = false
+    if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) {
+        equal = x == y
+        less = x < y
+    } else if a.as_str() is .Some(x) && b.as_str() is .Some(y) {
+        less = x < y
+    } else if a.is_bool() { less = a.as_bool() is .Some(false) && b.as_bool() is .Some(true) }
+    else if c.op != "==" && c.op != "!=" { fail problem("Order comparisons require matching numbers or strings") }
+    match c.op {
+        "==" => equal, "!=" => !equal, "<" => less, "<=" => less || equal
+        ">" => !less && !equal, _ => !less
+    }
+}
+
+fn Session.expect(mut s: Session, args: str, wait: bool) -> str needs { Native, std.sys.Fs } fails { Problem } {
+    let split = args.split(" --max ")
+    let query = if wait { split[0].clone() } else { args.clone() }
+    let max = if !wait { 0 } else if split.len() == 1 { 600 } else { count(split[1])? }
+    let c = condition(query)?
+    for i in 0..=max {
+        let actual = s.inspect(c.path)?
+        if c.test(actual)? { return "{\"met\":true,\"actual\":$actual,\"steps\":$i}" }
+        if i == max { fail failed("Expected $query, got $actual after $max steps") }
+        s.step(Event {})?
+    }
+    fail failed("Expected $query")
+}
+
+fn Session.execute(mut s: Session, line: str) -> str needs { Native, std.sys.Fs } fails { Problem } {
+    s.action = line.trim()
+    let at = s.action.find(" ") ?? s.action.len()
+    let verb = s.action[0..at].trim()
+    let args = s.action[at..].trim()
+    match verb {
+        "inspect" => return s.inspect(if args.is_empty() { "frame" } else { args })?
+        "expect" | "until" => return s.expect(args,verb == "until")?
+        "wait" | "step" => {
+            let steps = if verb == "step" { if args.is_empty() { 1 } else { count(args)? } }
+            else {
+                let seconds = number(args)?
+                if seconds < 0.0 { fail problem("Wait duration must be nonnegative") }
+                let ticks = std.f64.floor(seconds*s.trace.hz.to_f64()+0.5)
+                if ticks > MAX_TICKS.to_f64() { fail problem("Expected 0 to $MAX_TICKS steps") }
+                ticks.to_u64()
+            }
+            for _ in 0..steps { s.step(Event {})? }
+        }
+        "go" if !args.is_empty() => s.step(Event { go: args })?
+        "tap" => s.step(Event { tap: bits(args)? })?
+        "hold" | "free" => {
+            let key = bits(args)?
+            if verb == "hold" {
+                s.p.held.keys |= key.keys
+                s.p.held.letters |= key.letters
+            } else {
+                s.p.held.keys &= ~key.keys
+                s.p.held.letters &= ~key.letters
+            }
+            s.step(Event {})?
+        }
+        "use" => {
+            let event = s.p.control(args)?
+            s.step(event)?
+        }
+        "move" | "press" | "release" | "click" => {
+            let xy = action_words(args)?
+            if xy.len() != 2 { fail problem("Expected $verb X Y") }
+            s.step(Event { pointer: verb, x: number(xy[0])?.to_f32(), y: number(xy[1])?.to_f32() })?
+        }
+        _ => fail problem("Unknown or incomplete action '${s.action}'")
+    }
+    std.json.encode(s.p.slide)
+}

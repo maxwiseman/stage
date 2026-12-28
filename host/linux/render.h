@@ -17,7 +17,6 @@ typedef struct {
     unsigned id, camera, samples;
     const char *folder, *models;
     StageScene *scene;
-    WGPUBuffer readback;
     GHashTable *layers, *images, *labels, *panels;
     History history;
     cairo_surface_t *picture, *still;

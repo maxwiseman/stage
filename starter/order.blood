@@ -1,0 +1,8 @@
+namespace talk
+
+// Keep one function call per line so the presenter can insert slides live.
+pub fn order() -> Vec<stage.Slide<State>> {
+    [
+        title_slide()
+    ]
+}

@@ -1,0 +1,70 @@
+/// Version 1 files store actions and four independent digests per tick.
+/// They never contain executable code or a raw memory image.
+namespace author
+
+@derive(std.Json)
+struct Command { action: str, tick: u64 }
+@derive(std.Json)
+struct Trace {
+    version: u64 = 1, deck: str, hz: u64, width: u64
+    commands: Vec<Command> = [], frames: Vec<Vec<str>> = []
+}
+
+fn recording(o: Options, deck: str) -> Trace needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    if o.mode == "replay" {
+        let invalid = "Unrecognized or empty recording"
+        let t: Trace = std.json.decode_bytes(std.sys.Fs.read(o.actions)?) ?? fail problem(invalid)
+        if t.version != 1 || t.frames.is_empty() || t.frames.len() > MAX_TICKS { fail problem(invalid) }
+        for row in t.frames { if row.len() != 4 { fail problem(invalid) } }
+        for c in t.commands { if c.action.trim().is_empty() { fail problem(invalid) } }
+        return t
+    }
+    if !o.record.is_empty() && std.sys.Fs.exists(o.record)? { fail problem("Recording already exists: ${o.record}") }
+    Trace { deck: std.path.file_name(deck) ?? deck, hz: o.hz, width: o.width }
+}
+
+/// Link only a complete file into place. Two simultaneous recorders cannot
+/// silently overwrite one another even if the name was free at startup.
+fn Trace.save(t: Trace, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) ?? ""
+    let temp = std.test.TempDir.new_in(std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent })?,"record-")?
+    let file = "${temp.path()}/trace.json"
+    defer { temp.close_quiet() }
+    std.sys.Fs.write(file,std.bytes.of_str(std.json.encode(t)))?
+    std.sys.Fs.link_os(std.path.OsPath.from_str(file),std.path.OsPath.from_str(path))?
+}
+
+fn digest(bytes: [u8]) -> str fails { Problem } {
+    let out: [u8;16] = [0;16]
+    std.crypto.blake2b_into(bytes,mut out) ?? fail problem("Could not fingerprint frame")
+    std.enc.hex_str(out)
+}
+
+fn poses(input: stage.Input) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(input.n_body.to_u64()*std.mem.size_of<stage.Motion>())
+    for i in 0..input.n_body.to_u64() {
+        let b = input.bodies[i]
+        for n in [b.id,b.at.x,b.at.y,b.at.z,b.velocity.x,b.velocity.y,b.velocity.z,
+            b.rotation.x,b.rotation.y,b.rotation.z,b.rotation.w] {
+            out.push_u32_le(std.f32.to_bits(n))
+        }
+    }
+    out
+}
+
+fn fingerprints(p: Player) -> Vec<str> fails { Problem } {
+    let words = std.bytes.Bytes.with_capacity(p.out.words.to_u64()*4)
+    for i in 0..p.out.words.to_u64() { words.push_u32_le(std.f32.to_bits(p.words[i])) }
+    [digest(p.state)?,digest(poses(p.input))?,digest(words)?,digest(p.text.view_of()[0..p.out.text.to_u64()])?]
+}
+
+fn Trace.compare(t: Trace, p: Player) fails { Problem } {
+    if p.tick > t.frames.len() { fail failed("Replay ran past the recording") }
+    let now = fingerprints(p)?
+    let names = ["state","poses","commands","text"]
+    let diff: Vec<str> = []
+    for i in 0..4 {
+        if t.frames[p.tick-1][i] != now[i] { diff.push(names[i].clone()) }
+    }
+    if !diff.is_empty() { fail failed("Replay diverged in ${std.text.join(diff,", ")}") }
+}

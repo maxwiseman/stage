@@ -6,7 +6,7 @@ const HEADER = 208,
   ROW = 48,
   PART = 48,
   FLAT = 1 << 24;
-// Image flags in tools/gpu/models.py.
+// Image flags in modelpack/pack.blood.
 const LINEAR = 32,
   MIPS = 64;
 

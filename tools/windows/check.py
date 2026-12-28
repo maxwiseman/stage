@@ -1,0 +1,100 @@
+"""Exercise the extracted Windows distribution, independent of the source tree."""
+import argparse
+from pathlib import Path
+import json
+import os
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def imports():
+    # Keep the archive check in step with the actual P/Invokes, including
+    # scene features that a machine without a GPU cannot exercise.
+    src = ROOT / "host/windows"
+    return {
+        "renderer": re.findall(r"extern \w+ (stage_\w+)\(", (src / "Scene.cs").read_text(encoding="utf-8")),
+        "engine": re.findall(r'EntryPoint = "(\w+)"', (src / "Playback.cs").read_text(encoding="utf-8")),
+    }
+
+
+def files(bundle):
+    names = {p.name.lower() for p in bundle.iterdir() if p.is_file()}
+    required = {"stage.exe", "stageplayer.exe", "stageplayer.dll", "microsoft.winui.dll",
+                "microsoft.graphics.canvas.dll", "microsoft.graphics.canvas.interop.dll",
+                "microsoft.ui.xaml.dll", "wasmtime.dll",
+                "coreclr.dll", "renderer.dll", "engine.dll", "wgpu_native.dll", "vcruntime140.dll",
+                "wasmtime.dotnet.dll", "winrt.runtime.dll", "stageplayer.runtimeconfig.json"}
+    if missing := required - names:
+        raise SystemExit(f"Incomplete Windows archive, missing {sorted(missing)}")
+    if not any(name.endswith(".pri") for name in names):
+        raise SystemExit("Missing WinUI resource indexes")
+    for item in ["runtime/stage.wgsl", "runtime/engine.wasm", "sdk/package.blood",
+                 "Starter/package.blood", "web/wire.js", "Examples/Inertia.stage/models.sgm",
+                 "Examples/Inertia.stage/deck.wasm", "Examples/Controls.stage/deck.wasm"]:
+        assert (bundle / item).is_file(), item
+    if os.name == "nt":
+        import ctypes
+        with os.add_dll_directory(str(bundle)):
+            for library, symbols in imports().items():
+                assert symbols, f"Cannot find the bindings for {library}"
+                dll = ctypes.WinDLL(str(bundle / f"{library}.dll"))
+                for name in symbols:
+                    getattr(dll, name)
+
+
+def test(bundle, temp, gpu):
+    cli = bundle / "stage.exe"
+    exe = bundle / "StagePlayer.exe"
+
+    def run(*args, env=None):
+        subprocess.run(args, cwd=temp, check=True, timeout=180, env=env)
+
+    source = temp / "New talk"
+    run(cli, "new", source)
+    run(cli, "check", source)
+    starter = temp / "Starter.stage"
+    inertia = temp / "Moving deck.stage"
+    controls = temp / "Controls.stage"
+    for deck, output in [(source, starter), (ROOT / "decks/inertia", inertia), (ROOT / "tools/controls", controls)]:
+        run(cli, "build", deck, "--out", output)
+        assert (output / "deck.wasm").read_bytes()[:4] == b"\0asm"
+        assert not list(output.rglob("*.blood"))
+    env = dict(os.environ, PATH=str(bundle) + os.pathsep + os.environ["PATH"])
+    run("dotnet", "run", "--project", ROOT / "tools/windows/PlayerProbe.csproj", "-c", "Release",
+        "--", inertia, starter, controls, *([bundle / "runtime/stage.wgsl"] if gpu else []), env=env)
+
+    # No SDK, local developer tools or server needed to open a presentation.
+    env = dict(os.environ, PATH=os.path.join(os.environ["SystemRoot"], "System32"))
+    run(cli, "check", inertia, env=env)
+    gallery = bundle / "Examples/Controls.stage"
+    example = bundle / "Examples/Inertia.stage"
+    for saved in (gallery, example):
+        run(cli, "check", saved, env=env)
+        assert not list(saved.rglob("*.blood"))
+    for deck, key, count in [(starter, "title", 0), (gallery, "controls", 24)] + ([(example, "hook", None)] if gpu else []):
+        report = temp / f"{key}.json"
+        run(exe, "--smoke", report, deck, env=env)
+        err = Path(str(report) + ".error")
+        if err.exists():
+            raise RuntimeError(err.read_text())
+        data = json.loads(report.read_text())
+        assert data["frames"] >= 4 and data["key"] == key, data
+        if count is not None:
+            assert data["controls"] == count, data
+    print("WinUI audience playback, native controls, compilation, Wasm and physics passed.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("--files", action="store_true", help="Only inspect distribution contents")
+    parser.add_argument("--gpu", action="store_true", help="Also run the 3D scene on a Windows GPU")
+    options = parser.parse_args()
+    directory = options.bundle.resolve()
+    files(directory)
+    if not options.files:
+        with tempfile.TemporaryDirectory(prefix="Stage smoke ") as work:
+            test(directory, Path(work), options.gpu)

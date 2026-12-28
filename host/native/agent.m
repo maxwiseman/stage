@@ -1,6 +1,6 @@
 // A line-based Unix socket. Any process on this Mac that belongs to the same user can join: a voice
 // agent, the `stage propose` command, or a test script. What the lines mean is decided in Blood.
-#import <Foundation/Foundation.h>
+#import "desktop.h"
 #import <errno.h>
 #import <fcntl.h>
 #import <sys/socket.h>
@@ -46,6 +46,17 @@ static void dropPeer(int i) {
     inbox[i] = nil;
     outbox[i] = nil;
     sent[i] = 0;
+}
+
+void stage_disconnect(void) {
+    if (listener >= 0) {
+        struct sockaddr_un address = {0};
+        socklen_t size = sizeof address;
+        if (getsockname(listener, (struct sockaddr *)&address, &size) == 0) unlink(address.sun_path);
+        close(listener);
+        listener = -1;
+    }
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i] >= 0) dropPeer(i);
 }
 
 // Only the command-line bridge and proposal client use blocking sockets.
@@ -153,12 +164,28 @@ uint32_t sg_agent_count(void) {
     return n;
 }
 
+static int joinSocket(const uint8_t *path, size_t n) {
+    struct sockaddr_un a;
+    if (!address(&a, path, n)) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof a) == 0) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+static int joinPresentation(const uint8_t *path, size_t n) {
+    int fd = joinSocket(path, n);
+    if (fd >= 0) return fd;
+    @autoreleasepool {
+        NSData *fallback = [stage_app_socket() dataUsingEncoding:NSUTF8StringEncoding];
+        return fallback.length ? joinSocket(fallback.bytes, fallback.length) : -1;
+    }
+}
+
 // The other end: joins a running presentation and connects it to this process's stdin and stdout.
 int32_t sg_agent_bridge(const uint8_t *path, size_t n) {
-    struct sockaddr_un a;
-    if (!address(&a, path, n)) return 1;
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) return 1;
+    int fd = joinPresentation(path, n);
+    if (fd < 0) return 1;
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         uint8_t buf[65536];
         ssize_t k;
@@ -175,11 +202,9 @@ int32_t sg_agent_bridge(const uint8_t *path, size_t n) {
 int32_t sg_agent_ask(const uint8_t *path, size_t n, const uint8_t *line, size_t ln, const uint8_t *id, size_t idn, uint8_t *out, size_t cap,
                      uint64_t *got) {
     @autoreleasepool {
-        struct sockaddr_un a;
         *got = 0;
-        if (!address(&a, path, n)) return 1;
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) return 1;
+        int fd = joinPresentation(path, n);
+        if (fd < 0) return 1;
         sendAll(fd, line, ln);
         sendAll(fd, (const uint8_t *)"\n", 1);
         NSMutableData *all = [NSMutableData new];

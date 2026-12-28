@@ -1,0 +1,27 @@
+namespace talk
+
+const TITLE: str = "Untitled"
+
+fn title_slide() -> stage.Slide<State> {
+    stage.Slide { key: "title", title: TITLE, notes: "", draw: draw_title }
+}
+
+fn draw_title(mut s: State, mut g: stage.Gfx) {
+    let center = g.w * 0.5
+    let ink = stage.rgb(0x152740)
+    let sun = stage.rgb(0xff632d)
+    g.background(fill: stage.rgb(0xfff7e6))
+    g.fit_text(center, 282.0, g.w * 0.84, TITLE, size: 156.0, weight: 640.0,
+        align: .Center, anchor: .Middle, color: ink, tracking: -0.04)
+
+    // A low sun and its reflection. Only the water moves.
+    g.circle(center, 718.0, 228.0, fill: sun)
+    g.rect(stage.rect(0.0, 706.0, g.w, g.h - 706.0), fill: ink)
+    for i in 0..18 {
+        let k = i.to_f32()
+        let wave = std.f32.sin(2.4 * k + s.nav.clock * 1.3)
+        let half = 228.0 - k * 11.0 + k * wave
+        let x = center + k * 2.4 * std.f32.sin(4.0 * k + s.nav.clock)
+        g.rect(stage.rect(x - half, 712.0 + k * 20.0, half * 2.0, 15.0 - k * 0.7), fill: sun, radius: 8.0)
+    }
+}

@@ -1,0 +1,7 @@
+namespace talk
+
+@derive(Copy) @repr(C)
+pub struct State {
+    pub nav: stage.Nav = stage.Nav {}
+    // Append new state here so an edit can keep the live presentation running.
+}

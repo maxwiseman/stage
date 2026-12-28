@@ -17,6 +17,8 @@ WGPUInstance stage_gpu_instance(StageGPU *);
 WGPUAdapter stage_gpu_adapter(StageGPU *);
 WGPUDevice stage_gpu_device(StageGPU *);
 WGPUQueue stage_gpu_queue(StageGPU *);
+// Copy a final BGRA8 frame to a CPU compositor (Cairo or Win2D).
+bool stage_gpu_readback(StageGPU *, WGPUTexture, unsigned w, unsigned h, uint8_t *out, size_t length);
 // Diagnostic pass for the standalone GPU contract check.
 WGPUTexture stage_gpu_probe(StageGPU *, unsigned w, unsigned h, float value);
 

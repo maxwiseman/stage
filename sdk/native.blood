@@ -1,4 +1,4 @@
-/// Controls over the drawing use AppKit on macOS, GTK on Linux and the DOM
+/// Controls over the drawing use AppKit on macOS, WinUI on Windows, GTK on Linux and the DOM
 /// on the web. Place them in the slide's `ui`. The player manages fading.
 /// Keep values in the deck, e.g. `s.speed = g.slider("speed", r, s.speed, 0.0, 1.0)`.
 ///

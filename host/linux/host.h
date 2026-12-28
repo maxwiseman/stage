@@ -1,28 +1,9 @@
 // Boundary between the POSIX command host and its load-on-demand GTK/Cairo adapter.
 // ./stage check, the socket clients and Blood's tests need no display libraries.
 #pragma once
-#include "../native/stage.h"
+#include "../runtime/view.h"
 
-enum { LIVE, NEXT, PROPOSAL, UI, VIEWS };
-enum { WORDS = 6 << 20, TEXT = 1 << 20 };
-
-typedef struct {
-    StageInput in;
-    StageOut out;
-    float *words;
-    uint8_t *text;
-    int deck;
-    void *state, *saved;
-    bool failed;
-} View;
-
-static inline void control(StageInput *in, uint32_t id, float value) {
-    unsigned i = 0;
-    while (i < in->n_ctl && in->ctl[i].id != id) i++;
-    if (i == MAX_CTL) return;
-    if (i == in->n_ctl) in->n_ctl++;
-    in->ctl[i] = (StageCtl){id, value, 1};
-}
+enum { LIVE = VIEW_LIVE, NEXT = VIEW_NEXT, PROPOSAL = VIEW_PROPOSAL, UI = VIEW_UI, VIEWS = VIEW_COUNT };
 
 typedef struct {
     void (*reset)(unsigned view, const char *folder, const char *models);

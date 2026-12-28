@@ -1,6 +1,10 @@
 # Agent Protocol
 
-How a live agent talks to a running presentation. Messages are JSON objects, one per line, over the Unix socket `.stage/<deck>/agent.sock`. An agent that prefers stdin and stdout can run `./stage agent decks/<deck>`, which bridges to the same socket. This is protocol 2.
+Connect to an **editable deck** in the macOS or Linux presenter. A saved `.stage` presentation has no source watcher or agent socket.
+
+Messages are JSON objects, one per line, over a local Unix socket. This is protocol 2. Run `./stage agent decks/<deck>` to bridge stdin and stdout. The CLI presenter uses `.stage/<deck>/agent.sock`. On macOS the CLI also looks for the deck in Stage.app’s per-folder cache if there is no CLI presenter.
+
+With only Stage.app installed, use `/Applications/Stage.app/Contents/MacOS/Stage` in place of `./stage`. Run `new FOLDER` to start a deck or `guide` to find the SDK and authoring instructions. Use `agent FOLDER` or `propose` with the folder open in Stage. The example opens an editable copy in `~/Library/Application Support/Stage/Examples/Inertia`. The protocol and presenter approval flow are the same.
 
 Keep reading replies during long builds. Stage queues writes to a slow reader without pausing the presentation. It disconnects a peer if queued output would exceed 4 MiB.
 
@@ -96,4 +100,4 @@ If an agent disconnects before finishing something it offered, its placeholder g
 
 A realtime agent needs three parts that are not in this repository: microphone audio sent to a speech model, tools the model can call to offer and write a slide, and a loop that sends the messages above and answers `build_failed` with a fix. Realtime speech APIs charge for use. `tools/demo-agent/agent.py` shows both flows without a model.
 
-A suggestion is native code, and it runs before anyone accepts it. Only connect agents you trust.
+A suggestion contains executable deck code. Stage compiles it to WebAssembly and runs it for validation and preview before the presenter accepts it. Only connect agents you trust.

@@ -1,0 +1,73 @@
+namespace modelpack
+
+fn wrap(sampler: std.json.Value, key: str) -> u32 fails { Invalid } {
+    match option(sampler,key,10497)? {
+        10497 => 0, 33071 => 1, 33648 => 2
+        _ => fail Invalid { message: "Unknown texture wrap mode" }
+    }
+}
+
+fn texture_source(doc: std.json.Value, slot: std.json.Value) -> u64 fails { Invalid } {
+    index(item(doc,"textures",index(slot,"index")?)?,"source")?
+}
+
+fn Pack.texture(mut pack: Pack, doc: std.json.Value, data: [u8], slot: std.json.Value, linear: bool) -> u32 fails { Invalid } {
+    let texture = item(doc,"textures",index(slot,"index")?)?
+    let image = item(doc,"images",index(texture,"source")?)?
+    let mime = text(image,"mimeType")
+    if mime != "image/png" && mime != "image/jpeg" { fail Invalid { message: "Embed PNG or JPEG textures" } }
+    let sampler = if texture.get_view("sampler") is .Some(_) {
+        item(doc,"samplers",index(texture,"sampler")?)?
+    } else { std.json.Value.Null }
+    // Bits 5 and 6 request linear sampling space and mipmaps.
+    let flags: u32 = if linear { 96 } else { 64 }
+    if option(sampler,"magFilter",0)? == 9728 { flags |= 1 }
+    flags |= (wrap(sampler,"wrapS")? << 1) | (wrap(sampler,"wrapT")? << 3)
+    let v = buffer_region(doc,data.len(),index(image,"bufferView")?)?
+    pack.image(data[v.start..v.start+v.size],flags)
+}
+
+fn Pack.surface(mut pack: Pack, doc: std.json.Value, data: [u8], primitive: std.json.Value, mut row: [f32;48]) -> str fails { Invalid } {
+    let mat = if primitive.get_view("material") is .Some(_) {
+        item(doc,"materials",index(primitive,"material")?)?
+    } else { std.json.Value.Null }
+    let pbr = field(mat,"pbrMetallicRoughness")
+    let bump = field(mat,"normalTexture")
+    let occlusion = field(mat,"occlusionTexture")
+    let finish = pbr.get("metallicRoughnessTexture") ?? occlusion.clone()
+    let slots = [field(pbr,"baseColorTexture"),bump.clone(),finish]
+    let maps: [u32;3] = [0;3]
+    let uv = ""
+    for k in 0..3 {
+        if slots[k].is_null() { continue }
+        let name = "TEXCOORD_${option(slots[k],"texCoord",0)?}"
+        if !uv.is_empty() && uv != name { fail Invalid { message: "Use one UV map for every texture of a material" } }
+        uv = move name
+        maps[k] = pack.texture(doc,data,slots[k],k != 0)?
+    }
+    if !occlusion.is_null() && texture_source(doc,occlusion)? == texture_source(doc,slots[2])? {
+        row[46] = prop(occlusion,"strength",1.0).to_f32()
+    }
+    let set = pack.material(maps)
+    if set != 0 { row[3] = -set.to_f32() }
+    let color = field(pbr,"baseColorFactor")
+    for i in 0..4 { row[28+i] = component(color,i,1.0).to_f32() }
+    match text(mat,"alphaMode") {
+        "MASK" => row[39] = prop(mat,"alphaCutoff",0.5).to_f32()
+        "BLEND" => row[39] = -1.0
+        _ => row[31] = 1.0
+    }
+    let ext = field(mat,"extensions")
+    let emissive = field(mat,"emissiveFactor")
+    let glow: f64 = 0.0
+    for i in 0..3 { glow = std.num.max(glow,component(emissive,i,0.0)) }
+    let extra = field(mat,"extras")
+    row[32] = prop(pbr,"roughnessFactor",1.0).to_f32()
+    row[33] = prop(pbr,"metallicFactor",1.0).to_f32()
+    row[34] = (glow*prop(field(ext,"KHR_materials_emissive_strength"),"emissiveStrength",1.0)).to_f32()
+    row[37] = prop(extra,"soft",0.0).to_f32()
+    row[38] = prop(field(ext,"KHR_materials_clearcoat"),"clearcoatFactor",0.0).to_f32()
+    row[44] = prop(bump,"scale",1.0).to_f32()
+    row[45] = prop(extra,"sway",0.0).to_f32()
+    uv
+}

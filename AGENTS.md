@@ -2,7 +2,9 @@
 
 Read the [Stage Slides skill](.agents/skills/stage-slides/SKILL.md) before creating, editing, reviewing or debugging slides. Keep it up to date in the same change whenever the SDK, deck conventions or verification workflow changes. When you encounter a recurring issue, record the symptom, how to reproduce it, the cause if known, and a prevention or regression check. Update existing guidance rather than appending a work log, and distinguish known issues from verified fixes.
 
-A deck is a Blood package in `decks/<name>` that depends on `stage` (the `sdk/` folder). Copy the shape of `decks/inertia`: `package.blood`, `deck.blood` with the state and three exported functions, `order.blood` with the running order, and one file per slide in `slides/`.
+Create an editable deck with `./stage new decks/<name>`. The shared [starter](starter) has `package.blood`, `deck.blood` with a plain `State` and `nav: stage.Nav`, `order.blood` and one file per slide in `slides/`. All decks depend on `stage` (the `sdk/` folder). The worker supplies the entry points in its temporary copy.
+
+For custom transitions, use [Inertia](decks/inertia/deck.blood) as the example. Supplying your own `deck_size`, `deck_init` and `deck_frame` exports opts out of the default director. Keep all three together.
 
 Load the Blood skill before writing Blood. Doc comments in `sdk/*.blood` are the reference for the toolkit.
 
@@ -11,7 +13,7 @@ Load the Blood skill before writing Blood. Doc comments in `sdk/*.blood` are the
 Every frame, the app calls `deck_frame(state, input)` and the deck draws the whole picture again. Nothing is kept except the state struct.
 
 - State is one `@derive(Copy) @repr(C)` struct of plain numbers, bools and fixed arrays. No `str`, `Vec` or pointers.
-- The deck owns its place in the talk (`stage.Nav`) and draws its own transitions, so a change between slides can be anything, including a 3D flight. See `decks/inertia/direct.blood`.
+- The deck owns its place in the talk (`stage.Nav`). The default director cuts to the target slide. A custom director can draw any transition, including a 3D flight. See `decks/inertia/direct.blood`.
 - Move things with `g.dt`, never by counting frames. Use Stage physics for rigid bodies. Boxes and cylinders stay upright. Spheres can roll. For side views, `g.rail_body` lets carts pitch and tumble on a `g.rail` profile. The shared engine steps at 120 Hz, or 1920 Hz in worlds with a rail.
 - New state goes at the end of the struct. Then a rebuilt deck carries on where it was; any other change to the struct starts every slide afresh.
 - When `g.in.preview()` is true, the slide is in a presenter thumbnail. Show its most telling moment.
@@ -45,16 +47,16 @@ stage.Slide { key: "stop", title: "...", notes: "...", draw: stop_words, ui: .So
 
 - `draw` is what goes on top of the 3D world, usually words. Without a `scene` it is the whole picture, background included.
 - `scene` is the slide's place in the shared world: `tick` moves things on, `shot` says where the camera stands, `set` puts its things in the world. Do not call `world()` from a slide.
-- Call `stage.step_physics` after controls to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` or `g.rail_body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
+- The default director calls `stage.step_physics` after controls. A custom director must do this once to dispatch the optional `scene.physics` callbacks. Read poses with `in.motion` in `tick`, then submit `g.simulation` and `g.body` or `g.rail_body` declarations once per step outside camera passes. Give each experiment a unique key and apply the same time scale to a driven surface and its world. For seekable constant acceleration use `stage.Trajectory` with `sample` in the tick and `submit` in the physics pass. Run `./tools/check-physics.sh` to check the seven physics examples on the shared Blood solver.
 - For live trails append `stage.Trail = stage.Trail.EMPTY` to state. Call `record` once per tick with simulation time. Draw in as many cameras as needed. For a scrubber use `stage.trace` or `Trajectory.trail` to rebuild exactly up to the chosen time.
-- A slide never says how it is reached. The deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
+- A slide never says how it is reached. In Inertia the deck flies the camera from any slide to any other, and one without a `scene` hangs in the sky as a board to fly up to. This is why a slide made during a talk fits in anywhere.
 - Give a scene its own spot, away from its neighbours in the running order.
 
-The placeholder for a slide still being made comes from the toolkit and looks the same in every deck: `s.nav.covered()` and `s.nav.curtain(mut g)` in `deck.blood`.
+The default director handles the toolkit placeholder for a slide still being made. In a custom director use `s.nav.covered()` and `s.nav.curtain(mut g)` in `deck.blood`.
 
 ## Controls go in `ui`
 
-`ui` is the slide's glass and native controls. The deck calls `stage.show_ui` once per frame, for the slide being shown, and says when it is ready for controls.
+`ui` is the slide's glass and native controls. The default director calls `stage.show_ui` once per frame, for the slide being shown, and says when it is ready for controls.
 
 The app fades each control in when it first appears and out when it is no longer drawn, whatever the picture behind is doing. So do not draw controls inside a transition, move them, or fade them yourself.
 
@@ -81,7 +83,9 @@ The arrow keys, Space, Return and Page Up and Down always change slides. Steer g
 blood check && blood test
 ```
 
-`shot` plays the deck off screen on macOS and Linux. Look at the saved picture and read the log. A crash can print `slide trapped`, save the last good picture and still exit with 0. After renderer changes, run `./tools/check-renderer.sh` and `./tools/portability/check.sh` for native and WebAssembly parity. The browser uses WebGPU for 3D.
+`shot` plays the deck off screen on macOS and Linux. Look at the saved picture and read the log. A crash can print `slide trapped`, save the last good picture and still exit with 0. After renderer changes, run `./tools/check-renderer.sh` and `./tools/portability/check.sh` for native and WebAssembly parity. The browser uses WebGPU for 3D. The desktop players use native controls and the same Wasm deck. On [Windows](docs/windows.md) launch `StagePlayer.exe` and open the folder.
+
+Use `./stage build DECK --out NAME.stage` for a read-only presentation. Keep the source deck for edits. Run `python3 tools/check-presentations.py` for the default director, package integrity, replay and compiler-free export. After a wire change run `python3 tools/bindings.py --write` and verify with `python3 tools/bindings.py`. See [architecture](docs/architecture.md) for the source of each binding.
 
 For [Linux](docs/linux.md), `shot` works without a display. Run `python3 tools/check-linux.py` to check headless rendering and GTK on Xvfb. Pictures and previews draw stand-ins for panels and controls, so check those in `./stage present` too. `STAGE_WINDOW_PNG=/tmp/live.png` in front of it keeps a picture of the audience window, and `tools/controls` is a deck with every control.
 

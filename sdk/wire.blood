@@ -1,44 +1,86 @@
-/// The numbers shared with `host/native/stage.h`. Decks never need this file.
+/// Source of the generated C, C# and JavaScript command bindings.
 namespace stage.wire
 
-pub const META: f32 = 1.0
-pub const MEASURE: f32 = 2.0
-pub const RENDER_COST: f32 = 3.0
-pub const RECT: f32 = 10.0
-pub const ARC: f32 = 11.0
-pub const LINE: f32 = 12.0
-pub const TRI: f32 = 13.0
-pub const TEXT: f32 = 14.0
-pub const SYMBOL: f32 = 15.0
-pub const IMAGE: f32 = 16.0
-pub const LAYER: f32 = 17.0
-pub const SHADER: f32 = 18.0
-pub const MASK: f32 = 19.0
-pub const CLIP: f32 = 20.0
-pub const UNCLIP: f32 = 21.0
-pub const VIEW: f32 = 22.0
-pub const SCENE: f32 = 30.0
-pub const MESH: f32 = 31.0
-pub const LIGHT: f32 = 32.0
-pub const MESHDATA: f32 = 33.0
-pub const TEXT3: f32 = 34.0
-pub const PANEL: f32 = 35.0
-pub const SCENE_END: f32 = 36.0
-pub const MODEL: f32 = 37.0
-pub const GRASS: f32 = 38.0
-pub const PROCEDURAL: f32 = 39.0
-pub const LAYER_BEGIN: f32 = 40.0
-pub const LAYER_END: f32 = 41.0
-pub const CONTROL: f32 = 50.0
-pub const GLASS: f32 = 51.0
-pub const GLASS_END: f32 = 52.0
+pub const LAYOUT_PASSES: u32 = 4
+pub const MAX_WORDS: u64 = 6291456
+pub const MAX_TEXT: u64 = 1048576
+pub const MAX_STATE: u64 = 67108864
 
-/// 24 body fields followed by yaw speed and gravitational parameter.
+/// Each opcode has a minimum payload in 32-bit words after its two-word
+/// header. The generated readers check these bounds before consuming a
+/// command. Variable-length commands can carry additional data.
+pub const META: f32 = 1.0
+pub const META_MIN: u32 = 11
+pub const MEASURE: f32 = 2.0
+pub const MEASURE_MIN: u32 = 10
+pub const RENDER_COST: f32 = 3.0
+pub const RENDER_COST_MIN: u32 = 1
+pub const RECT: f32 = 10.0
+pub const RECT_MIN: u32 = 24
+pub const ARC: f32 = 11.0
+pub const ARC_MIN: u32 = 14
+pub const LINE: f32 = 12.0
+pub const LINE_MIN: u32 = 9
+pub const TRI: f32 = 13.0
+pub const TRI_MIN: u32 = 10
+pub const TEXT: f32 = 14.0
+pub const TEXT_MIN: u32 = 21
+pub const SYMBOL: f32 = 15.0
+pub const SYMBOL_MIN: u32 = 14
+pub const IMAGE: f32 = 16.0
+pub const IMAGE_MIN: u32 = 13
+pub const LAYER: f32 = 17.0
+pub const LAYER_MIN: u32 = 11
+pub const SHADER: f32 = 18.0
+pub const SHADER_MIN: u32 = 29
+pub const MASK: f32 = 19.0
+pub const MASK_MIN: u32 = 14
+pub const CLIP: f32 = 20.0
+pub const CLIP_MIN: u32 = 4
+pub const UNCLIP: f32 = 21.0
+pub const UNCLIP_MIN: u32 = 0
+pub const VIEW: f32 = 22.0
+pub const VIEW_MIN: u32 = 11
+pub const SCENE: f32 = 30.0
+pub const SCENE_MIN: u32 = 68
+pub const MESH: f32 = 31.0
+pub const MESH_MIN: u32 = 24
+pub const LIGHT: f32 = 32.0
+pub const LIGHT_MIN: u32 = 8
+pub const MESHDATA: f32 = 33.0
+pub const MESHDATA_MIN: u32 = 3
+pub const TEXT3: f32 = 34.0
+pub const TEXT3_MIN: u32 = 27
+pub const PANEL: f32 = 35.0
+pub const PANEL_MIN: u32 = 15
+pub const SCENE_END: f32 = 36.0
+pub const SCENE_END_MIN: u32 = 0
+pub const MODEL: f32 = 37.0
+pub const MODEL_MIN: u32 = 24
+pub const GRASS: f32 = 38.0
+pub const GRASS_MIN: u32 = 5
+pub const PROCEDURAL: f32 = 39.0
+pub const PROCEDURAL_MIN: u32 = 18
+pub const LAYER_BEGIN: f32 = 40.0
+pub const LAYER_BEGIN_MIN: u32 = 3
+pub const LAYER_END: f32 = 41.0
+pub const LAYER_END_MIN: u32 = 0
+pub const CONTROL: f32 = 50.0
+pub const CONTROL_MIN: u32 = 20
+pub const GLASS: f32 = 51.0
+pub const GLASS_MIN: u32 = 12
+pub const GLASS_END: f32 = 52.0
+pub const GLASS_END_MIN: u32 = 0
+
+/// A body declaration, optionally followed by tether or rail details.
 pub const BODY: f32 = 60.0
-/// World, dt, reset, record, sample, then optional origin shift (x, y, z).
+pub const BODY_MIN: u32 = 27
+/// World, dt, reset, record, sample, then origin shift (x, y, z).
 pub const SIMULATION: f32 = 61.0
+pub const SIMULATION_MIN: u32 = 8
 /// Static track, pairs of XY coordinates in metres.
 pub const RAIL: f32 = 62.0
+pub const RAIL_MIN: u32 = 4
 
 /// Ids travel as `f32`, which is exact up to 24 bits.
 pub fn id(s: str) -> u32 {

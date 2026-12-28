@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../host/windows/Wire.g.cs;../../host/windows/Playback.cs;../../host/windows/Presentation.cs;../../host/windows/Scene.cs" />
+    <PackageReference Include="Wasmtime" Version="51.0.2" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,8 @@
 # Rehearsing a deck
 
-On macOS and Linux, Stage can run a compiled deck and its physics solver in a separate process without a display or GPU. Each command prints one JSON line with `ok`, `tick` and a result or error. This leaves the presenter's place and the audience view alone.
+On macOS and Linux, Stage can run an editable deck or saved `.stage` folder and its physics solver in a separate process without a display or GPU. Each command prints one JSON line with `ok`, `tick` and a result or error. This leaves the presenter's place and the audience view alone.
+
+With Stage.app installed on Mac, use `/Applications/Stage.app/Contents/MacOS/Stage` in place of `./stage` and supply the path to your deck folder. The app’s built-in Blood worker compiles and rehearses the same WebAssembly module that the presenter opens. No separate Python runtime or compiler installation is needed. Use the same app version when replaying a recording.
 
 ```sh
 ./stage run decks/inertia \
@@ -24,7 +26,7 @@ Use a new recording path each time. For a single interactive session, use `./sta
 | `inspect frame` | Report cameras, projected 3D bounds, 2D primitives, text, images, masks, controls and layout warnings. |
 | `inspect frame.shapes[0].bounds`, `expect frame.cameras[0].viewport[2] > 0` | Read or check a field in the frame report. Each box is `[left, top, width, height]` in canvas or layer units. |
 | `inspect slide`, `inspect controls`, `inspect poses` | Read navigation metadata, control keys and ranges, or the physics poses returned for the next frame. |
-| `inspect stop.duck`, `inspect state` | Read a field or the entire state. Nested fields and fixed arrays such as `samples[2].x` use the generated native header. |
+| `inspect stop.duck`, `inspect state` | Read a field or the entire state. Nested fields and fixed arrays such as `samples[2].x` use the compiler’s layout metadata. Compiled presentations retain this information in `deck.layout`. |
 | `expect slide.key == stop`, `expect controls.heavy.value >= 2` | Compare an observed field with a number, boolean or string. Operators are `== != < <= > >=`. |
 | `until visible.brake == true --max 180` | Check now and after each step, up to the limit (default 600). `visible.KEY` tests presence. `pose.BODY.at.y` reads a body by its SDK key. |
 
@@ -32,7 +34,7 @@ The first committed frame is tick 1. Input actions take one frame each. Each `ta
 
 ## What replay verifies
 
-Stage rebuilds the deck and repeats the recorded actions with a fresh state and physics world, using the original width and rate. At every tick it compares separate fingerprints of the native deck state, returned physics poses, drawing commands and string data. It stops on the first difference. A changed layout or compiler can change state bytes. Use matching platforms and toolchains for exact comparisons. The recording contains the actions and fingerprints, so it does not need to load a saved native memory image.
+Stage loads the saved module or builds the editable deck, then repeats the recorded actions with a fresh state and physics world, using the original width and rate. At every tick it compares separate fingerprints of the WebAssembly deck state, returned physics poses, drawing commands and string data. It stops on the first difference. A changed layout or compiler can change state bytes. Use matching platforms and toolchains for exact comparisons. The recording contains the actions and fingerprints, so it does not need to load a saved native memory image.
 
 Headless measurement estimates glyph widths. Model bounds use the compiled part bounds and a conservative perspective projection. The `on_screen` field tests box overlap before clipping, alpha and occlusion. Arcs use the entire ring. The first 100 objects and first 100 shapes are returned by default. Use `--limit` for larger lists. Verify the actual rendering with `./stage shot` and interaction with `./stage present`. An identical command stream cannot detect edited textures, lighting shaders or native widget issues.
 

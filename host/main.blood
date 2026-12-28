@@ -2,6 +2,8 @@
 namespace host
 
 const HELP: str = """
+    stage new FOLDER                       create an editable deck
+    stage build DECK [--out NAME.stage]    save a compiled presentation
     stage present DECK                     show a deck, with the presenter view
     stage check DECK                       compile a deck and say what is wrong
     stage shot DECK OUT.png [ACTIONS]      draw a picture with optional --width N and --preview
@@ -29,6 +31,21 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
 
 priv fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
+    if std.os.target() is .MacOs {
+        // The desktop owns the picker. Explicit commands still run just once.
+        let selected = std.Vec.filled<u8>(8192, 0)
+        while true {
+            let n = Native.application(mut selected)
+            if n == 0 { break }
+            if n == -1 { return 0 }
+            if n < 0 { return 1 }
+            let _ = command(["present", std.text.from_utf8_lossy(selected.view_of()[0..n.to_u64()])])
+        }
+    }
+    command(args)
+}
+
+priv fn command(args: Vec<str>) -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if args.len() < 2 {
         std.sys.Stdio.eprintln(HELP)
         return 2
@@ -36,14 +53,20 @@ priv fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.
     let root = std.sys.Env.var("STAGE_ROOT") ?? "."
     try {
         let place = Place.of(root, args[1])?
-        if !std.sys.Fs.exists("${place.deck}/package.blood")? {
-            std.sys.Stdio.eprintln("stage: ${place.deck} is not a deck: it has no package.blood")
+        if !place.compiled && !std.sys.Fs.exists("${place.deck}/package.blood")? {
+            if std.os.target() is .MacOs { Native.open_error("Choose an editable deck or a .stage presentation.", "") }
+            std.sys.Stdio.eprintln("stage: ${place.deck} is not an editable deck or a .stage presentation")
+            return 2
+        }
+        if place.compiled && (args[0] == "agent" || args[0] == "propose") {
+            std.sys.Stdio.eprintln("stage: open an editable deck to use live suggestions")
             return 2
         }
         if args[0] == "agent" { return bridge(place) }
         if args[0] == "propose" { return propose(place, args)? }
         if args[0] == "check" { return check(place)? }
         if Native.init() == 0 {
+            if std.os.target() is .MacOs { Native.open_error("Stage could not start its graphics renderer.", "") }
             std.sys.Stdio.eprintln("stage: could not initialize the native player")
             return 1
         }
@@ -53,6 +76,7 @@ priv fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.
         2
     } catch {
         std.sys.IoError { path, .. } => {
+            if std.os.target() is .MacOs { Native.open_error("Stage could not use $path", "") }
             std.sys.Stdio.eprintln("stage: could not use $path")
             1
         }

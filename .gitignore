@@ -10,3 +10,9 @@ __pycache__/
 # Coast's asset pack is too large for GitHub. Make it with tools/coast/pack.py.
 decks/coast/gpu/*.stagepack
 .DS_Store
+
+# .NET build outputs for the WinUI player and its portable smoke test
+/host/windows/bin/
+/host/windows/obj/
+/tools/windows/bin/
+/tools/windows/obj/

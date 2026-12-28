@@ -1,129 +1,46 @@
 // Windows, input, decks and background jobs. The Blood app calls the `sg_*` functions; it owns every
 // decision, and this file only does what needs AppKit.
 #import "render.h"
+#import "desktop.h"
+#import "../runtime/view.h"
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <sys/stat.h>
 
-enum { WORDS = 6 << 20, TEXT = 1 << 20 };
-enum { VIEW_LIVE, VIEW_NEXT, VIEW_PROPOSAL, VIEW_UI, VIEW_COUNT };
 enum { KEY_RETURN = 1 << 5, KEY_ESCAPE = 1 << 6 };
 
-#pragma mark Decks
-
-typedef struct {
-    DeckSize size;
-    DeckInit init;
-    DeckFrame frame;
-    int32_t (*trapped)(void);
-    const char *(*trapMessage)(void);
-    uint64_t bytes;
-    __unsafe_unretained NSString *dir, *models;
-} Deck;
-
-typedef struct {
-    int deck; // -1 when empty
-    uint8_t *state, *saved;
-    float *words;
-    uint8_t *text;
-    StageOut out;
-    StageInput in;
-    bool failed;
-    bool rendered;
-} View;
-
-static void *worlds;
-static uint32_t (*simulate)(void *, float, const float *, size_t, float *, size_t);
-static Deck decks[256];
-static NSMutableArray *deckDirs;
-static int deckCount;
-static View views[VIEW_COUNT];
 static ViewResources *resources[VIEW_COUNT];
 static Renderer *renderer;
-static NSString *lastTrap = @"";
 
-static bool viewReserve(View *v, uint64_t bytes) {
-    free(v->state);
-    free(v->saved);
-    v->state = calloc(1, bytes + 64);
-    v->saved = calloc(1, bytes + 64);
-    if (!v->words) v->words = malloc(WORDS * sizeof(float));
-    if (!v->text) v->text = malloc(TEXT);
-    return v->state && v->saved && v->words && v->text;
-}
-
-static bool findMeasure(const StageInput *in, uint32_t id) {
-    for (uint32_t i = 0; i < in->n_measure; i++)
-        if (in->measure[i].id == id) return true;
-    return false;
-}
-
-// Answers the text sizes a frame asked for. Returns how many were new.
-static int answerMeasures(StageInput *in, const float *words, size_t count, const uint8_t *text, size_t ntext) {
-    int fresh = 0;
-    for (size_t i = 0; i + 1 < count;) {
-        size_t n = (size_t)words[i + 1];
-        if ((int)words[i] == OP_MEASURE) {
-            const float *a = words + i + 2;
-            uint32_t id = (uint32_t)a[0];
-            if (!findMeasure(in, id)) {
-                CGSize s = [renderer measure:a text:text length:ntext];
-                if (in->n_measure == MAX_MEASURE) in->n_measure = 0;
-                in->measure[in->n_measure++] = (StageMeasure){id, s.width, s.height};
-                fresh++;
-            }
-        }
-        i += 2 + n;
+void platform_reset(unsigned which, const char *folder, const char *models) {
+    @autoreleasepool {
+        [renderer.views removeObjectForKey:@(which)];
+        resources[which] = [ViewResources new];
+        if (!folder) return;
+        resources[which].directory = @(folder);
+        resources[which].models = [NSString stringWithContentsOfFile:@(models)
+            encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        resources[which].viewID = which;
     }
-    return fresh;
 }
 
-static void knownMeshes(int view) {
-    StageInput *in = &views[view].in;
+StageMeasure platform_measure(const float *a, const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        CGSize s = [renderer measure:a text:text length:length];
+        return (StageMeasure){(uint32_t)a[0], s.width, s.height};
+    }
+}
+
+void platform_prepare(unsigned which) {
+    StageInput *in = &views[which].in;
     in->n_mesh = 0;
-    for (NSNumber *k in resources[view].meshes)
+    for (NSNumber *k in resources[which].meshes)
         if (in->n_mesh < MAX_MESH) in->mesh[in->n_mesh++] = k.unsignedIntValue;
-}
-
-// Runs one frame of a deck. A frame that needs a text size it does not have yet is run again from the
-// same state, so layout is right the first time it is seen.
-static bool viewRun(int which) {
-    View *v = &views[which];
-    v->rendered = false;
-    if (v->deck < 0) return false;
-    Deck *d = &decks[v->deck];
-    v->in.physics = which == VIEW_LIVE;
-    knownMeshes(which);
-    memcpy(v->saved, v->state, d->bytes);
-    for (int pass = 0; pass < 4; pass++) {
-        if (pass) memcpy(v->state, v->saved, d->bytes);
-        v->out = (StageOut){0, 0};
-        d->frame(v->state, &v->in, v->words, WORDS, v->text, TEXT, &v->out);
-        if ((d->trapped && d->trapped()) || !v->out.words || v->out.words > WORDS || v->out.text > TEXT) {
-            // The slide crashed inside its own sandbox: keep the last good state and say so.
-            memcpy(v->state, v->saved, d->bytes);
-            const char *m = d->trapMessage ? d->trapMessage() : NULL;
-            if (!m || !*m) m = "invalid frame";
-            NSString *msg = @(m ? m : "");
-            if (![msg isEqual:lastTrap]) fprintf(stderr, "stage: slide trapped: %s\n", m);
-            lastTrap = msg;
-            v->failed = true;
-            v->out = (StageOut){0, 0};
-            return false;
-        }
-        if (!answerMeasures(&v->in, v->words, v->out.words, v->text, v->out.text)) break;
-    }
-    // Layout can run the deck several times. Submit only the committed result.
-    if (v->in.physics && v->out.words) {
-        v->in.n_body = simulate(worlds, v->in.dt, v->words, v->out.words, v->in.bodies[0], 32*11);
-    }
-    v->failed = false;
-    return true;
 }
 
 static Commands commandsOf(int which) {
     View *v = &views[which];
-    return (Commands){v->words, v->out.words, v->text, v->out.text};
+    return (Commands){v->words, v->out.words, v->text, v->out.text, v->canvas};
 }
 
 static bool matchesBytes(NSData *saved, const void *data, size_t bytes) {
@@ -314,26 +231,6 @@ static uint32_t keyBit(unsigned short code, NSString *chars, uint32_t *letter) {
 }
 @end
 
-static StageCtl *controlEvent(StageInput *in, uint32_t id) {
-    for (uint32_t i = 0; i < in->n_ctl; i++)
-        if (in->ctl[i].id == id) return &in->ctl[i];
-    return NULL;
-}
-
-static void control(StageInput *in, uint32_t id, float value) {
-    StageCtl *event = controlEvent(in, id);
-    if (!event) {
-        if (in->n_ctl >= MAX_CTL) return;
-        event = &in->ctl[in->n_ctl++];
-    }
-    *event = (StageCtl){id, value, 1};
-}
-
-static BOOL hasScene(Commands c) {
-    for (size_t i=0; i+1<c.count; i+=2+(size_t)c.words[i+1])
-        if (c.words[i] == OP_SCENE) return YES;
-    return NO;
-}
 static bool stats, traceFrames;
 static int sceneRate = 60;
 
@@ -454,6 +351,12 @@ static void adjustDetail(double took, double interval, SceneFrame frame) {
     _window.title = title;
     _window.titlebarAppearsTransparent = YES;
     _window.titleVisibility = NSWindowTitleHidden;
+    if (desktop && view == VIEW_LIVE) {
+        _window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+        _window.titlebarAppearsTransparent = NO;
+        _window.titleVisibility = NSWindowTitleVisible;
+        [_window setContentSize:frame.size];
+    }
     _window.releasedWhenClosed = NO;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     _window.minSize = view == VIEW_LIVE ? NSMakeSize(640, 360) : NSMakeSize(860, 540);
@@ -480,6 +383,10 @@ static void adjustDetail(double took, double interval, SceneFrame frame) {
 }
 - (void)windowWillClose:(NSNotification *)n {
     if (self == stagePane) quitting = true;
+    else if (desktop && self == uiPane) [stagePane.window makeKeyAndOrderFront:nil];
+}
+- (void)windowDidExitFullScreen:(NSNotification *)n {
+    if (self == stagePane) [desktop leftFullScreen];
 }
 - (void)windowDidResignKey:(NSNotification *)n {
     views[VIEW_LIVE].in.keys = views[VIEW_LIVE].in.letters = 0;
@@ -528,7 +435,7 @@ static void adjustDetail(double took, double interval, SceneFrame frame) {
     CFTimeInterval start = stage ? CACurrentMediaTime() : 0;
     // A previous drawable can still be waiting for display. Put a timestamp
     // on this queue *after* that wait, immediately before Stage's GPU work.
-    id<MTLCommandBuffer> begin = stage && hasScene(c) ? [renderer.queue commandBuffer] : nil;
+    id<MTLCommandBuffer> begin = stage && views[self.view].out.scene ? [renderer.queue commandBuffer] : nil;
     [begin commit];
     resources[self.view].live = stage;
     [renderer draw:c resources:resources[self.view] base:d.texture overlay:o ? o.texture : scrap buffer:cb usedOverlay:&used];
@@ -636,16 +543,17 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
                 p->view = g;
                 p->content = [GlassGhost new];
             }
-            size_t from = i + 2 + (size_t)c.words[i + 1], to = from;
-            while (to + 1 < c.count && (int)c.words[to] != OP_GLASS_END) to += 2 + (size_t)c.words[to + 1];
+            size_t from = i + 2 + (size_t)c.words[i + 1], to = i + (size_t)c.canvas[i];
             size_t bytes = (to - from) * sizeof(float);
-            if (!matchesBytes(p->content->words, c.words + from, bytes))
+            if (!matchesBytes(p->content->words, c.words + from, bytes)) {
                 p->content->words = [NSData dataWithBytes:c.words + from length:bytes];
+                p->content->canvas = [NSData dataWithBytes:c.canvas + from length:bytes];
+            }
             if (!matchesBytes(p->content->text, c.text, c.textCount))
                 p->content->text = [NSData dataWithBytes:c.text length:c.textCount];
             NSRect r = NSMakeRect(a[1] * k, a[2] * k, a[3] * k, a[4] * k);
             if (!NSEqualRects(g.frame, r)) g.frame = r;
-            CGFloat radius = MIN(a[5] * k, r.size.height / 2);
+            CGFloat radius = c.canvas[i + 1] * k;
             if (g.cornerRadius != radius) g.cornerRadius = radius;
             NSGlassEffectViewStyle style = a[10] > 0.5 ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
             if (g.style != style) g.style = style;
@@ -700,7 +608,7 @@ static CGFloat ease(float t) { return t * t * (3 - 2 * t); }
     }
     // Apple's rule for glass is that controls belong inside it, never beside it: that is what gives them its light
     // or dark look and keeps them legible.
-    const float *under = StagePanel(c, a[2] + a[4] / 2, a[3] + a[5] / 2);
+    const float *under = StagePanel(c, a);
     NSGlassEffectView *panel = under ? (NSGlassEffectView *)_controls[@((uint32_t)under[0])]->view : nil;
     NSView *home = panel ? panel.contentView : _natives;
     if (!v) {
@@ -839,11 +747,6 @@ static void prepareInput(int which, float dt) {
     v->in.w = s.height > 0 ? CANVAS_H * s.width / s.height : 1920;
     v->in.scale = s.height / CANVAS_H * (p ? p.window.backingScaleFactor : 1);
 }
-static void clearEdges(StageInput *in) {
-    in->pressed = in->released = in->hits = in->letter_hits = in->go = in->n_ctl = 0;
-    in->wheel = 0;
-}
-
 // STAGE_WINDOW_PNG=/path/live.png keeps a picture of the audience window with its real glass and controls, once a
 // second. An app may photograph its own windows without permission to record the screen. The call has left the SDK
 // headers but not the system, so without it there is simply no picture.
@@ -939,6 +842,7 @@ static void buildMenu(void) {
     [app.submenu addItemWithTitle:@"Hide Stage" action:@selector(hide:) keyEquivalent:@"h"];
     [app.submenu addItem:NSMenuItem.separatorItem];
     [app.submenu addItemWithTitle:@"Quit Stage" action:@selector(terminate:) keyEquivalent:@"q"];
+    [desktop addFileMenu:bar];
     NSMenuItem *quality = [bar addItemWithTitle:@"Quality" action:nil keyEquivalent:@""];
     quality.submenu = [[NSMenu alloc] initWithTitle:@"Quality"];
     NSMenuItem *follow = [quality.submenu addItemWithTitle:@"Deck Default" action:@selector(chooseQuality:) keyEquivalent:@""];
@@ -967,24 +871,9 @@ static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] init
 
 int32_t sg_init(void) {
     @autoreleasepool {
-        const char *folder = getenv("STAGE_GPU_DIR");
-        if (!folder) return 0;
-        NSString *path = [@(folder) stringByAppendingPathComponent:@"engine.dylib"];
-        void *engine = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
-        uint32_t (*size)(void) = engine ? dlsym(engine,"stage_worlds_size") : NULL;
-        if (!size || !(simulate = dlsym(engine, "stage_simulate")) || !(worlds = calloc(1,size()))) {
-            fprintf(stderr, "stage: unable to initialize Stage physics from %s\n", path.UTF8String);
-            return 0;
-        }
         renderer = [[Renderer alloc] init];
-        if (!renderer) return 0;
-        deckDirs = [NSMutableArray new];
-        for (int i = 0; i < VIEW_COUNT; i++) {
-            views[i].deck = -1;
-            views[i].in = (StageInput){.w = 1920, .h = CANVAS_H, .scale = 1, .mode = i == VIEW_NEXT || i == VIEW_PROPOSAL};
-            resources[i] = [ViewResources new];
-        }
-        viewReserve(&views[VIEW_UI], 16);
+        if (!renderer || !init_views()) return 0;
+        for (int i = 0; i < VIEW_COUNT; i++) resources[i] = [ViewResources new];
         return 1;
     }
 }
@@ -998,7 +887,7 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         ticker = [Ticker new];
-        NSApp.delegate = ticker;
+        if (!desktop) NSApp.delegate = ticker;
         buildMenu();
         NSScreen *main = NSScreen.mainScreen, *other = nil;
         for (NSScreen *s in NSScreen.screens)
@@ -1006,7 +895,7 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
         NSRect r = main.visibleFrame;
         float w = MIN(1280, r.size.width * 0.8), h = w * 9 / 16;
         NSRect stage = NSMakeRect(NSMidX(r) - w / 2, NSMidY(r) - h / 2, w, h);
-        if (other) stage = NSInsetRect(other.visibleFrame, 80, 80);
+        if (other && !desktop) stage = NSInsetRect(other.visibleFrame, 80, 80);
         NSString *name = str(title, n);
         stagePane = [[Pane alloc] initWithView:VIEW_LIVE title:name frame:stage];
         if (presenter) {
@@ -1015,8 +904,10 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
                               : NSMakeRect(NSMaxX(r) - pw - 24, NSMinY(r) + 24, pw, ph);
             uiPane = [[Pane alloc] initWithView:VIEW_UI title:[@"Presenter: " stringByAppendingString:name] frame:ui];
         }
-        [NSApp finishLaunching];
-        if (foreground) {
+        if (!desktop) [NSApp finishLaunching];
+        if (desktop) {
+            [desktop showDeck:stagePane.window presenter:uiPane.window];
+        } else if (foreground) {
             [uiPane.window makeKeyAndOrderFront:nil];
             [stagePane.window makeKeyAndOrderFront:nil];
             [NSApp activate];
@@ -1024,7 +915,7 @@ void sg_open(const uint8_t *title, size_t n, uint32_t presenter, uint32_t foregr
             [uiPane.window orderBack:nil];
             [stagePane.window orderBack:nil];
         }
-        if (other && foreground) [stagePane.window toggleFullScreen:nil];
+        if (other && foreground && !desktop) [stagePane.window toggleFullScreen:nil];
         displayLink = [stagePane.window.contentView displayLinkWithTarget:ticker selector:@selector(tick:)];
         displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
         [displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -1039,7 +930,7 @@ int32_t sg_poll(void) {
             frameStart = 0;
         }
         ticked = false;
-        while (!ticked && !quitting) {
+        while (!ticked && !quitting && !desktop.stopping) {
             // The timeout keeps the app responsive while its window is hidden and the display link rests.
             NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
@@ -1049,118 +940,8 @@ int32_t sg_poll(void) {
             [NSApp sendEvent:e];
             nested = false;
         }
-        return quitting ? 0 : 1;
+        return quitting || desktop.stopping ? 0 : 1;
     }
-}
-
-int32_t sg_deck_load(const uint8_t *path, size_t n, const uint8_t *dir, size_t dn) {
-    @autoreleasepool {
-        NSString *p = str(path, n);
-        void *h = dlopen(p.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
-        if (!h) {
-            fprintf(stderr, "stage: %s\n", dlerror());
-            return -1;
-        }
-        Deck d = {0};
-        d.size = (DeckSize)dlsym(h, "deck_size");
-        d.init = (DeckInit)dlsym(h, "deck_init");
-        d.frame = (DeckFrame)dlsym(h, "deck_frame");
-        d.trapped = (int32_t (*)(void))dlsym(h, "blood_cdylib_last_trap");
-        d.trapMessage = (const char *(*)(void))dlsym(h, "blood_last_trap_msg");
-        if (!d.size || !d.init || !d.frame || deckCount == 256) {
-            fprintf(stderr, "stage: %s is not a deck\n", p.UTF8String);
-            return -1;
-        }
-        d.bytes = d.size();
-        NSString *folder = str(dir, dn);
-        [deckDirs addObject:folder];
-        d.dir = folder;
-        NSString *models = [NSString stringWithContentsOfFile:[p stringByAppendingString:@".models"]
-                                                   encoding:NSUTF8StringEncoding error:nil] ?: @"";
-        [deckDirs addObject:models];
-        d.models = models;
-        decks[deckCount] = d;
-        return deckCount++;
-    }
-}
-
-// Puts a deck in a view. `keep` carries the running state over, which is only safe when the new deck's state
-// is the old one's with nothing or more after it; the app decides that.
-void sg_view_deck(uint32_t which, int32_t deck, uint32_t keep) {
-    @autoreleasepool {
-        View *v = &views[which];
-        v->rendered = false;
-        if (which == VIEW_LIVE && simulate && (!keep || deck < 0)) {
-            v->in.n_body = simulate(worlds, 0, NULL, 0, v->in.bodies[0], 32*11);
-        }
-        if (deck < 0) {
-            v->deck = -1;
-            [renderer.views removeObjectForKey:@(which)];
-            return;
-        }
-        Deck *d = &decks[deck];
-        uint64_t had = v->deck < 0 ? 0 : decks[v->deck].bytes;
-        if (!keep || had != d->bytes) {
-            NSData *old = keep && had < d->bytes ? [NSData dataWithBytes:v->state length:had] : nil;
-            viewReserve(v, d->bytes);
-            d->init(v->state);
-            memcpy(v->state, old.bytes, old.length);
-        }
-        v->deck = deck;
-        resources[which] = [ViewResources new];
-        resources[which].directory = d->dir;
-        resources[which].models = d->models;
-        resources[which].viewID = which;
-    }
-}
-
-// Copies the live state into a preview, or clears the preview when the decks do not match.
-void sg_view_copy(uint32_t to, uint32_t from, uint32_t same) {
-    View *a = &views[to], *b = &views[from];
-    if (a->deck < 0 || b->deck < 0) return;
-    uint64_t n = decks[b->deck].bytes;
-    decks[a->deck].init(a->state);
-    if (same && n <= decks[a->deck].bytes) memcpy(a->state, b->state, n);
-    a->in.t = b->in.t;
-}
-
-void sg_view_send(uint32_t which, uint32_t go, uint32_t hits, uint32_t letter_hits) {
-    views[which].in.go = go;
-    views[which].in.hits |= hits;
-    views[which].in.letter_hits |= letter_hits;
-}
-
-// Steps a view without a window. Used for previews and image export.
-int32_t sg_view_step(uint32_t which, float dt, float aspect, uint32_t keys, uint32_t letters) {
-    @autoreleasepool {
-        View *v = &views[which];
-        StageInput *in = &v->in;
-        in->dt = dt;
-        in->t += dt;
-        in->h = CANVAS_H;
-        in->w = CANVAS_H * aspect;
-        in->hits |= keys & ~in->keys;
-        in->letter_hits |= letters & ~in->letters;
-        in->keys = keys;
-        in->letters = letters;
-        bool ok = viewRun(which);
-        clearEdges(in);
-        return ok;
-    }
-}
-
-void sg_view_click(uint32_t which, float x, float y) {
-    StageInput *in = &views[which].in;
-    in->px = x;
-    in->py = y;
-    in->pressed |= 1;
-    in->released |= 1;
-}
-int32_t sg_view_control(uint32_t which, uint32_t id, float value) {
-    View *v = &views[which];
-    if (!stage_control_ready(v->words, v->out, id)) return 0;
-    control(&v->in, id, value);
-    return 1;
 }
 
 // Preview decks can animate, but many emit the exact same still for a
@@ -1215,7 +996,7 @@ void sg_view_render(uint32_t which, uint32_t height) {
 int32_t sg_view_png(uint32_t which, uint32_t height, const uint8_t *path, size_t n) {
     @autoreleasepool {
         // Reuse the command buffer for all samples without stepping physics.
-        int frames = hasScene(commandsOf(which)) ? 24 : 1;
+        int frames = views[which].out.scene ? 24 : 1;
         const char *samples = getenv("STAGE_SHOT_SAMPLES");
         if (samples) frames = MAX(1, MIN(frames, atoi(samples)));
         double start = getenv("STAGE_SHOT_TIMING") ? CACurrentMediaTime() : 0;
@@ -1263,38 +1044,6 @@ int32_t sg_view_png(uint32_t which, uint32_t height, const uint8_t *path, size_t
     }
 }
 
-// Copies what the deck last said about itself: numbers, then title, notes, next title and key.
-size_t sg_view_meta(uint32_t which, float *nums, size_t nn, uint8_t *out, size_t cap) {
-    View *v = &views[which];
-    for (size_t i = 0; i + 1 < v->out.words; i += 2 + (size_t)v->words[i + 1]) {
-        if ((int)v->words[i] != OP_META) continue;
-        const float *a = v->words + i + 2;
-        size_t at = 0;
-        for (size_t k = 0; k < nn && k < 3; k++) nums[k] = a[k];
-        for (int k = 0; k < 4; k++) {
-            size_t len = (size_t)a[4 + k * 2];
-            if (at + len > cap) len = 0;
-            memcpy(out + at, v->text + (size_t)a[3 + k * 2], len);
-            at += len;
-            if (3 + (size_t)k < nn) nums[3 + k] = len;
-        }
-        return at;
-    }
-    return 0;
-}
-
-// Tells the running deck, and the preview of what comes next, how a slide being made is getting on.
-void sg_draft(uint32_t on, uint32_t after, uint32_t done, float progress, float left, const uint8_t *text, size_t n) {
-    StageDraft d = {.on = on, .after = after, .done = done, .progress = progress, .left = left};
-    size_t fit = MIN(n, sizeof d.text);
-    while (fit > 0 && fit < n && (text[fit] & 0xC0) == 0x80) fit--; // never half a character
-    memcpy(d.text, text, fit);
-    d.bytes = (uint32_t)fit;
-    views[VIEW_LIVE].in.draft = views[VIEW_NEXT].in.draft = d;
-}
-
-int32_t sg_view_failed(uint32_t which) { return views[which].failed; }
-
 // The presenter window is drawn by the app itself: it reads this input and hands back commands.
 uint32_t sg_ui_visible(void) {
     return (uiPane.window.occlusionState & NSWindowOcclusionStateVisible) != 0;
@@ -1306,13 +1055,13 @@ void sg_ui_input(StageInput *in) {
     v->in.t = views[VIEW_LIVE].in.t;
     prepareInput(VIEW_UI, 0);
     v->in.dt = views[VIEW_LIVE].in.dt;
-    knownMeshes(VIEW_UI);
+    platform_prepare(VIEW_UI);
     *in = v->in;
 }
 int32_t sg_ui_commit(const float *words, size_t n, const uint8_t *text, size_t tn, uint32_t height) {
     @autoreleasepool {
         View *v = &views[VIEW_UI];
-        if (n > WORDS || tn > TEXT) return 0;
+        if (n > MAX_WORDS || tn > MAX_TEXT) return 0;
         // OP_VIEW's pixels can change without its command changing. Native
         // fades also need more draws after a button appears or disappears.
         if (!height && v->rendered && !uiDirty && !uiPane.fading && n == v->out.words && tn == v->out.text &&
@@ -1326,6 +1075,7 @@ int32_t sg_ui_commit(const float *words, size_t n, const uint8_t *text, size_t t
         v->out = (StageOut){(uint32_t)n, (uint32_t)tn};
         int fresh = answerMeasures(&v->in, v->words, n, v->text, tn);
         if (fresh) return fresh;
+        if (!plan_canvas(v)) return 0;
         if (height) {
             v->in.w = 1728;
             sg_view_render(VIEW_UI, height);
@@ -1388,7 +1138,33 @@ int32_t sg_job_poll(int32_t i) {
 }
 int32_t sg_job_wait(int32_t i) {
     if (i < 0 || i >= 64 || !jobs[i]) return 255;
+    [desktop waitForBuild:jobs[i]];
     [jobs[i] waitUntilExit];
     return sg_job_poll(i);
 }
 uint32_t sg_window_id(uint32_t which) { return (uint32_t)(which == VIEW_UI ? uiPane : stagePane).window.windowNumber; }
+
+// A File > Open switch starts a fresh talk in the same application. Stop the
+// old display link before releasing any of the state its callback can access.
+void stage_end_session(void) {
+    [displayLink invalidate];
+    displayLink = nil;
+    stage_disconnect();
+    for (int i = 0; i < 64; i++) {
+        if (jobs[i].running) [jobs[i] terminate];
+        jobs[i] = nil;
+        jobLogs[i] = nil;
+    }
+    stagePane.window.delegate = nil;
+    uiPane.window.delegate = nil;
+    [stagePane.window close];
+    [uiPane.window close];
+    stagePane = uiPane = nil;
+    ticker = nil;
+    close_views();
+    for (int i = 0; i < VIEW_COUNT; i++) resources[i] = nil;
+    renderer = nil;
+    quitting = ticked = pendingProposal = uiDirty = false;
+    uiHits = 0;
+    lastTick = 0;
+}

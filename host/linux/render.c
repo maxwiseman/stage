@@ -100,14 +100,15 @@ static void rounded(cairo_t *cr, double x, double y, double w, double h, double 
     cairo_close_path(cr);
 }
 
-static void rect(cairo_t *cr, const float *a) {
-    double w = a[6], h = a[7], x = cos(a[17]), y = sin(a[17]);
-    double d = (fabs(x * w) + fabs(y * h)) / 2;
-    cairo_pattern_t *gradient = cairo_pattern_create_linear(-x*d, -y*d, x*d, y*d);
-    cairo_pattern_add_color_stop_rgba(gradient, 0, a[9], a[10], a[11], a[12]);
-    cairo_pattern_add_color_stop_rgba(gradient, 1, a[13], a[14], a[15], a[16]);
-    cairo_set_source(cr, gradient);
-    cairo_pattern_destroy(gradient);
+static void rect(cairo_t *cr, const float *a, const float *plan) {
+    double w = a[6], h = a[7], x = plan[1], y = plan[2];
+    if (x || y) {
+        cairo_pattern_t *gradient = cairo_pattern_create_linear(-x, -y, x, y);
+        cairo_pattern_add_color_stop_rgba(gradient, 0, a[9], a[10], a[11], a[12]);
+        cairo_pattern_add_color_stop_rgba(gradient, 1, a[13], a[14], a[15], a[16]);
+        cairo_set_source(cr, gradient);
+        cairo_pattern_destroy(gradient);
+    } else color(cr, a + 9);
     if (a[23] > 0) {
         // Average concentric silhouettes for a soft edge without a full-screen filter pass.
         cairo_save(cr);
@@ -119,7 +120,7 @@ static void rect(cairo_t *cr, const float *a) {
             double p = a[23] * i / 8;
             if (w + 2*p <= 0 || h + 2*p <= 0) continue;
             cairo_save(cr);
-            rounded(cr, -w/2-p, -h/2-p, w+2*p, h+2*p, a[8]+p);
+            rounded(cr, -w/2-p, -h/2-p, w+2*p, h+2*p, plan[0]+p);
             cairo_clip(cr);
             cairo_paint_with_alpha(cr, exp(-i*i/32.) / 9.6944);
             cairo_restore(cr);
@@ -128,19 +129,19 @@ static void rect(cairo_t *cr, const float *a) {
         cairo_paint(cr);
         cairo_restore(cr);
     } else {
-        rounded(cr, -w/2, -h/2, w, h, a[8]);
+        rounded(cr, -w/2, -h/2, w, h, plan[0]);
         cairo_fill(cr);
     }
-    if (a[18] > 0) {
-        rounded(cr, -w/2, -h/2, w, h, a[8]);
+    if (plan[3] > 0) {
+        rounded(cr, -plan[4]/2, -plan[5]/2, plan[4], plan[5], plan[6]);
         color(cr, a + 19);
-        cairo_set_line_width(cr, a[18]);
+        cairo_set_line_width(cr, plan[3]);
         cairo_stroke(cr);
     }
 }
 
-static void glass(cairo_t *cr, const float *a) {
-    rounded(cr, a[1], a[2], a[3], a[4], a[5]);
+static void glass(cairo_t *cr, const float *a, double radius) {
+    rounded(cr, a[1], a[2], a[3], a[4], radius);
     if (a[11]) cairo_set_source_rgba(cr, .04, .08, .14, a[10] ? .58 : .84);
     else cairo_set_source_rgba(cr, 1, 1, 1, a[10] ? .58 : .87);
     cairo_fill_preserve(cr);
@@ -168,22 +169,20 @@ static void draw_panel(Canvas *c, cairo_t *cr, Panel *panel) {
 }
 
 ControlTone control_tone(Canvas *c, const float *a, int prior) {
-    double x = a[2] + a[4]/2, y = a[3] + a[5]/2;
-    double left = a[2], right = left + a[4];
     const float *p = c->view->words;
-    const float *panel = NULL;
-    for (size_t i = 0; i + 1 < c->view->out.words; i += 2 + (size_t)p[i+1]) {
+    ptrdiff_t delta = (ptrdiff_t)c->view->canvas[a - p - 2];
+    if (delta) return (ControlTone){.dark = a[delta+11] > .5};
+    double left = a[2], right = left + a[4];
+    for (size_t i = 0; a[1] == 0 && i + 1 < c->view->out.words; i += 2 + (size_t)p[i+1]) {
         const float *b = p + i + 2;
-        if (p[i] == OP_GLASS && x >= b[1] && x < b[1]+b[3] && y >= b[2] && y < b[2]+b[4]) panel = b;
         // Equal buttons on a row of choices should share a tone. Otherwise
         // the one over brighter scenery can look like a suggested answer.
-        if (p[i] == OP_CONTROL && a[1] == 0 && b[1] == 0 && b[3] == a[3] && b[4] == a[4] && b[5] == a[5]) {
+        if (p[i] == OP_CONTROL && !c->view->canvas[i] && b[1] == 0 && b[3] == a[3] && b[4] == a[4] && b[5] == a[5]) {
             left = MIN(left, b[2]);
             right = MAX(right, b[2] + b[4]);
         }
     }
-    if (panel) return (ControlTone){.dark = panel[11] > .5};
-    x = (left + right) / 2;
+    double x = (left + right) / 2, y = a[3] + a[5]/2;
     cairo_surface_flush(c->picture);
     unsigned w = cairo_image_surface_get_width(c->picture), h = cairo_image_surface_get_height(c->picture);
     int row = cairo_image_surface_get_stride(c->picture);
@@ -328,6 +327,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
         int op = p[i];
         if (n > end - i - 2) return false;
         const float *a = p + i + 2;
+        const float *plan = c->view->canvas + i;
         *pos = i + n + 2;
         if (op == OP_LAYER_END || op == OP_GLASS_END) break;
         if (op == OP_CLIP) {
@@ -350,8 +350,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
             continue;
         }
         if (op == OP_SCENE) {
-            while (*pos + 1 < end && p[*pos] != OP_SCENE_END) *pos += 2 + (size_t)p[*pos + 1];
-            if (*pos + 1 >= end || n != SCENE_WORDS) return false;
+            *pos = i + (size_t)plan[0];
             size_t count = *pos - i - 2;
             *pos += 2;
             if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;
@@ -359,7 +358,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
             if (!img) { fprintf(stderr, "stage: scene render failed\n"); return false; }
             cairo_save(cr);
             cairo_translate(cr, a[0]+a[2]/2, a[1]+a[3]/2);
-            picture(cr, img, a[2], a[3], a[4], a[5], NULL);
+            picture(cr, img, a[2], a[3], plan[1], plan[2], NULL);
             cairo_restore(cr);
             cairo_surface_destroy(img);
             continue;
@@ -371,7 +370,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
                 cairo_clip(cr);
                 cairo_push_group(cr);
             }
-            glass(cr, a);
+            glass(cr, a, plan[1]);
             bool ok = draw(c, cr, pos, false);
             if (live) {
                 gpointer key = GUINT_TO_POINTER((unsigned)a[0]);
@@ -405,13 +404,12 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
         } else if (fabs(a[0]*a[3]-a[1]*a[2]) > 1e-12) {
             cairo_transform(cr, &(cairo_matrix_t){a[0],a[1],a[2],a[3],a[4],a[5]});
             double w = a[6], h = a[7];
-            if (op == OP_RECT) rect(cr, a);
+            if (op == OP_RECT) rect(cr, a, plan);
             if (op == OP_ARC) {
-                double start = a[8]-M_PI_2;
                 color(cr, a+10);
                 cairo_set_line_width(cr, h);
                 cairo_new_path(cr); // Text leaves a current point, which an arc would join with a line.
-                cairo_arc(cr, 0, 0, MAX(0,w-h/2), start, start + a[9]);
+                cairo_arc(cr, 0, 0, plan[0], plan[1], plan[1] + plan[2]);
                 cairo_stroke(cr);
             }
             if (op == OP_TEXT) label(cr, c, a);
@@ -435,7 +433,7 @@ static bool draw(Canvas *c, cairo_t *cr, size_t *pos, bool live) {
                         h = k*ih;
                     }
                     bool plain = op == OP_MASK || op == OP_SHADER;
-                    picture(cr, img, w, h, plain ? 0 : a[8], plain ? 1 : a[9], op == OP_MASK ? a+8 : NULL);
+                    picture(cr, img, w, h, plain ? 0 : plan[0], plain ? 1 : plan[1], op == OP_MASK ? a+8 : NULL);
                     if (op == OP_VIEW && id == LIVE && canvases[LIVE].window) {
                         cairo_scale(cr, canvases[LIVE].scale, canvases[LIVE].scale);
                         controls(cr, &canvases[LIVE]);
@@ -503,7 +501,6 @@ static bool frame(unsigned id, unsigned height, const char *png) {
     cairo_paint(cr);
     size_t pos = 0;
     bool ok = draw(c, cr, &pos, c->window);
-    if (!c->camera) g_clear_pointer(&c->readback, wgpuBufferRelease);
     if (id == LIVE && !c->camera && c->history.count) invalidate(c);
     if (ok) {
         if (c->picture) cairo_surface_destroy(c->picture);
@@ -535,7 +532,6 @@ static void reset(unsigned id, const char *folder, const char *models) {
     c->models = models;
     stage_scene_free(c->scene);
     c->scene = NULL;
-    g_clear_pointer(&c->readback, wgpuBufferRelease);
     invalidate(c);
     if (!folder) g_clear_pointer(&c->picture, cairo_surface_destroy);
     g_hash_table_remove_all(c->layers);

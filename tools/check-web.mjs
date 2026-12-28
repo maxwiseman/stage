@@ -349,7 +349,7 @@ await checkSettling(result.ops.find(([op]) => op === 30)[1]);
 // mesh uploads and physics. Compare independent first frames byte for byte.
 const playback = await make();
 const compact = playback.frame(1 / 30, input, (a) => [100, a[1]], true);
-assert(compact.hasScene && compact.needsEngine);
+assert(compact.hasScene);
 assert.deepEqual(compact.words, result.words);
 assert.deepEqual(compact.text, result.text);
 assert.deepEqual(

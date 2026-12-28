@@ -89,27 +89,21 @@ function report(error) {
   console.error(error);
   notice.textContent = String(error).slice(0, 400);
 }
-// Canvas-only talks should never have to download the 3D engine.
-let initializing,
-  ready = false;
+// The CPU canvas planner is shared by every deck. WebGPU stays on demand.
+let initializing;
 function ensureEngine() {
-  return (initializing ??= init()
-    .then(() => {
-      ready = true;
-    })
-    .catch((error) => {
-      initializing = null;
-      throw error;
-    }));
+  return (initializing ??= init().catch((error) => {
+    initializing = null;
+    throw error;
+  }));
 }
 function show(active, result, dt, resetPhysics = false) {
   const { deck, images } = active,
     { index, total, title } = result;
   art.draw(deck, result, images, active.gpu);
-  if (resetPhysics && ready)
-    engine.simulate(0, new Float32Array(), deck.bodies);
+  if (resetPhysics) engine.simulate(0, new Float32Array(), deck.bodies);
   // Empty frames retire even a recording that returned no samples.
-  if (ready) {
+  if (result.simulate) {
     deck.count = engine.simulate(dt, result.physics, deck.bodies);
   }
   const spot = index + " / " + total;
@@ -141,11 +135,6 @@ async function tick(now) {
     const result = active.deck.frame(dt, input, measure, true);
     input.events.clear();
     input.hits = input.letters = input.wheel = input.ptr[3] = input.ptr[4] = 0;
-    if (!ready && result.needsEngine) {
-      notice.textContent = "Loading Stage…";
-      await ensureEngine();
-      notice.textContent = "";
-    }
     if (result.hasScene && !active.gpu)
       active.gpu = await sceneDevice(active.deck.manifest, true);
     if (current === active) show(active, result, dt);
@@ -217,6 +206,7 @@ async function load(manifest) {
     download(manifest.wasm)
       .then((r) => r.arrayBuffer())
       .then((bytes) => WebAssembly.instantiate(bytes, {})),
+    ensureEngine(),
     ...Object.entries(manifest.assets).map(async ([path, url]) => {
       if (url.endsWith(".sgm")) {
         models.add(path);
@@ -262,7 +252,6 @@ async function adopt(manifest, instance, module, images, models, changed, gpu) {
       await new Promise(requestAnimationFrame);
     }
   }
-  if (models.size && !ready) await ensureEngine();
   // Adopt at the swap boundary. Downloads and compilation leave the live
   // instance running, so take the latest state after every async operation.
   const deck = new Deck(instance, manifest),
@@ -276,14 +265,7 @@ async function adopt(manifest, instance, module, images, models, changed, gpu) {
     hits: 0,
     letters: 0,
   };
-  const saved = deck.bytes().slice();
-  let first = deck.frame(0, preview, measure);
-  if (!ready && first.needsEngine) {
-    await ensureEngine();
-    deck.bytes().set(saved);
-    if (keep) deck.adopt(current.deck);
-    first = deck.frame(0, preview, measure);
-  }
+  const first = deck.frame(0, preview, measure);
   if (first.hasScene && !gpu)
     candidate.gpu = gpu = await sceneDevice(manifest, true);
   art.validate(first, images, models, gpu);

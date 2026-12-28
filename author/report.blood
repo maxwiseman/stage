@@ -1,0 +1,111 @@
+namespace author
+
+@derive(std.Json)
+struct Label { text: str, bounds: Vec<f64>, layer: u64 }
+@derive(std.Json)
+struct Image { path: str, mask: bool, bounds: Vec<f64>, layer: u64 }
+@derive(std.Json)
+struct View { viewport: Vec<f64>, eye: Vec<f64>, target: Vec<f64> }
+@derive(std.Json)
+struct Object { name: str, view: u64, bounds: Option<Vec<f64>>, on_screen: bool }
+@derive(std.Json)
+struct Shape {
+    kind: str, bounds: Vec<f64>, layer: u64, on_screen: bool
+    @std.Json(omit_empty: true) radius: Option<f64> = .None
+    @std.Json(omit_empty: true) name: Option<str> = .None
+}
+
+@derive(std.Json)
+struct Report {
+    canvas: Vec<f64>, slide: Slide, controls: Map<str,Control>
+    cameras: Vec<View> = [], text: Vec<Label> = [], images: Vec<Image> = []
+    object_count: u64 = 0, objects: Vec<Object> = [], truncated: bool = false
+    shape_count: u64 = 0, shapes: Vec<Shape> = [], shapes_truncated: bool = false
+    warnings: Vec<str> = []
+}
+
+fn shape(code: u32, a: [f32], text: [u8], layer: u64, canvas: [f64]) -> Shape fails { Problem } {
+    let kind = match code {
+        10 => "rect", 11 => "arc", 12 => "line", 13 => "triangle", 15 => "symbol", 17 => "layer", _ => "shader"
+    }
+    let bounds = match code {
+        11 | 15 => {
+            let r = if code == 11 { a[6].to_f64() } else { a[6].to_f64()*0.5 }
+            corners(a,-r,-r,2.0*r,2.0*r)
+        }
+        12 | 13 => {
+            let e = Extent {}
+            e.add(a[0].to_f64(),a[1].to_f64())
+            e.add(a[2].to_f64(),a[3].to_f64())
+            if code == 13 { e.add(a[4].to_f64(),a[5].to_f64()) }
+            else {
+                let r = a[4].to_f64()*0.5
+                e.x -= r
+                e.y -= r
+                e.right += r
+                e.bottom += r
+            }
+            e.box()
+        }
+        _ => centered(a)
+    }
+    let on_screen = overlap(bounds,canvas)
+    let item = Shape { kind, bounds, layer, on_screen }
+    if code == 10 { item.radius = .Some(a[8].to_f64()) }
+    if code == 15 { item.name = .Some(string_at(text,a,12)?) }
+    item
+}
+
+/// Keep diagnostics legible, including for multiline captions.
+fn excerpt(label: str, limit: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    while end < label.len() && n < limit {
+        end += 1
+        while !label.is_char_boundary(end) { end += 1 }
+        n += 1
+    }
+    let snippet: view str = label[0..end]
+    let value = snippet.to_owned().replace("\\","\\\\").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t")
+    if value.contains("'") && !value.contains("\"") { return "\"$value\"" }
+    "'${value.replace("'","\\'")}'"
+}
+
+fn Report.label(mut r: Report, a: [f32], text: [u8], canvas: [f64], layer: u64, clipped: bool) fails { Problem } {
+    let label = string_at(text,a,16)?
+    let size = measure(label,a[6].to_f64(),a[9].to_f64(),a[10].to_f64(),a[11].to_f64())
+    let offset = if a[20] == 0.0 { 0.0 } else if a[20] == 1.0 { size[1]*0.5 } else if a[20] == 2.0 {
+        a[6].to_f64()*0.8
+    } else { fail problem("Invalid text anchor") }
+    let bounds = corners(a,-size[0]*a[8].to_f64()*0.5,-offset,size[0],size[1])
+    if !clipped && !inside(bounds,canvas) { r.warnings.push("Estimated text outside canvas: ${excerpt(label,64)}") }
+    r.text.push(Label { text: label, bounds, layer })
+}
+
+fn Report.finish(mut r: Report, limit: u64) fails { Problem } {
+    for i in 0..r.controls.len() {
+        let name = r.controls.keys_view()[i].clone()
+        let box = r.controls.values_view()[i].bounds.view_of()
+        if box[2] <= 0.0 || box[3] <= 0.0 || !overlap(box,r.canvas) {
+            fail problem("Control '$name' is outside the canvas")
+        }
+        if !inside(box,r.canvas) { r.warnings.push("Control '$name' extends outside the canvas") }
+        for label in r.text {
+            if label.layer == 0 && overlap(box,label.bounds) {
+                r.warnings.push("Control '$name' may overlap ${excerpt(label.text,50)}")
+            }
+        }
+        for j in i+1..r.controls.len() {
+            if overlap(box,r.controls.values_view()[j].bounds) {
+                r.warnings.push("Controls '$name' and '${r.controls.keys_view()[j]}' overlap")
+            }
+        }
+    }
+    r.objects.sort_by_key { obj =>
+        (if obj.on_screen { 0u64 } else { 2u64 }) + (if obj.name.starts_with("mesh/") { 1u64 } else { 0u64 })
+    }
+    r.object_count = r.objects.len()
+    r.truncated = r.object_count > limit
+    if r.truncated { r.objects.truncate(limit) }
+    r.shapes_truncated = r.shape_count > limit
+}

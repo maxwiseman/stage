@@ -1,0 +1,145 @@
+namespace author
+
+struct Inspector {
+    deck: str, overlay: str, parts: Map<u64,Vec<modelpack.Part>>, shaders: Set<str>
+    meshes: Map<u32,[f64;6]> = Map.new(), files: Set<str> = Set.new()
+}
+
+fn Inspector.new(job: Job, gpu: str, validate: bool) -> Inspector needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let file = std.sys.Fs.read_text("${job.out}.models") ?? fail problem("Missing model catalog")
+    let parts = modelpack.catalog(file) catch {
+        modelpack.Invalid { message } => fail problem(message)
+        std.sys.IoError { path, .. } => fail problem("Cannot read model catalog $path")
+    }
+    let shaders = if validate { shader_names(gpu,job.deck)? } else { Set.new() }
+    let overlay = if job.proposal.is_empty() { "" } else { "${job.work}/deck" }
+    Inspector { deck: job.deck.clone(), overlay, parts, shaders }
+}
+
+fn Inspector.asset(mut inspector: Inspector, path: str) -> bool needs { std.sys.Fs } {
+    if inspector.files.contains(path) { return true }
+    let file = if inspector.overlay.is_empty() { "${inspector.deck}/$path" } else {
+        let proposed = "${inspector.overlay}/$path"
+        if std.sys.Fs.exists(proposed) ?? false { proposed } else { "${inspector.deck}/$path" }
+    }
+    let stat = std.sys.Fs.stat(file) ?? return false
+    if !(stat.kind is .File) { return false }
+    let _ = inspector.files.insert(path.clone())
+    true
+}
+
+fn Inspector.meshes_in(mut inspector: Inspector, p: Player) fails { Problem } {
+    for op in p.ops {
+        if op.code != 33 { continue }
+        let a = p.words.view_of()[op.start..op.end]
+        if !valid_index(a[0],0xffffff) { fail problem("Invalid mesh ID") }
+        let id = a[0].to_u32()
+        if !inspector.meshes.contains(id) { inspector.meshes.insert(id,mesh_bounds(a)?) }
+    }
+}
+
+fn Inspector.object(inspector: Inspector, code: u32, a: [f32], text: [u8], c: Camera, canvas: [f64], mut r: Report, quick: bool) fails { Problem } {
+    let e = Extent {}
+    let name = ""
+    if code == 31 {
+        if !valid_index(a[0],0xffffff) { fail problem("Invalid mesh ID") }
+        let id = a[0].to_u32()
+        name = "mesh/$id"
+        let bounds = inspector.meshes.get(id) ?? fail problem("Unknown $name")
+        if a.len() >= 28 && a[26] > 0.0 {
+            if !valid_index(a[24],0xffffff) || !valid_index(a[25],0xffffff) ||
+                !inspector.parts.contains(modelpack.part_key(a[24].to_u32(),a[25].to_u32())) {
+                fail problem("Missing model skin on $name")
+            }
+        }
+        if quick { return }
+        c.project(matrix(a,1),bounds,mut e)
+    } else if code == 34 {
+        let label = string_at(text,a,23)?
+        if quick { return }
+        name = "text/$label"
+        let w = measure(label,1.0,0.0,1.0,0.0)[0]
+        c.project(matrix(a,0),[(1.0-a[22].to_f64())*w*0.5,0.3,0.0,w*0.5,0.55,std.f64.abs(a[20].to_f64())],mut e)
+    } else if code == 35 {
+        if quick { return }
+        if !valid_index(a[12],0xffffff) { fail problem("Invalid panel ID") }
+        name = "panel/${a[12].to_u32()}"
+        c.project(matrix(a,0),[0.0,0.0,0.0,0.5,0.5,0.0],mut e)
+    } else {
+        let path = string_at(text,a,19)?
+        let part = string_at(text,a,21)?
+        name = if part.is_empty() { path.clone() } else { "$path#$part" }
+        let key = modelpack.part_key(stage.wire.id(path),if part.is_empty() { 0 } else { stage.wire.id(part) })
+        let .Some(entries) = inspector.parts.get_view(key) else { fail problem("Missing model or part '$name'") }
+        if quick { return }
+        let parent = matrix(a,0)
+        for entry in entries.view_of() { c.project(modelpack.compose(parent,entry.matrix),entry.bounds,mut e) }
+    }
+    let box = e.box()
+    let on_screen = !e.empty && overlap(box,c.viewport) && overlap(box,canvas)
+    r.objects.push(Object { name, view: r.cameras.len()-1, bounds: if e.empty { .None } else { .Some(box) }, on_screen })
+}
+
+/// Walk every command on every validated frame. Only sampled frames need
+/// the additional layout estimates, projections and sorted JSON lists.
+fn Inspector.frame(mut inspector: Inspector, p: Player, limit: u64, quick: bool) -> Report needs { Native, std.sys.Fs } fails { Problem } {
+    let words = p.words.view_of()[0..p.out.words.to_u64()]
+    for w in words { if !std.f32.is_finite(w) { fail problem("Drawing or simulation commands contain NaN or infinity") } }
+    let text = p.text.view_of()[0..p.out.text.to_u64()]
+    let canvas: Vec<f64> = [0.0,0.0,p.input.w.to_f64(),p.input.h.to_f64()]
+    let r = Report { canvas: canvas.clone(), slide: p.slide.clone(), controls: p.controls.clone() }
+    let layers: Vec<Vec<f64>> = []
+    let clips: u64 = 0
+    let cam: Option<Camera> = .None
+    let scene: u64 = 0
+    for op in p.ops {
+        let a = words[op.start..op.end]
+        match op.code {
+            40 => {
+                layers.push(move canvas)
+                canvas = [0.0,0.0,a[1].to_f64(),a[2].to_f64()]
+            }
+            41 => canvas = layers.pop() ?? fail problem("Unmatched layer end")
+            20 => clips += 1
+            21 => {
+                if clips == 0 { fail problem("Unmatched clip end") }
+                clips -= 1
+            }
+            10 | 11 | 12 | 13 | 15 | 17 | 18 => {
+                if quick { continue }
+                r.shape_count += 1
+                if r.shapes.len() < limit { r.shapes.push(shape(op.code,a,text,layers.len(),canvas)?) }
+            }
+            14 => { if a[15] > 0.0 && !quick { r.label(a,text,canvas,layers.len(),clips != 0)? } }
+            16 | 19 => {
+                let path = string_at(text,a,if op.code == 16 { 11 } else { 12 })?
+                if !inspector.asset(path) { fail problem("Missing image '$path'") }
+                if !quick { r.images.push(Image { path, mask: op.code == 19, layer: layers.len(), bounds: centered(a) }) }
+            }
+            30 => {
+                if cam is .Some(_) { fail problem("Nested camera") }
+                if a[56] >= 0.0 && !inspector.asset("gpu/assets.stagepack") { fail problem("Missing gpu/assets.stagepack for probe ${a[56]}") }
+                let c = camera(a)?
+                scene = op.start
+                if !quick {
+                    let target = triple(a,9)
+                    r.cameras.push(View { viewport: c.viewport[0..].to_vec(), eye: c.eye[0..].to_vec(), target: target[0..].to_vec() })
+                }
+                cam = .Some(c)
+            }
+            36 => {
+                if cam is .None { fail problem("Unmatched scene end") }
+                check_plans(words[scene..op.start-2],inspector.shaders)?
+                cam = .None
+            }
+            31 | 34 | 35 | 37 => {
+                let .Some(c) = cam else { fail problem("Object outside a scene") }
+                inspector.object(op.code,a,text,c,canvas,mut r,quick)?
+            }
+            _ => {}
+        }
+    }
+    if cam is .Some(_) || clips != 0 || !layers.is_empty() { fail problem("Unclosed scene, clip or layer") }
+    if !quick { r.finish(limit)? }
+    r
+}

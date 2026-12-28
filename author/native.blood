@@ -1,0 +1,18 @@
+namespace author
+
+extern service Native {
+    fn load() -> i32 = "sa_load"
+    fn init(deck: [u8], mut state: [u8]) -> i32 = "sa_init"
+    fn frame(mut state: [u8], mut input: stage.Input, mut words: [f32], mut text: [u8], mut result: stage.Out) -> i32 = "sa_frame"
+    fn plan(w: u32, h: u32, quality: f32, scene: [f32], mut out: [f32]) -> i32 = "sa_plan"
+    fn error(mut message: [u8]) -> u64 = "sa_error"
+    fn close() = "sa_close"
+    fn timeout(seconds: u32) = "sa_timeout"
+}
+
+fn check(status: i32) needs { Native } fails { Problem } {
+    if status >= 0 { return }
+    let message: [u8;1024] = [0;1024]
+    let n = Native.error(mut message)
+    fail problem(std.text.from_utf8_lossy(message[0..n]))
+}

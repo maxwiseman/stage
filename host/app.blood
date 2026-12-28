@@ -27,14 +27,19 @@ pub struct App {
 }
 
 pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    // An agent can save another edit while this first build is in progress.
+    let seen = if place.compiled { 0u64 } else { fingerprint(place) }
     let first = Build.start(place, "live", 0, "")?
     let status = Native.job_wait(first.job)
     let .Some(deck) = first.load(place, status) else {
-        std.sys.Stdio.eprintln(first.log_text())
+        let log = first.log_text()
+        if std.os.target() is .MacOs {
+            Native.open_error("Stage couldn’t open “${place.name}”.", log)
+        }
+        std.sys.Stdio.eprintln(log)
         return 1
     }
-    let seen = fingerprint(place)
-    if Native.agent_listen("${place.scratch()}/agent.sock") == 0 { std.sys.Stdio.eprintln("stage: agents cannot connect: the socket could not be opened") }
+    if !place.compiled && Native.agent_listen("${place.scratch()}/agent.sock") == 0 { std.sys.Stdio.eprintln("stage: agents cannot connect: the socket could not be opened") }
     Native.view_deck(LIVE, deck, 0)
     Native.view_deck(NEXT, deck, 0)
     Native.open(place.name, 1, if foreground { 1 } else { 0 })
@@ -54,11 +59,18 @@ pub fn present(move place: Place, foreground: bool) -> u8 needs { Native, std.sy
             if !any_showing(app) { app.standin.on = 0 }
         }
         tick(mut app)
-        hear(mut app, mut inbox)
-        if app.frame % 30 == 0 { watch(mut app) }
+        if !app.place.compiled {
+            hear(mut app, mut inbox)
+            if app.frame % 30 == 0 { watch(mut app) }
+        }
         let m = read_meta(LIVE, mut labels)
+        let rendered = app.live_deck
         finish_builds(mut app)
+        // A swap resets app.shown. Wait for the new deck's first frame before
+        // reporting its title, notes and order to the presenter and agents.
+        if app.live_deck != rendered { continue }
         settle(mut app, m)
+        if app.live_deck != rendered { continue }
         if m.key != app.shown && m.key != 0 {
             app.shown = m.key
             app.desk.scroll = 0.0
@@ -89,7 +101,7 @@ priv fn previews(mut app: App, has_next: bool) needs { Native, std.sys.Fs } {
         let deck = app.waiting[i].deck ?? -1
         if app.previewing != deck {
             app.previewing = deck
-            let same = if carries_over(app.live_lib, app.waiting[i].lib) { 1u32 } else { 0u32 }
+            let same = carry_bytes(app.live_lib, app.waiting[i].lib)
             Native.view_deck(PROPOSAL, deck, 0)
             Native.view_copy(PROPOSAL, LIVE, same)
             Native.view_send(PROPOSAL, stage.wire.id(app.waiting[i].slide), 0, 0)
@@ -189,12 +201,12 @@ priv fn announce(mut app: App, line: str) {
     app.desk.news_at = app.now
 }
 
-/// Swaps a new library in without losing the place in the talk.
+/// Swaps a new module in without losing the place in the talk.
 priv fn go_live(mut app: App, lib: str, deck: i32) needs { Native, std.sys.Fs } {
-    let keep = carries_over(app.live_lib, lib)
+    let keep = carry_bytes(app.live_lib, lib)
     let m = meta(LIVE)
-    Native.view_deck(LIVE, deck, if keep { 1 } else { 0 })
-    if !keep { Native.view_send(LIVE, m.key, 0, 0) }
+    Native.view_deck(LIVE, deck, keep)
+    if keep == 0 { Native.view_send(LIVE, m.key, 0, 0) }
     Native.view_deck(NEXT, deck, 0)
     app.live_lib = lib.clone()
     app.live_deck = deck
@@ -211,7 +223,7 @@ priv fn watch(mut app: App) needs { Native, std.sys.Fs } {
     try {
         app.rebuild = .Some(Build.start(app.place, "live", app.serial, "")?)
         app.serial += 1
-    } catch { std.sys.IoError { .. } => announce(mut app, "The deck changed but could not be rebuilt") }
+    } catch { std.sys.IoError { path, .. } => announce(mut app, "Could not rebuild the deck. Check $path") }
 }
 
 priv fn finish_builds(mut app: App) needs { Native, std.sys.Fs, std.sys.Stdio } {
@@ -352,7 +364,7 @@ priv fn start_build(mut app: App, i: u64) -> bool needs { Native, std.sys.Fs } {
 priv fn put_in(mut app: App, i: u64, m: Meta) needs { Native, std.sys.Fs } {
     let p = app.waiting.remove(i) ?? { return }
     // The merged files become part of the deck on disk.
-    try {
+    let notice = try {
         let paths = p.paths.clone()
         if p.adds { paths.push("order.blood") }
         for path in paths {
@@ -360,7 +372,8 @@ priv fn put_in(mut app: App, i: u64, m: Meta) needs { Native, std.sys.Fs } {
             std.sys.Fs.make_dir_all(std.path.parent(to) ?? app.place.deck)?
             let _ = std.sys.Fs.copy_file("${app.place.scratch()}/work-try-${p.id}/deck/$path", to)?
         }
-    } catch { std.sys.IoError { .. } => announce(mut app, "The slide is showing but could not be saved to the deck") }
+        "Added: ${p.title}"
+    } catch { std.sys.IoError { path, .. } => "The slide is showing but could not be saved. Check $path" }
     app.seen = fingerprint(app.place)
     if p.deck is .Some(deck) { go_live(mut app, p.lib, deck) }
     if find_work(app.work, p.id) is .Some(w) {
@@ -369,7 +382,7 @@ priv fn put_in(mut app: App, i: u64, m: Meta) needs { Native, std.sys.Fs } {
         }
         let _ = try app.work.remove(w)
     }
-    announce(mut app, "Added: ${p.title}")
+    announce(mut app, notice)
     verdict(p.from, "accepted", p.id)
     for other in mut app.waiting { other.stale = true }
 }
@@ -427,13 +440,16 @@ priv fn hear(mut app: App, mut buf: Vec<u8>) needs { Native, std.sys.Fs } {
         if n < 0 { return }
         if n == 0 {
             tell(who, "{\"type\":\"hello\",\"protocol\":2}")
-            tell_slide(who, app.place, meta(LIVE), app.keys)
+            // A new slide is broadcast to everyone later in this frame.
+            // Only catch up this client if that broadcast already happened.
+            let current = meta(LIVE)
+            if app.shown != 0 && app.shown == current.key { tell_slide(who, app.place, current, app.keys) }
             continue
         }
         let line = buf.view_of()[0..n.to_u64()]
         try { obey(mut app, who, line)? } catch {
-            std.sys.IoError { .. } => tell(who, "{\"type\":\"error\",\"message\":\"Stage could not access the files needed for this request.\"}")
             std.json.Bad { .. } => tell(who, "{\"type\":\"error\",\"message\":\"That line was not a message this version understands.\"}")
+            std.sys.IoError { .. } => tell(who, "{\"type\":\"error\",\"message\":\"Stage could not read or save the suggestion.\"}")
         }
     }
 }

@@ -194,15 +194,15 @@ pub fn stage_cached_plan(width: u32, height: u32, quality: f32, density: f32, a:
             let op = a[i]
             let n = a[i+1].to_u64()
             i += 2
-            if op == 38.0 {
+            if op == stage_engine.wire.GRASS {
                 meadow = real && n == 14
                 ring = if meadow { first_ring(a[7],a[i..i+n]) } else { 0 }
                 grass = ring < 4
                 hills = meadow && a[i+13] > 0.0
             }
-            if (op == 31.0 && n == 32 && a[i+28] > 0.0) || (op == 37.0 && n == 28 && a[i+24] > 0.0) { glass = real }
-            if op == 31.0 || op == 34.0 || op == 35.0 || op == 37.0 { geometry = true }
-            if op == 39.0 && n >= 18 && a[i] == quality {
+            if (op == stage_engine.wire.MESH && n == 32 && a[i+28] > 0.0) || (op == stage_engine.wire.MODEL && n == 28 && a[i+24] > 0.0) { glass = real }
+            if op == stage_engine.wire.MESH || op == stage_engine.wire.TEXT3 || op == stage_engine.wire.PANEL || op == stage_engine.wire.MODEL { geometry = true }
+            if op == stage_engine.wire.PROCEDURAL && n >= 18 && a[i] == quality {
                 if start != 0 || !(a[i+17] >= 0.0 && a[i+17] <= (n-18).to_f32()) { return 0 }
                 for j in 0..16u64 { out[48+j] = a[i+1+j] }
                 start = i+18

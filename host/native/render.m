@@ -120,20 +120,19 @@ NSString *StageString(const Commands *c, float off, float len) {
     return [[NSString alloc] initWithBytes:c->text + o length:n encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-const float *StagePanel(const Commands *c, float x, float y) {
-    const float *found = NULL;
-    for (size_t i = 0; i + 1 < c->count; i += 2 + (size_t)c->words[i + 1]) {
-        const float *a = c->words + i + 2;
-        if ((int)c->words[i] == OP_GLASS && x >= a[1] && x < a[1] + a[3] && y >= a[2] && y < a[2] + a[4]) found = a;
-    }
-    return found;
+const float *StagePanel(const Commands *c, const float *control) {
+    ptrdiff_t at = control - c->words;
+    ptrdiff_t delta = (ptrdiff_t)c->canvas[at-2];
+    // A fading panel may contain just a slice of the original frame.
+    if (!delta || at + delta < 2 || (size_t)(at + delta) + 12 > c->count) return NULL;
+    return control + delta;
 }
 
 NSArray<NSValue *> *StageBare(const Commands *c, float width) {
     NSMutableArray *found = [NSMutableArray new];
     for (size_t i = 0; i + 1 < c->count; i += 2 + (size_t)c->words[i + 1]) {
         const float *a = c->words + i + 2;
-        if ((int)c->words[i] == OP_CONTROL && !StagePanel(c, a[2] + a[4] / 2, a[3] + a[5] / 2))
+        if ((int)c->words[i] == OP_CONTROL && !StagePanel(c, a))
             [found addObject:[NSValue valueWithRect:NSMakeRect(a[2] / width, a[3] / CANVAS_H, a[4] / width, a[5] / CANVAS_H)]];
     }
     return found;
@@ -428,7 +427,7 @@ static void push(Sheet *s, Quad2 q, id<MTLTexture> tex) {
     NSUInteger at = s->quads.length / sizeof(Quad2);
     batch(s, BATCH_QUADS, tex, at)->count++;
     q.c0 *= s->alpha;
-    q.c1 *= s->alpha;
+    if (q.p.x != 2) q.c1 *= s->alpha; // arcs store cap positions here
     q.edge *= s->alpha;
     [s->quads appendBytes:&q length:sizeof q];
 }
@@ -592,17 +591,6 @@ static NSString *const kCustomTail =
     [e endEncoding];
 }
 
-static size_t skipTo(const Commands *c, size_t i, int open, int close) {
-    int depth = 0;
-    while (i + 1 < c->count) {
-        int op = (int)c->words[i];
-        if (op == open) depth++;
-        if (op == close && --depth == 0) return i;
-        i += 2 + (size_t)c->words[i + 1];
-    }
-    return c->count;
-}
-
 - (void)draw:(Commands)cmds resources:(ViewResources *)res base:(id<MTLTexture>)base overlay:(id<MTLTexture>)overlay
       buffer:(id<MTLCommandBuffer>)cb usedOverlay:(BOOL *)used {
     res.nextTarget = 0;
@@ -625,7 +613,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
     [self flush:s to:base clear:MTLClearColorMake(0, 0, 0, 1) buffer:cb];
     if (top)
         for (GlassGhost *g in _ghosts) {
-            Commands old = {g->words.bytes, g->words.length / sizeof(float), g->text.bytes, g->text.length};
+            Commands old = {g->words.bytes, g->words.length / sizeof(float), g->text.bytes, g->text.length, g->canvas.bytes};
             top->alpha = g->alpha;
             [self walk:&old from:0 to:old.count sheet:top overlay:nil resources:res replay:NO];
             top->alpha = 1;
@@ -681,10 +669,11 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
         int op = (int)c->words[i];
         size_t n = (size_t)c->words[i + 1];
         const float *a = c->words + i + 2;
+        const float *plan = c->canvas + i;
         if (i + 2 + n > end) break;
         size_t next = i + 2 + n;
         if (s->plain && (op == OP_TEXT || op == OP_SYMBOL || op == OP_CONTROL || op == OP_GLASS)) {
-            i = op == OP_GLASS ? MIN(skipTo(c, i, OP_GLASS, OP_GLASS_END) + 2, end) : next;
+            i = op == OP_GLASS ? i + (size_t)plan[0] + 2 : next;
             continue;
         }
         switch (op) {
@@ -693,8 +682,8 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 q.c0 = premul(a + 9);
                 q.c1 = premul(a + 13);
                 q.edge = premul(a + 19);
-                q.p = simd_make_float4(0, a[8], a[18], a[23]);
-                q.q.x = a[17];
+                q.p = simd_make_float4(0, plan[0], plan[3], a[23]);
+                q.q = simd_make_float4(plan[1], plan[2], 0, 0);
                 push(s, q, nil);
                 break;
             }
@@ -702,7 +691,8 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 Quad2 q = quad(a, 0, 0, a[6] * 2, a[6] * 2);
                 q.c0 = premul(a + 10);
                 q.p.x = 2;
-                q.q = simd_make_float4(a[8], a[9], a[7], 0);
+                q.q = simd_make_float4(plan[1], plan[2], a[7], plan[0]);
+                q.c1 = simd_make_float4(plan[3], plan[4], plan[5], plan[6]);
                 push(s, q, nil);
                 break;
             }
@@ -751,8 +741,8 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                     h = t.height * k;
                 }
                 Quad2 q = quad(a, 0, 0, w, h);
-                q.c0 = simd_make_float4(1, 1, 1, a[9]);
-                q.p = simd_make_float4(4, a[8], 0, 0);
+                q.c0 = simd_make_float4(1, 1, 1, plan[1]);
+                q.p = simd_make_float4(4, plan[0], 0, 0);
                 push(s, q, t);
                 break;
             }
@@ -797,8 +787,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 if (!replay && n >= 3) res.meshes[@((uint32_t)a[0])] = [self mesh:a count:n];
                 break;
             case OP_SCENE: {
-                if (n != SCENE_WORDS) break;
-                size_t stop = skipTo(c, i, OP_SCENE, OP_SCENE_END);
+                size_t stop = i + (size_t)plan[0];
                 float w = a[2], h = a[3];
                 // The mirror runs on the same queue before the next audience
                 // frame. Each camera still has its own texture, even in a split.
@@ -807,14 +796,14 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                 if (!replay && t) res.scenes[@(i)] = t;
                 float m[6] = {1, 0, 0, 1, a[0] + w / 2, a[1] + h / 2};
                 Quad2 q = quad(m, 0, 0, w, h);
-                q.c0 = simd_make_float4(1, 1, 1, a[5]);
-                q.p = simd_make_float4(4, a[4], 0, 0);
+                q.c0 = simd_make_float4(1, 1, 1, plan[2]);
+                q.p = simd_make_float4(4, plan[1], 0, 0);
                 if (t) push(s, q, t);
                 next = MIN(stop + 2, end);
                 break;
             }
             case OP_LAYER_BEGIN: {
-                size_t stop = skipTo(c, i, OP_LAYER_BEGIN, OP_LAYER_END);
+                size_t stop = i + (size_t)plan[0];
                 next = MIN(stop + 2, end);
                 if (replay) break; // shaders and panels can sample the original layer
                 NSNumber *key = @((uint32_t)a[0]);
@@ -847,7 +836,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
                     BOOL dark = a[11] > 0.5;
                     q.c0 = q.c1 = dark ? simd_make_float4(0.07, 0.08, 0.10, 0.62) : simd_make_float4(0.62, 0.62, 0.62, 0.62);
                     q.edge = simd_make_float4(0.35, 0.35, 0.35, 0.35);
-                    q.p = simd_make_float4(0, a[5], 1.5, 0);
+                    q.p = simd_make_float4(0, plan[1], 1.5, 0);
                     push(s, q, nil);
                 }
                 break;
@@ -868,7 +857,7 @@ static size_t skipTo(const Commands *c, size_t i, int open, int close) {
 - (void)standIn:(const float *)a commands:(const Commands *)c sheet:(Sheet *)s {
     int kind = (int)a[1];
     float x = a[2], y = a[3], w = a[4], h = a[5];
-    const float *panel = StagePanel(c, x + w / 2, y + h / 2);
+    const float *panel = StagePanel(c, a);
     BOOL dark = panel ? panel[11] > 0.5 : _dark;
     float tint[4] = {a[13], a[14], a[15], a[16]};
     simd_float4 white = simd_make_float4(1, 1, 1, 1);

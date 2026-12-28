@@ -1,0 +1,111 @@
+namespace author
+
+struct Session {
+    p: Player, layout: Layout, inspector: Inspector, trace: Trace, options: Options
+    action: str = "initial frame", validating: bool = false
+}
+
+fn Session.step(mut s: Session, event: Event) needs { Native, std.sys.Fs } fails { Problem } {
+    s.p.advance(event)?
+    s.inspector.meshes_in(s.p)?
+    if s.validating { let _ = s.inspector.frame(s.p,0,true)? }
+    if s.options.mode == "replay" { s.trace.compare(s.p)? }
+    if !s.options.record.is_empty() { s.trace.frames.push(fingerprints(s.p)?) }
+}
+
+fn after(s: str, n: u64) -> str {
+    let part: view str = s[n..]
+    part.to_owned()
+}
+
+fn Session.inspect(mut s: Session, path: str) -> str needs { Native, std.sys.Fs } fails { Problem } {
+    if path == "frame" || path.starts_with("frame.") {
+        let report = s.inspector.frame(s.p,s.options.limit,false)?
+        return json_field(std.json.encode(report),if path == "frame" { "" } else { after(path,6) })?
+    }
+    if path == "poses" || path.starts_with("pose.") {
+        let data = poses(s.p.input)
+        let name = if path == "poses" { "" } else { path.split(".")[1].clone() }
+        let list = "["
+        for i in 0..s.p.input.n_body.to_u64() {
+            let stride = std.mem.size_of<stage.Motion>()
+            let row = data.view_range(i*stride,(i+1)*stride)
+            if path != "poses" {
+                if s.p.input.bodies[i].id != stage.wire.id(name).to_f32() { continue }
+                let rest = if path.len() > name.len()+5 { after(path,name.len()+6) } else { "" }
+                return s.layout.read(s.layout.motion,row,rest)?
+            }
+            if i > 0 { list.push(",") }
+            list.push(s.layout.read(s.layout.motion,row,"")?)
+        }
+        if path != "poses" { fail problem("No active body '$name'") }
+        list.push("]")
+        return list
+    }
+    if path.starts_with("visible.") { return std.json.encode(s.p.controls.contains(after(path,8))) }
+    if path == "controls" || path.starts_with("controls.") {
+        return json_field(std.json.encode(s.p.controls),if path == "controls" { "" } else { after(path,9) })?
+    }
+    if path == "slide" || path.starts_with("slide.") {
+        return json_field(std.json.encode(s.p.slide),if path == "slide" { "" } else { after(path,6) })?
+    }
+    let field = if path == "state" { "" } else if path.starts_with("state.") { after(path,6) } else { path.clone() }
+    s.layout.read(s.layout.state,s.p.state,field)?
+}
+
+fn Session.action_line(mut s: Session, line: str) needs { Native, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if line.trim().is_empty() { return }
+    let result = s.execute(line)?
+    if !s.options.record.is_empty() { s.trace.commands.push(Command { action: s.action.clone(), tick: s.p.tick }) }
+    send(true,s.p.tick,"\"action\":${std.json.encode(s.action)},\"data\":$result")?
+}
+
+fn Session.interactive(mut s: Session) needs { Native, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    send(true,s.p.tick,"\"data\":${std.json.encode(s.p.slide)}")?
+    let buf = std.bytes.Bytes.new()
+    let used: u64 = 0
+    while true {
+        let n = std.sys.Stdio.read_in(mut buf)?
+        let start: u64 = 0
+        while used < buf.len() {
+            if buf.byte(used) == '\n' {
+                let line = buf.to_str_range(start,used) ?? fail problem("Invalid UTF-8 in action")
+                if line.trim() == "stop" { return }
+                s.action_line(line)?
+                start = used+1
+            }
+            used += 1
+        }
+        if start > 0 { buf.consume(start); used -= start }
+        if n == 0 {
+            let line = buf.to_str() ?? fail problem("Invalid UTF-8 in action")
+            if line.trim() != "stop" { s.action_line(line)? }
+            return
+        }
+    }
+}
+
+fn Session.play(mut s: Session, library: str) needs { Native, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    s.p.reset(library,s.trace.width,s.trace.hz,s.options.preview)?
+    s.step(Event {})?
+    if s.options.mode == "replay" {
+        for i in 0..s.trace.commands.len() {
+            let command = s.trace.commands[i].action.clone()
+            let _ = s.execute(command)?
+            if s.trace.commands[i].tick != s.p.tick { fail failed("Replay reached a different tick after command ${i+1}") }
+        }
+        if s.p.tick != s.trace.frames.len() { fail failed("Replay stopped before tick ${s.trace.frames.len()}") }
+        send(true,s.p.tick,"\"same\":true,\"commands\":${s.trace.commands.len()}")?
+        return
+    }
+    if s.options.mode == "start" { s.interactive()? }
+    else {
+        let actions = s.options.actions.split(",")
+        if s.options.mode == "inspect" { actions.push("inspect ${s.options.path}") }
+        for line in actions { s.action_line(line)? }
+    }
+    if !s.options.record.is_empty() {
+        s.trace.save(s.options.record)?
+        send(true,s.p.tick,"\"recording\":${std.json.encode(s.options.record)}")?
+    }
+}

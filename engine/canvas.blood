@@ -1,0 +1,221 @@
+/// The four 2D backends consume the same plan. At a command's header offset
+/// its plan has the fields below. Unused slots are scratch, including all
+/// the mesh and physics data. Nothing in the original stream is rewritten.
+namespace stage_engine
+
+priv fn radius(r: f32, w: f32, h: f32) -> f32 {
+    std.f32.max(0.0, std.f32.min(r, std.f32.min(w,h)*0.5))
+}
+
+/// Corner radius followed by the vector from the centre to the last stop.
+/// Project all four corners onto the gradient axis, even for a rotated box.
+/// Borders stay inside the declared bounds. Supply width, centreline size
+/// and centreline radius for APIs that stroke both sides of a path.
+priv fn box_plan(a: [f32], mut out: [f32]) {
+    out[0] = radius(a[8],a[6],a[7])
+    out[1] = 0.0
+    out[2] = 0.0
+    let border = radius(a[18],a[6],a[7])
+    out[3] = border
+    out[4] = a[6]-border
+    out[5] = a[7]-border
+    out[6] = std.f32.max(0.0,out[0]-border*0.5)
+    if a[9] == a[13] && a[10] == a[14] && a[11] == a[15] && a[12] == a[16] { return }
+    let x = std.f32.cos(a[17])
+    let y = std.f32.sin(a[17])
+    let d = (std.f32.abs(a[6]*x) + std.f32.abs(a[7]*y))*0.5
+    out[1] = x*d
+    out[2] = y*d
+}
+
+/// Centreline radius, start measured from +X, sweep and both cap centres.
+priv fn arc_plan(a: [f32], mut out: [f32]) {
+    let r = std.f32.max(0.0, a[6]-a[7]*0.5)
+    let start = a[8]-1.57079632679
+    let sweep = std.num.clamp(a[9],0.0,6.28318530718)
+    out[0] = r
+    out[1] = start
+    out[2] = sweep
+    out[3] = r*std.f32.cos(start)
+    out[4] = r*std.f32.sin(start)
+    out[5] = r*std.f32.cos(start+sweep)
+    out[6] = r*std.f32.sin(start+sweep)
+}
+
+/// A control belongs to the last panel containing its centre. Right and
+/// bottom edges are exclusive, as in stage.Rect.contains. Offscreen layers
+/// are pictures and cannot own a live widget.
+priv fn control_plan(words: [f32], panels: Vec<u64>, i: u64) -> f32 {
+    let x = words[i+4]+words[i+6]*0.5
+    let y = words[i+5]+words[i+7]*0.5
+    let n = panels.len()
+    while n > 0 {
+        n -= 1
+        let j = panels[n]
+        let left = words[j+3]
+        let top = words[j+4]
+        if x >= left && x < left+words[j+5] && y >= top && y < top+words[j+6] {
+            return j.to_f32()-i.to_f32()
+        }
+    }
+    0.0
+}
+
+/// A picture or scene has a clipped corner radius and opacity. Scenes
+/// put these after the offset to their matching end command.
+priv fn picture_plan(a: [f32], mut out: [f32]) {
+    out[0] = radius(a[2],a[0],a[1])
+    out[1] = std.num.clamp(a[3],0.0,1.0)
+}
+
+/// An empty destination validates the stream for font retries or rehearsal.
+/// For a visible frame, plan the committed drawing once. Offsets to the matching close command
+/// or owning glass are relative to the header, so drawing a cached panel
+/// does not require relocating the offsets. Zero means a bare control.
+@export("stage_canvas")
+pub fn stage_canvas(words: [f32], mut plan: [f32]) -> u32 {
+    let paint = !plan.is_empty()
+    if words.len() > stage_engine.wire.MAX_WORDS || (paint && words.len() > plan.len()) { return 0 }
+    let blocks: Vec<u64> = []
+    let panels: Vec<u64> = []
+    let controls: Vec<u64> = []
+    let layers = 0u64
+    let i = 0u64
+    while i < words.len() {
+        if words.len()-i < 2 { return 0 }
+        let op = words[i]
+        let n = words[i+1]
+        if !(op >= 0.0 && op < stage_engine.wire.MIN_WORDS.len().to_f32()) || op != std.f32.floor(op) { return 0 }
+        let minimum = stage_engine.wire.MIN_WORDS[op.to_u64()]
+        if minimum < 0 || !(n >= minimum.to_f32() && n <= (words.len()-i-2).to_f32()) || n != std.f32.floor(n) { return 0 }
+        let end = i+2+n.to_u64()
+        let a = words[i+2..end]
+        if op == stage_engine.wire.GLASS || op == stage_engine.wire.LAYER_BEGIN ||
+           op == stage_engine.wire.SCENE || op == stage_engine.wire.CLIP {
+            // Layer and clip adapters can recurse. Reject runaway nesting at the boundary.
+            if blocks.len() >= 128 { return 0 }
+            if op == stage_engine.wire.SCENE {
+                if n.to_u64() != SCENE_WORDS { return 0 }
+                if paint { picture_plan(a[2..6],mut plan[i+1..end]) }
+            } else if paint && op == stage_engine.wire.GLASS {
+                plan[i+1] = radius(a[5],a[3],a[4])
+                if layers == 0 { panels.push(i) }
+            }
+            if op == stage_engine.wire.LAYER_BEGIN { layers += 1 }
+            blocks.push(i)
+        } else if op == stage_engine.wire.GLASS_END || op == stage_engine.wire.LAYER_END ||
+                  op == stage_engine.wire.SCENE_END || op == stage_engine.wire.UNCLIP {
+            if n != 0.0 { return 0 }
+            let start = blocks.pop() ?? return 0
+            let open = words[start]
+            if (op == stage_engine.wire.GLASS_END && open != stage_engine.wire.GLASS) ||
+               (op == stage_engine.wire.LAYER_END && open != stage_engine.wire.LAYER_BEGIN) ||
+               (op == stage_engine.wire.SCENE_END && open != stage_engine.wire.SCENE) ||
+               (op == stage_engine.wire.UNCLIP && open != stage_engine.wire.CLIP) { return 0 }
+            if op == stage_engine.wire.LAYER_END { layers -= 1 }
+            if paint { plan[start] = (i-start).to_f32() }
+        } else if paint {
+            if op == stage_engine.wire.RECT {
+                box_plan(a, mut plan[i..end])
+            } else if op == stage_engine.wire.ARC {
+                arc_plan(a, mut plan[i..end])
+            } else if op == stage_engine.wire.IMAGE || op == stage_engine.wire.LAYER || op == stage_engine.wire.VIEW {
+                picture_plan(a[6..10],mut plan[i..end])
+            } else if op == stage_engine.wire.CONTROL {
+                plan[i] = 0.0
+                if layers == 0 { controls.push(i) }
+            }
+        }
+        i = end
+    }
+    if !blocks.is_empty() { return 0 }
+    for at in controls { plan[at] = control_plan(words,panels,at) }
+    1
+}
+
+test "each backend gets the same rounded box, gradient and clockwise arc" {
+    let words = [0.0f32;42]
+    words[0] = stage_engine.wire.RECT
+    words[1] = 24.0
+    words[8] = 60.0
+    words[9] = 40.0
+    words[10] = 80.0
+    words[11] = 1.0
+    words[19] = 0.78539816
+    words[20] = 4.0
+    words[26] = stage_engine.wire.ARC
+    words[27] = 14.0
+    words[34] = 23.0
+    words[35] = 6.0
+    words[37] = 1.57079633
+    let p = [0.0f32;42]
+    assert stage_canvas(words,mut p) == 1
+    assert p[0] == 20.0 && std.f32.abs(p[1]-25.0) < 0.001 && std.f32.abs(p[2]-25.0) < 0.001
+    assert p[3] == 4.0 && p[4] == 56.0 && p[5] == 36.0 && p[6] == 18.0
+    assert p[26] == 20.0 && std.f32.abs(p[29]) < 0.001 && p[30] == -20.0
+    assert p[31] == 20.0 && std.f32.abs(p[32]) < 0.001
+    words[37] = 100.0
+    assert stage_canvas(words,mut p) == 1 && p[28] < 6.284 && p[28] > 6.283
+    assert stage_canvas(words,mut p[0..41]) == 0
+    assert stage_canvas(words,mut p[0..0]) == 1
+}
+
+test "glass uses the topmost panel regardless of emission order and ignores pictures" {
+    let words = [0.0f32;77]
+    words[0] = stage_engine.wire.CONTROL
+    words[1] = 20.0
+    words[6] = 20.0
+    words[7] = 20.0
+    for at in [22u64,38,59] {
+        words[at] = stage_engine.wire.GLASS
+        words[at+1] = 12.0
+        words[at+5] = 40.0
+        words[at+6] = 20.0
+        words[at+7] = 18.0
+        words[at+14] = stage_engine.wire.GLASS_END
+    }
+    words[54] = stage_engine.wire.LAYER_BEGIN
+    words[55] = 3.0
+    words[75] = stage_engine.wire.LAYER_END
+    let p = [0.0f32;77]
+    assert stage_canvas(words,mut p) == 1 && p[0] == 38.0 && p[39] == 10.0
+    assert p[54] == 21.0 && p[59] == 14.0
+    words[43] = 10.0
+    assert stage_canvas(words,mut p) == 1 && p[0] == 22.0
+    words[5] = 10.0
+    assert stage_canvas(words,mut p) == 1 && p[0] == 0.0
+    words[75] = stage_engine.wire.GLASS_END
+    assert stage_canvas(words,mut p) == 0
+}
+
+test "pictures and scenes share clips and opacity" {
+    let words = [0.0f32;87]
+    words[0] = stage_engine.wire.IMAGE
+    words[1] = 13.0
+    words[15] = stage_engine.wire.SCENE
+    words[16] = SCENE_WORDS.to_f32()
+    words[85] = stage_engine.wire.SCENE_END
+    for at in [8u64,19] {
+        words[at] = 200.0
+        words[at+1] = 60.0
+        words[at+2] = 50.0
+        words[at+3] = 1.5
+    }
+    let p = [0.0f32;87]
+    assert stage_canvas(words,mut p) == 1
+    assert p[0] == 30.0 && p[1] == 1.0
+    assert p[15] == 70.0 && p[16] == p[0] && p[17] == p[1]
+    words[16] = 69.0
+    assert stage_canvas(words,mut p) == 0
+}
+
+test "canvas planning rejects truncated or malformed commands and unbalanced scopes" {
+    let plan = [0.0f32;16]
+    assert stage_canvas([stage_engine.wire.CLIP,4.0,0.0,0.0,2.0,3.0],mut plan) == 0
+    assert stage_canvas([stage_engine.wire.UNCLIP,0.0],mut plan) == 0
+    assert stage_canvas([stage_engine.wire.CLIP,4.0,0.0,0.0,2.0,3.0,stage_engine.wire.UNCLIP,1.0,0.0],mut plan) == 0
+    assert stage_canvas([stage_engine.wire.ARC,0.0],mut plan) == 0
+    assert stage_canvas([stage_engine.wire.RECT,24.0],mut plan) == 0
+    assert stage_canvas([1.5,0.0],mut plan) == 0
+    assert stage_canvas([200.0,0.0],mut plan) == 0
+}

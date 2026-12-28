@@ -1,0 +1,103 @@
+/// A headless check uses the engine's actual pass planner for every
+/// quality tier. No GPU adapter or shader compiler is needed for this.
+namespace author
+
+fn identifier(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// Scan only function names and balanced bodies, ignoring line and nested
+/// block comments. The base shader and deck layers share a single namespace.
+fn definitions(source: str, mut names: Set<str>) fails { Problem } {
+    let i: u64 = 0
+    let block: u64 = 0
+    let depth: u64 = 0
+    let expect_name = false
+    let name = ""
+    while i < source.len() {
+        let c = source.byte(i)
+        let next = if i+1 < source.len() { source.byte(i+1) } else { 0 }
+        if c == '/' && next == '*' { block += 1; i += 2; continue }
+        if block > 0 {
+            if c == '*' && next == '/' { block -= 1; i += 2 } else { i += 1 }
+            continue
+        }
+        if c == '/' && next == '/' {
+            while i < source.len() && source.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if depth > 0 {
+            if c == '{' { depth += 1 }
+            if c == '}' { depth -= 1 }
+            i += 1
+            continue
+        }
+        if identifier(c) {
+            let start = i
+            while i < source.len() && identifier(source.byte(i)) { i += 1 }
+            let token: view str = source[start..i]
+            if expect_name {
+                name = token.to_owned()
+                expect_name = false
+                if !names.insert(name.clone()) { fail failed("Duplicate WGSL function '$name' in the combined shader") }
+            } else if token == "fn" { expect_name = true }
+            continue
+        }
+        if c == '{' { depth = 1 }
+        i += 1
+    }
+    if block > 0 { fail failed("Unclosed WGSL comment") }
+    if depth > 0 { fail failed("Unclosed WGSL function '$name'") }
+}
+
+fn shader_layers(deck: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    if std.sys.Fs.exists("$deck/gpu")? && std.sys.Fs.stat("$deck/gpu")?.kind is .Dir {
+        for entry in std.sys.Fs.list("$deck/gpu")? {
+            if entry.kind is .File && entry.name.ends_with(".wgsl") { files.push("$deck/gpu/${entry.name}") }
+        }
+    }
+    files.sort()
+    files
+}
+
+fn shader_names(gpu: str, deck: str) -> Set<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let names: Set<str> = Set.new()
+    definitions(std.sys.Fs.read_text("$gpu/stage.wgsl") ?? fail failed("Missing Stage shaders"),mut names)?
+    for file in shader_layers(deck)? { definitions(std.sys.Fs.read_text(file) ?? fail failed("Could not read $file"),mut names)? }
+    names
+}
+
+fn check_passes(plan: [f32], tier: u64, names: Set<str>) fails { Problem } {
+    let i: u64 = 64
+    while i < plan.len() {
+        if plan.len()-i < 2 { fail problem("Truncated render plan") }
+        let op = plan[i]
+        if op == 1.0 || op == 4.0 { i += 5; continue }
+        let head: u64 = if op == 2.0 { 6 } else { 8 }
+        if i+head > plan.len() || !valid_index(plan[i+1],0xffffff) || !valid_index(plan[i+head-1],plan.len()-i-head) {
+            fail problem("Invalid render pass at quality $tier")
+        }
+        let shader = plan[i+1].to_u32()
+        for prefix in ["cs","vs","fs"] {
+            if (prefix == "cs") != (op == 2.0) { continue }
+            let name = "$prefix$shader"
+            if !names.contains(name) { fail problem("Missing WGSL function '$name' at quality $tier") }
+        }
+        i += head+plan[i+head-1].to_u64()
+    }
+    if i != plan.len() { fail problem("Invalid render plan at quality $tier") }
+}
+
+fn check_plans(scene: [f32], names: Set<str>) needs { Native } fails { Problem } {
+    let width = std.num.max(1.0,std.f64.round_ties_even(scene[2].to_f64()))
+    let height = std.num.max(1.0,std.f64.round_ties_even(scene[3].to_f64()))
+    if width > 4294967295.0 || height > 4294967295.0 { fail problem("Invalid viewport dimensions") }
+    let plan: [f32;2048] = [0.0;2048]
+    for tier in 0..3 {
+        let n = Native.plan(width.to_u32(),height.to_u32(),tier.to_f32(),scene,mut plan)
+        check(n)?
+        if n <= 64 || n.to_u64() > plan.len() { fail problem("Invalid render plan at quality $tier") }
+        if !names.is_empty() { check_passes(plan[0..n.to_u64()],tier,names)? }
+    }
+}

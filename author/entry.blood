@@ -1,0 +1,35 @@
+/// Default deck glue lives only in the compiler's temporary snapshot. A
+/// custom deck that exports the ABI itself remains completely in control.
+namespace author
+
+fn supply_entry(mut files: Vec<Source>, name: str) fails { Problem } {
+    for file in files {
+        if !file.path.ends_with(".blood") { continue }
+        let text = std.text.from_utf8_lossy(file.data)
+        if !text.contains("@export") { continue }
+        for line in text.lines() {
+            let code = line.split("//")[0].trim()
+            if code.contains("@export") && code.contains("\"deck_") { return }
+        }
+    }
+    let path = "stage_entry.blood"
+    if find_file(files,path) is .Some(_) { fail problem("Rename stage_entry.blood or export the three deck functions yourself.") }
+    let entry = """
+        namespace $name
+
+        @export("deck_size") pub fn deck_size() -> u64 { std.mem.size_of<State>() }
+        @export("deck_init") pub fn deck_init(mut s: State) { s = State {} }
+        @export("deck_frame") pub fn deck_frame(mut s: State, in: stage.Input, mut words: [f32], mut text: [u8], mut out: stage.Out) {
+            let g = stage.Gfx.new(in)
+            let all = order()
+            s.nav.step(all, mut g)
+            s.nav.arrive()
+            let nav = s.nav
+            stage.tick_slide(mut s, nav, all, in)
+            stage.show_slide(mut s, nav, all, mut g)
+            nav.curtain(mut g)
+            g.finish(mut words, mut text, mut out)
+        }
+        """
+    files.push(Source { path, data: std.bytes.of_str(entry) })
+}

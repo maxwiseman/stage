@@ -1,0 +1,11 @@
+/// Offline build, proposal validation and headless rehearsal.
+Package {
+    name: "author"
+    entry: "author.main"
+    deps: [Dep { name: "stage" }, Dep { name: "modelpack" }]
+    ffi: Ffi {
+        symbols: ["sa_*"]
+        linux: Link { c_sources: ["native.c"], c_flags: ["-std=gnu11", "-O2"], libs: ["dl"] }
+        macos: Link { c_sources: ["native.c"], c_flags: ["-std=gnu11", "-O2"] }
+    }
+}

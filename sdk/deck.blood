@@ -139,3 +139,37 @@ pub fn step_physics<S>(mut state: S, slides: Vec<Slide<S>>, old: Option<u64>, cu
         if scene.physics is .Some(step) { step(mut state, mut g, reset) }
     }
 }
+
+/// Advance the active scene once before drawing the default view.
+pub fn tick_slide<S>(mut state: S, nav: Nav, slides: Vec<Slide<S>>, in: Input) {
+    if nav.covered() || slides.is_empty() { return }
+    if slides[nav.index(slides)].scene is .Some(scene) {
+        let tick = scene.tick
+        tick(mut state, in, nav.fresh())
+    }
+}
+
+/// The default director for new decks. The worker supplies navigation, the
+/// draft curtain and the three entry points. A custom director can also call
+/// this for an individual slide once its own transition has finished.
+pub fn show_slide<S>(mut state: S, nav: Nav, slides: Vec<Slide<S>>, mut g: Gfx) {
+    if nav.covered() || slides.is_empty() { return }
+    let i = nav.index(slides)
+    let slide = slides[i]
+    let fresh = nav.fresh()
+    if slide.scene is .Some(scene) {
+        let shot = scene.shot
+        default_scene(state, scene, shot(state, g), mut g)
+    }
+    let draw = slide.draw
+    draw(mut state, mut g)
+    show_ui(mut state, slide, !nav.waiting, mut g)
+    step_physics(mut state, slides, .None, i, fresh, mut g)
+}
+
+priv fn default_scene<S>(state: S, scene: Scene<S>, view: Shot, mut g: Gfx) {
+    let set = scene.set
+    g.scene(g.full(), view.cam, World { focus: view.focus, reach: view.reach }) { mut world =>
+        set(state, mut world)
+    }
+}

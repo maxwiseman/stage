@@ -1,4 +1,5 @@
-import { INPUT } from "../../web/deck.js";
+import { INPUT, OUTPUT, MAX_WORDS as nw, MAX_TEXT as nt, Input, Out, Ctl,
+  MAX_BODIES, MOTION_WORDS, MAX_MESH, MAX_MEASURE, LAYOUT_PASSES, MIN_WORDS, OP } from "../../web/wire.js";
 // Execute a deck's Stage wire protocol without any native UI library or renderer.
 // Usage: node probe.mjs <deck>.wasm [--trace]
 import fs from "node:fs";
@@ -15,7 +16,7 @@ const keys = {
   lensing: "behind gas ray paths ring euclid disk shadow compare",
   coast: "dunes waterline wake",
 }[deck].split(" ");
-const motion = new Float32Array(32 * 11);
+const motion = new Float32Array(MAX_BODIES * MOTION_WORDS);
 let count = 0;
 const dir = new URL("../../.stage/gpu/", import.meta.url);
 const engine = await import("../../web/engine.js");
@@ -31,9 +32,7 @@ function alloc(n) {
   assert(p);
   return p;
 }
-// Mirrors StageInput in host/native/stage.h and the output capacities of host.m.
-const nw = 6 << 20, nt = 1 << 20;
-const state = alloc(size), input = alloc(INPUT), words = alloc(nw*4), text = alloc(nt), out = alloc(8);
+const state = alloc(size), input = alloc(INPUT), words = alloc(nw*4), text = alloc(nt), out = alloc(OUTPUT);
 e.deck_init(state);
 const trace = process.argv[3] === "--trace";
 function send(data) {
@@ -47,34 +46,38 @@ const widths = new Map();
 const dec = new TextDecoder("utf-8", {fatal:true});
 function frame({hit=0,ctl=null,value=1,letters=0,preview=false,pointer=null}={}) {
   const saved = new Uint8Array(e.memory.buffer, state, size).slice();
-  for(let pass=0;pass<4;pass++) {
+  for(let pass=0;pass<LAYOUT_PASSES;pass++) {
     new Uint8Array(e.memory.buffer, state, size).set(saved);
     const u = new Uint32Array(e.memory.buffer, input, INPUT/4);
     const f = new Float32Array(e.memory.buffer, input, INPUT/4);
     u.fill(0);
-    f.set([total/60,1/60,1920,1080,0,0,0,1]);
+    f[Input.t]=total/60; f[Input.dt]=1/60;
+    f[Input.w]=1920; f[Input.h]=1080; f[Input.scale]=1;
     if (pointer) {
-      f.set(pointer.slice(0,2),4);
-      u.set(pointer.slice(2),8);
+      f.set(pointer.slice(0,2),Input.px);
+      u.set(pointer.slice(2),Input.down);
     }
-    u[12]=hit; u[13]=letters; u[16]=preview;
+    u[Input.hits]=hit; u[Input.letters]=letters; u[Input.mode]=preview;
+    u[Input.attempt]=pass;
     if (!preview) {
-      u[994] = 1; u[995] = count; f.set(motion, 996);
+      u[Input.physics] = 1; u[Input.n_body] = count; f.set(motion, Input.bodies);
     }
     if (ctl) {
       const c=previous.controls.find(c=>c.name===ctl);
       assert(c, "Control missing: "+ctl);
-      u[17]=1; u[20]=c.id; f[21]=value; u[22]=1;
+      u[Input.n_ctl]=1; u[Input.ctl+Ctl.id]=c.id;
+      f[Input.ctl+Ctl.value]=value; u[Input.ctl+Ctl.event]=1;
     }
-    u[18]=meshes.size; assert(meshes.size <= 256); u.set([...meshes],92);
-    u[19]=widths.size; assert(widths.size <= 128);
-    let m=348;
+    u[Input.n_mesh]=meshes.size; assert(meshes.size <= MAX_MESH); u.set([...meshes],Input.mesh);
+    u[Input.n_measure]=widths.size; assert(widths.size <= MAX_MEASURE);
+    let m=Input.measure;
     for (const [id,[w,h]] of widths) {u[m++]=id; f[m++]=w; f[m++]=h;}
-    new Uint32Array(e.memory.buffer,out,2).fill(0);
+    new Uint8Array(e.memory.buffer,out,OUTPUT).fill(0);
     const start=performance.now();
     e.deck_frame(state,input,words,nw,text,nt,out);
     times.push(performance.now()-start); calls++;
-    const [n,t]=new Uint32Array(e.memory.buffer,out,2);
+    const plan = new Uint32Array(e.memory.buffer,out,OUTPUT/4);
+    const n=plan[Out.words], t=plan[Out.text];
     assert(n>0 && n<=nw && t>0 && t<=nt,"bad frame output");
     const w = new Float32Array(e.memory.buffer,words,n);
     const string=(i)=>{ const k=w[i],len=w[i+1]; assert(k>=0 && len>=0 && k+len<=t); return dec.decode(new Uint8Array(e.memory.buffer,text+k,len)); };
@@ -82,28 +85,34 @@ function frame({hit=0,ctl=null,value=1,letters=0,preview=false,pointer=null}={})
     let measure=false;
     for(let i=0;i<n;) {
       const op=w[i], len=w[i+1], a=i+2;
-      assert(Number.isInteger(len) && len>=0 && a+len<=n);
+      assert(Number.isInteger(len) && MIN_WORDS[op]>=0 && len>=MIN_WORDS[op] && a+len<=n);
       ops.add(op);
-      if(op===1) {cur.key=string(a+9); cur.index=w[a]; assert.equal(w[a+1],keys.length);}
-      if(op===2) {
+      if(op===OP.META) {cur.key=string(a+9); cur.index=w[a]; assert.equal(w[a+1],keys.length);}
+      if(op===OP.MEASURE) {
         // No font rasterizer here. Match the SDK's fallback width and replay.
         widths.set(w[a],[w[a+1]*0.55*w[a+7], w[a+1]*w[a+4]]); measure=true;
       }
-      if(op===30) cur.scenes++;
-      if(op===31) cur.instances++;
-      if(op===33) newMeshes.push(w[a]);
-      if(op===37) {cur.models++; shapes.add(string(a+19));}
-      if(op===50) {cur.controls.push({id:w[a],name:string(a+9),value:w[a+6]}); if(w[a+12])icons.add(string(a+11));}
+      if(op===OP.SCENE) cur.scenes++;
+      if(op===OP.MESH) cur.instances++;
+      if(op===OP.MESHDATA) newMeshes.push(w[a]);
+      if(op===OP.MODEL) {cur.models++; shapes.add(string(a+19));}
+      if(op===OP.CONTROL) {cur.controls.push({id:w[a],name:string(a+9),value:w[a+6]}); if(w[a+12])icons.add(string(a+11));}
       i=a+len;
     }
+    assert.equal(!!plan[Out.retry],measure && pass+1 < LAYOUT_PASSES);
+    assert.equal(!!plan[Out.simulate],!preview && !plan[Out.retry]);
+    assert.equal(!!plan[Out.scene],cur.scenes>0);
+    assert(plan[Out.physics_start] <= plan[Out.physics_end] && plan[Out.physics_end] <= n);
     if (trace) {
       send(new Uint8Array(e.memory.buffer,input,INPUT));
-      send(new Uint32Array([measure?1:0,n,t]));
+      send(plan);
       send(w);
       send(new Uint8Array(e.memory.buffer,text,t));
     }
-    if(measure) continue;
-    if (!preview) count = engine.simulate(1/60, w, motion);
+    if(plan[Out.retry]) continue;
+    const canvas = engine.canvasPlan(w);
+    if (trace) send(canvas);
+    if (plan[Out.simulate]) count = engine.simulate(1/60, w.subarray(plan[Out.physics_start],plan[Out.physics_end]), motion);
     for(const id of newMeshes) meshes.add(id);
     total++;
     previous=cur;

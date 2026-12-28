@@ -1,0 +1,64 @@
+namespace author
+
+struct Options {
+    mode: str, actions: str = "", path: str = "frame", record: str = "", checks: str = ""
+    width: u64 = 1920, hz: u64 = 60, limit: u64 = 100, preview: bool = false, all: bool = false
+}
+
+fn Options.validate(o: Options) fails { Problem } {
+    if o.hz == 0 || o.hz > 240 || o.width == 0 || o.width > 8192 || o.limit > 65536 {
+        fail problem("Invalid frame rate, canvas width or inspection limit")
+    }
+    if o.all && (o.mode != "validate" || !o.actions.is_empty() || !o.checks.is_empty()) {
+        fail problem("Use validate DECK --all without a key or slide-specific checks")
+    }
+    if !o.checks.is_empty() && o.mode != "validate" { fail problem("Use --checks with validate") }
+    if o.preview && o.mode != "inspect" { fail problem("Use --preview with inspect or shot") }
+    if (o.mode == "validate" || o.mode == "run" || o.mode == "replay") && o.actions.is_empty() && !o.all {
+        fail problem("Missing actions, slide key or replay file")
+    }
+    if !o.record.is_empty() && o.mode != "run" && o.mode != "start" { fail problem("Use --record with run or start") }
+}
+
+fn options(args: Vec<str>) -> Options fails { Problem } {
+    if args.len() < 3 { fail problem("Expected a rehearsal command and a source deck folder.") }
+    let o = Options { mode: args[1].clone() }
+    match o.mode {
+        "run" | "start" | "replay" | "validate" | "inspect" => {}
+        _ => fail problem("Unknown rehearsal command '${o.mode}'")
+    }
+    let flags = true
+    let i: u64 = 3
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if flags && arg == "--" { flags = false; continue }
+        if !flags || !arg.starts_with("--") {
+            if !o.actions.is_empty() { fail problem("Unexpected argument '$arg'") }
+            o.actions = move arg
+            continue
+        }
+        if arg == "--all" { o.all = true; continue }
+        if arg == "--preview" { o.preview = true; continue }
+        let flag = arg.split("=")[0].clone()
+        let value = if arg.contains("=") {
+            let tail: view str = arg[flag.len()+1..]
+            tail.to_owned()
+        } else {
+            if i == args.len() { fail problem("Missing value for $flag") }
+            i += 1
+            args[i-1].clone()
+        }
+        match flag {
+            "--path" => o.path = move value
+            "--checks" => o.checks = move value
+            "--record" => o.record = move value
+            "--limit" => o.limit = std.num.parse_u64(value) ?? fail problem("Invalid inspection limit")
+            "--width" => o.width = std.num.parse_u64(value) ?? fail problem("Invalid canvas width")
+            "--hz" => o.hz = std.num.parse_u64(value) ?? fail problem("Invalid frame rate")
+            _ => fail problem("Unknown option '$flag'")
+        }
+    }
+    o.validate()?
+    o
+}

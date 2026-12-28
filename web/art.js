@@ -1,3 +1,5 @@
+import { canvasPlan } from "./engine.js";
+import { OP } from "./wire.js";
 import { Effects } from "./shader.js";
 const color = (a, i) =>
   "rgba(" +
@@ -45,7 +47,7 @@ function rounded(c, x, y, w, h, r) {
   c.beginPath();
   c.roundRect(x, y, w, h, Math.max(0, r));
 }
-// A control as the deck declared it. Its colors and place on a panel are settled once the whole frame is known.
+// The canvas plan has already resolved overlapping panels for this control.
 function control(a, str) {
   const [id, kind, x, y, w, h, value, min, max] = a;
   const c = { id, kind, x, y, w, h, value, min, max };
@@ -141,7 +143,7 @@ export function renderer(show) {
     labels.delete(key);
     labels.set(key, label);
     const { id, w } = label;
-    const row = new Float32Array([35, 15, ...a.subarray(0, 12), id, 1, 1]);
+    const row = new Float32Array([OP.PANEL, 15, ...a.subarray(0, 12), id, 1, 1]);
     for (let i = 0; i < 3; i++) {
       row[11 + i] +=
         (row[2 + i] * (1 - a[22]) * w) / 2 + (row[5 + i] * 68) / 192;
@@ -157,14 +159,15 @@ export function renderer(show) {
     masks.clear();
   }
   function draw(deck, { ops, str, words, text }, images, gpu) {
+    const plan = canvasPlan(words);
     // A single opaque, full-bleed world can present directly below the
     // native-resolution art canvas. Partial views obey drawing order and clips.
     let direct = false;
     let scale = 1;
     if (gpu) {
-      const views = ops.filter(([op]) => op === 30);
-      const first = ops.find(([op]) => op >= 10 && op < 60);
-      if (views.length === 1 && first?.[0] === 30) {
+      const views = ops.filter(([op]) => op === OP.SCENE);
+      const first = ops.find(([op]) => op >= OP.RECT && op < OP.BODY);
+      if (views.length === 1 && first?.[0] === OP.SCENE) {
         const a = first[1];
         direct =
           !a[0] &&
@@ -180,7 +183,7 @@ export function renderer(show) {
         direct ? 8192 / 1920 : 1,
         (canvas.clientWidth * devicePixelRatio) / 1920,
       );
-      const hint = ops[0]?.[0] === 3 ? ops[0][1][0] : 1;
+      const hint = ops[0]?.[0] === OP.RENDER_COST ? ops[0][1][0] : 1;
       gpu.frame(performance.now(), hint);
     }
     const surface = direct ? gpu.canvas : null;
@@ -197,22 +200,26 @@ export function renderer(show) {
       panels = new Set();
 
     for (const [op, a] of ops) {
-      if (op === 1 || op === 2 || op === 3 || (op >= 60 && op <= 62)) continue;
-      if (op === 50) {
-        declared.push(control(a, str));
+      if (op === OP.META || op === OP.MEASURE || op === OP.RENDER_COST || (op >= OP.BODY && op <= OP.RAIL)) continue;
+      const i = (a.byteOffset - words.byteOffset) / Float32Array.BYTES_PER_ELEMENT - 2;
+      if (op === OP.CONTROL) {
+        const item = control(a, str);
+        item.bare = plan[i] === 0;
+        if (!item.bare) item.dark = words[i + plan[i] + 2 + 11] > 0.5;
+        declared.push(item);
         continue;
       }
       // Glass is a real element over the picture, and what the deck draws on it goes on a canvas above that. Inside
       // a layer it is part of a picture, so it is drawn flat like everything else there.
-      if (op === 51 && c === canvas.getContext("2d")) {
-        const [id, x, y, w, h, radius] = a;
+      if (op === OP.GLASS && c === canvas.getContext("2d")) {
+        const [id, x, y, w, h] = a;
         glass.push({
           id,
           x,
           y,
           w,
           h,
-          radius: Math.min(radius, w / 2, h / 2),
+          radius: plan[i + 1],
           clear: a[10] > 0.5,
           dark: a[11] > 0.5,
           ...(a[9] > 0 && { tint: color(a, 6) }),
@@ -222,34 +229,29 @@ export function renderer(show) {
         if (glass.length === 1) c.clearRect(0, 0, 1920, 1080);
         continue;
       }
-      if (op === 52) {
+      if (op === OP.GLASS_END) {
         if (c === over.getContext("2d")) c = stack.pop();
         continue;
       }
-      if (op === 30) {
+      if (op === OP.SCENE) {
         const scene = gpu.scene;
-        const start = (a.byteOffset - words.byteOffset) / 4;
-        let stop = start + a.length,
-          modified;
-        // Mesh uploads and Canvas text belong to this camera. Keep the raw
-        // wire offsets intact so Blood can skip nested commands in one pass.
-        while (stop + 1 < words.length && words[stop] !== 36) {
-          const kind = words[stop],
-            n = words[stop + 1];
-          if (kind === 33 || kind === 34 || kind === 35) {
-            const row = words.subarray(stop + 2, stop + 2 + n);
-            if (kind === 33) {
-              scene.mesh(row);
-              deck.meshes.add(row[0]);
-            } else if (kind === 34) {
-              modified ??= [];
-              modified.push([stop - start, type3(scene, row, str)]);
-            } else if (!panels.has(row[12]) && layers.has(row[12])) {
-              panels.add(row[12]);
-              bitmap(scene, row[12], layers.get(row[12]));
-            }
+        const start = i + 2, stop = i + plan[i];
+        let modified;
+        // Keep the raw offsets intact when replacing text with a bitmap.
+        for (let j = start + a.length; j < stop; j += 2 + words[j + 1]) {
+          const kind = words[j], n = words[j + 1];
+          if (kind !== OP.MESHDATA && kind !== OP.TEXT3 && kind !== OP.PANEL) continue;
+          const row = words.subarray(j + 2, j + 2 + n);
+          if (kind === OP.MESHDATA) {
+            scene.mesh(row);
+            deck.meshes.add(row[0]);
+          } else if (kind === OP.TEXT3) {
+            modified ??= [];
+            modified.push([j - start, type3(scene, row, str)]);
+          } else if (!panels.has(row[12]) && layers.has(row[12])) {
+            panels.add(row[12]);
+            bitmap(scene, row[12], layers.get(row[12]));
           }
-          stop += n + 2;
         }
         if (a[2] <= 0 || a[3] <= 0 || a[5] <= 0) continue;
         const stream = modified
@@ -262,15 +264,15 @@ export function renderer(show) {
         gpu.view(stream, text, scale, direct && !panels.size);
         if (direct) continue;
         c.save();
-        rounded(c, ...a.subarray(0, 5));
+        rounded(c, ...a.subarray(0, 4), plan[i + 1]);
         c.clip();
-        c.globalAlpha *= a[5];
+        c.globalAlpha *= plan[i + 2];
         c.drawImage(gpu.canvas, ...a.subarray(0, 4));
         c.restore();
         continue;
       }
-      if (op >= 30 && op < 40) continue;
-      if (op === 40) {
+      if (op >= OP.SCENE && op < OP.LAYER_BEGIN) continue;
+      if (op === OP.LAYER_BEGIN) {
         let layer = layers.get(a[0]);
         if (
           !layer ||
@@ -285,25 +287,25 @@ export function renderer(show) {
         c.clearRect(0, 0, layer.width, layer.height);
         continue;
       }
-      if (op === 41) {
+      if (op === OP.LAYER_END) {
         c = stack.pop();
         continue;
       }
-      if (op === 20) {
+      if (op === OP.CLIP) {
         c.save();
         c.beginPath();
         c.rect(...a);
         c.clip();
         continue;
       }
-      if (op === 21) {
+      if (op === OP.UNCLIP) {
         c.restore();
         continue;
       }
       c.save();
       c.lineCap = "round";
-      if (op === 51) {
-        rounded(c, ...a.subarray(1, 6));
+      if (op === OP.GLASS) {
+        rounded(c, ...a.subarray(1, 5), plan[i + 1]);
         c.fillStyle = a[11] ? "rgba(10,20,36,.8)" : "rgba(255,255,255,.84)";
         c.fill();
         c.fillStyle = color(a, 6);
@@ -311,14 +313,14 @@ export function renderer(show) {
         c.strokeStyle = "#ffffff77";
         c.lineWidth = 2;
         c.stroke();
-      } else if (op === 12) {
+      } else if (op === OP.LINE) {
         c.beginPath();
         c.moveTo(a[0], a[1]);
         c.lineTo(a[2], a[3]);
         c.strokeStyle = color(a, 5);
         c.lineWidth = a[4];
         c.stroke();
-      } else if (op === 13) {
+      } else if (op === OP.TRI) {
         c.beginPath();
         c.moveTo(a[0], a[1]);
         c.lineTo(a[2], a[3]);
@@ -330,42 +332,40 @@ export function renderer(show) {
         c.transform(...a.subarray(0, 6));
         const w = a[6],
           h = a[7];
-        if (op === 10) {
+        if (op === OP.RECT) {
           c.beginPath();
-          c.roundRect(-w / 2, -h / 2, w, h, a[8]);
-          const ca = Math.cos(a[17]),
-            sa = Math.sin(a[17]),
-            d = (Math.abs(ca * w) + Math.abs(sa * h)) * 0.5;
-          const gradient = c.createLinearGradient(
-            -ca * d,
-            -sa * d,
-            ca * d,
-            sa * d,
-          );
-          gradient.addColorStop(0, color(a, 9));
-          gradient.addColorStop(1, color(a, 13));
-          c.fillStyle = gradient;
+          c.roundRect(-w / 2, -h / 2, w, h, plan[i]);
+          const dx = plan[i + 1], dy = plan[i + 2];
+          if (dx || dy) {
+            const gradient = c.createLinearGradient(-dx, -dy, dx, dy);
+            gradient.addColorStop(0, color(a, 9));
+            gradient.addColorStop(1, color(a, 13));
+            c.fillStyle = gradient;
+          } else c.fillStyle = color(a, 9);
           if (a[23]) c.filter = "blur(" + a[23] * 0.5 + "px)";
           c.fill();
-          if (a[18]) {
+          if (plan[i + 3] > 0) {
+            if (a[23]) c.filter = "none";
+            const bw = plan[i + 4], bh = plan[i + 5];
+            rounded(c, -bw / 2, -bh / 2, bw, bh, plan[i + 6]);
             c.strokeStyle = color(a, 19);
-            c.lineWidth = a[18];
+            c.lineWidth = plan[i + 3];
             c.stroke();
           }
-        } else if (op === 11) {
+        } else if (op === OP.ARC) {
           c.beginPath();
-          c.arc(0, 0, w - h / 2, a[8] - Math.PI / 2, a[8] + a[9] - Math.PI / 2);
+          c.arc(0, 0, plan[i], plan[i + 1], plan[i + 1] + plan[i + 2]);
           c.strokeStyle = color(a, 10);
           c.lineWidth = h;
           c.stroke();
-        } else if (op === 14) {
+        } else if (op === OP.TEXT) {
           const rows = lines(c, str(a, 16), str(a, 18), w, h, a[9], a[11]);
           c.textAlign = ["left", "center", "right"][a[8]];
           c.fillStyle = color(a, 12);
           const dy = w * a[10],
             y = [0.81 * w, 0.345 * w - ((rows.length - 1) * dy) / 2, 0][a[20]];
           rows.forEach((line, j) => c.fillText(line, 0, y + j * dy));
-        } else if (op === 15) {
+        } else if (op === OP.SYMBOL) {
           const glyph =
             { heart: "♡", "heart.fill": "♥", eye: "◉", checkmark: "✓" }[
               str(a, 12)
@@ -375,27 +375,24 @@ export function renderer(show) {
           c.textAlign = "center";
           c.textBaseline = "middle";
           c.fillText(glyph, 0, 0);
-        } else if (op === 16 || op === 17) {
-          const img = op === 16 ? images[str(a, 11)] : layers.get(a[10]);
+        } else if (op === OP.IMAGE || op === OP.LAYER) {
+          const img = op === OP.IMAGE ? images[str(a, 11)] : layers.get(a[10]);
           if (img) {
-            rounded(c, -w / 2, -h / 2, w, h, a[8]);
-            c.clip();
-            c.globalAlpha = a[9];
-            if (op === 16 && a[10]) {
+            let width = w, height = h;
+            if (op === OP.IMAGE && a[10]) {
               const k = Math.min(w / img.width, h / img.height);
-              c.drawImage(
-                img,
-                (-img.width * k) / 2,
-                (-img.height * k) / 2,
-                img.width * k,
-                img.height * k,
-              );
-            } else c.drawImage(img, -w / 2, -h / 2, w, h);
+              width = img.width * k;
+              height = img.height * k;
+            }
+            rounded(c, -width / 2, -height / 2, width, height, plan[i]);
+            c.clip();
+            c.globalAlpha = plan[i + 1];
+            c.drawImage(img, -width / 2, -height / 2, width, height);
           }
-        } else if (op === 18) {
+        } else if (op === OP.SHADER) {
           effects ??= new Effects();
           effects.draw(c, a, str(a, 8), layers);
-        } else if (op === 19) {
+        } else if (op === OP.MASK) {
           const path = str(a, 12),
             img = images[path],
             ink = color(a, 8);
@@ -427,15 +424,6 @@ export function renderer(show) {
       over.animate({ opacity: covered ? [0, 1] : [1, 0] }, covered ? 280 : 180);
       over.style.opacity = +covered;
     }
-    for (const it of declared) {
-      const cx = it.x + it.w / 2,
-        cy = it.y + it.h / 2;
-      const under = glass.findLast(
-        (p) => cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h,
-      );
-      it.bare = !under;
-      it.dark = under?.dark;
-    }
     // Limit the cache for slides with a changing numeric 3D label. Only
     // recycle after all cameras have submitted their draws.
     while (gpu && labels.size > 64) {
@@ -453,19 +441,19 @@ export function renderer(show) {
     );
   }
   // Compile effects and check referenced files before changing the visible canvases.
-  function validate({ ops, str }, images, models, gpu) {
+  function validate({ ops, str, words }, images, models, gpu) {
+    canvasPlan(words);
     for (const [op, a] of ops) {
-      if (op === 18) {
+      if (op === OP.SHADER) {
         effects ??= new Effects();
         const source = str(a, 8);
         if (!effects.programs.has(source)) effects.compile(source);
       }
-      if (op === 16 || op === 19) {
-        const path = str(a, op === 16 ? 11 : 12);
+      if (op === OP.IMAGE || op === OP.MASK) {
+        const path = str(a, op === OP.IMAGE ? 11 : 12);
         if (!images[path]) throw Error("Missing image: " + path);
       }
-      if (op === 30 && a.length !== 68) throw Error("Invalid Stage scene");
-      if (op === 37 && !models.has(str(a, 19)))
+      if (op === OP.MODEL && !models.has(str(a, 19)))
         throw Error("Missing model: " + str(a, 19));
     }
   }

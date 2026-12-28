@@ -1,0 +1,95 @@
+/// Rehearse the exact candidate the presenter will see, including a
+/// redirected departure, the narrow layout and a fresh presenter preview.
+namespace author
+
+@derive(std.Json)
+struct Validation { slide: str, warnings: Vec<str>, checks: u64 }
+
+fn Session.reset_view(mut s: Session, library: str, width: u64, preview: bool) needs { Native } fails { Problem } {
+    s.validating = false
+    s.action = "initial frame"
+    s.inspector.meshes.clear()
+    s.p.reset(library,width,s.trace.hz,preview)?
+}
+
+/// Discover generated slides as well as literal entries in order.blood.
+fn Session.running_order(mut s: Session, library: str) -> Vec<str> needs { Native, std.sys.Fs } fails { Problem } {
+    s.reset_view(library,1920,true)?
+    s.step(Event {})?
+    let count = s.p.slide.count
+    let seen: Set<str> = Set.new()
+    let slides: Vec<str> = []
+    for i in 0..count {
+        if i > 0 { s.step(Event { tap: bits("right")? })? }
+        if s.p.slide.index != i || s.p.slide.count != count || !seen.insert(s.p.slide.key.clone()) {
+            fail failed("Unexpected slide at position ${i+1}: ${s.p.slide.key}")
+        }
+        slides.push(s.p.slide.key.clone())
+    }
+    slides
+}
+
+fn Player.has_picture(p: Player) -> bool {
+    for op in p.ops {
+        if (op.code >= 10 && op.code <= 19) || op.code == 30 || op.code == 50 { return true }
+    }
+    false
+}
+
+fn Session.validate_view(mut s: Session, slide: str, width: u64, preview: bool, checks: Vec<str>, mut warnings: Set<str>) needs { Native, std.sys.Fs } fails { Problem } {
+    let view = if preview { "preview" } else { "${width}x1080" }
+    if !preview {
+        s.step(Event {})?
+        if width == 1440 && s.p.slide.count > 1 {
+            let _ = s.execute("tap right")?
+            let _ = s.execute("step 12")?
+        }
+    }
+    s.action = "go $slide"
+    s.validating = true
+    s.step(Event { go: slide.clone() })?
+    if !preview {
+        for i in 0..3*s.trace.hz {
+            if i == 0 || i == s.trace.hz { let _ = s.inspector.frame(s.p,s.options.limit,false)? }
+            s.step(Event {})?
+            if s.p.slide.key != slide { fail problem("Unexpected navigation to '${s.p.slide.key}'") }
+        }
+    }
+    let report = s.inspector.frame(s.p,s.options.limit,false)?
+    if !s.p.has_picture() { fail problem("Slide produced no drawing commands") }
+    for warning in report.warnings { let _ = warnings.insert("$view: $warning") }
+    if !preview && !checks.is_empty() {
+        for cmd in checks { let _ = s.execute(cmd)? }
+        let after = s.inspector.frame(s.p,s.options.limit,false)?
+        for warning in after.warnings { let _ = warnings.insert("$view after checks: $warning") }
+    }
+}
+
+fn Session.validate(mut s: Session, library: str) needs { Native, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    Native.timeout(20)
+    defer { Native.timeout(0) }
+    let checks: Vec<str> = []
+    if !s.options.checks.is_empty() {
+        checks = std.json.decode_bytes(std.sys.Fs.read(s.options.checks)?) ?? fail problem("Checks must be a JSON array of actions")
+    }
+    let slides: Vec<str> = if s.options.all { s.running_order(library)? } else { [s.options.actions.clone()] }
+    for slide in slides {
+        Native.timeout(20)
+        let warnings: Set<str> = Set.new()
+        for i in 0..3 {
+            let preview = i == 2
+            let width: u64 = if i == 1 { 1440 } else { 1920 }
+            s.reset_view(library,width,preview)?
+            s.validate_view(slide,width,preview,checks,mut warnings) catch {
+                Problem { message, .. } => {
+                    let mode = if preview { "True" } else { "False" }
+                    fail failed("$slide at ${width}x1080, preview=$mode, tick ${s.p.tick}, ${s.action}: $message")
+                }
+            }
+        }
+        let sorted = warnings.items_view().to_vec()
+        sorted.sort()
+        let data = Validation { slide: slide.clone(), warnings: sorted, checks: checks.len() }
+        send(true,0,"\"data\":${std.json.encode(data)}")?
+    }
+}

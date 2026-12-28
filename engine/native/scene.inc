@@ -1,7 +1,7 @@
 // Dynamic resources for the indexed passes in engine/scene.blood.
 // Included in the device adapter to share its queue, encoder and pipelines.
 enum { HEADER = 208, ROW = 48, PART = 48, BUCKETS = 521, FIRST = 48, FLAT = 1<<24 };
-// Image flags in tools/gpu/models.py. The low bits hold the sampler.
+// Image flags in modelpack/pack.blood. The low bits hold the sampler.
 enum { LINEAR = 32, MIPS = 64 };
 typedef struct Geometry {
     int32_t key;

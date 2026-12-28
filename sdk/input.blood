@@ -31,11 +31,17 @@ pub struct Input {
     pub physics: u32 = 0
     pub n_body: u32 = 0
     pub bodies: [Motion; 32] = [Motion {}; 32]
+    /// Zero for the first layout, incremented when the host supplies metrics.
+    pub attempt: u32 = 0
 }
 
-/// How much of the output buffers a frame used.
+/// Result of one layout pass. Offsets count 32-bit words.
 @derive(Copy) @repr(C)
-pub struct Out { pub words: u32 = 0, pub text: u32 = 0 }
+pub struct Out {
+    pub words: u32 = 0, pub text: u32 = 0
+    pub retry: u32 = 0, pub scene: u32 = 0, pub simulate: u32 = 0
+    pub physics_start: u32 = 0, pub physics_end: u32 = 0
+}
 
 @derive(Copy, Eq)
 pub enum Key { Left, Right, Up, Down, Space, Return, Escape, PageUp, PageDown, Tab, Delete, Digit { n: u32 }, Letter { c: u8 } }

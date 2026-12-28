@@ -1,0 +1,5 @@
+/// The same GLB importer feeds native, standalone and browser players.
+Package {
+    name: "modelpack"
+    deps: [Dep { name: "stage" }]
+}

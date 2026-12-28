@@ -1,0 +1,218 @@
+/// Both the presenter and command-line authoring compile an isolated snapshot.
+/// Compiler settings and generated files never go into the source deck.
+namespace author
+
+struct Job {
+    root: str, deck: str, work: str, out: str, proposal: str = ""
+    // The standalone app uses its private, offline compiler for every Wasm build.
+    external: bool = false
+}
+fn Job.parent(j: Job) -> str { std.path.parent(j.work) ?? "." }
+fn Job.cache(j: Job) -> str {
+    if !j.proposal.is_empty() { return j.work.clone() }
+    if !j.external { return "${j.parent()}/build" }
+    "${j.shared()}/compiled/${fingerprint(std.bytes.of_str(j.deck))}"
+}
+fn Job.shared(j: Job) -> str { std.path.parent(j.parent()) ?? "." }
+
+struct Source { path: str, data: Vec<u8>, proposed: bool = false }
+struct Module { name: str, binary: Vec<u8>, header: str, packaged: bool = false, models: Vec<str> = [] }
+
+fn sources(dir: str, prefix: str, proposed: bool, mut out: Vec<Source>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list("$dir/$prefix")? {
+        let name = entry.name.clone()
+        if name.starts_with(".") || name == "proposals" || name == "node_modules" || name == "gpu" { continue }
+        let path = "$prefix$name"
+        if entry.kind is .Dir { sources(dir,"$path/",proposed,mut out)? }
+        if !(entry.kind is .File) { continue }
+        if name.ends_with(".blood") || name.ends_with(".json") || name.ends_with(".csv") ||
+            (proposed && (name.ends_with(".png") || name.ends_with(".jpg"))) {
+            let data = std.sys.Fs.read("$dir/$path")?
+            out.push(Source { path, data, proposed })
+        }
+    }
+}
+
+fn find_file(files: Vec<Source>, path: str) -> Option<u64> {
+    for i in 0..files.len() { if files[i].path == path { return .Some(i) } }
+    .None
+}
+
+fn save(dir: str, src: Source) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/${src.path}"
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+    std.sys.Fs.write(path,src.data)?
+}
+
+/// Merge only the proposed files. In particular, never edit the deck during
+/// validation or replace the cache for a live version with a suggestion.
+fn Job.merge(j: Job, mut files: Vec<Source>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let changes: Vec<Source> = []
+    sources("${j.proposal}/files","",true,mut changes)?
+    for change in changes {
+        let rel = change.path.clone()
+        let .Some(i) = find_file(files,rel) else { files.push(change.clone()); continue }
+        let base = "${j.proposal}/base/$rel"
+        if std.sys.Fs.exists(base)? && files[i].data != change.data && std.sys.Fs.read(base)? != files[i].data {
+            // diff3 ships with macOS and does not need Git or developer tools.
+            let cmd = std.sys.command("/usr/bin/diff3")
+            cmd.args = ["-m","${j.deck}/$rel",base,"${j.proposal}/files/$rel"]
+            let result = std.sys.Process.run_status(cmd)?
+            if !(result.status is .Code(0)) {
+                fail problem("Conflicting edits to $rel. Rebuild the suggestion against the latest deck.")
+            }
+            files[i] = Source { path: rel, data: std.bytes.of_str(result.stdout), proposed: true }
+        } else { files[i] = change.clone() }
+    }
+}
+
+fn package_name(source: str) -> str fails { Problem } {
+    for line in source.lines() {
+        let s = line.split("//")
+        let at = s[0].find("name:") ?? continue
+        let fields = s[0][at+5..].trim().split("\"")
+        if fields.len() < 3 || !fields[0].is_empty() || fields[1].is_empty() { continue }
+        let name = fields[1].clone()
+        for i in 0..name.len() {
+            let b = name.byte(i)
+            if b != '_' && !(b >= 'a' && b <= 'z') && !(b >= 'A' && b <= 'Z') && !(i > 0 && b >= '0' && b <= '9') {
+                fail problem("Invalid package name in package.blood.")
+            }
+        }
+        return name
+    }
+    fail problem("The deck's package.blood is missing a package name.")
+}
+
+fn module_key(root: str, files: Vec<Source>, sdk: Vec<Source>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hash = std.crypto.Sha256.new()
+    hash.update(std.bytes.of_str("blood-0.0.22/wasm32-unknown-unknown/v1/${stage.wire.ABI}"))
+    if std.sys.Fs.exists("$root/build-id")? { hash.update(std.sys.Fs.read("$root/build-id")?) }
+    hash.update(std.sys.Fs.read("$root/package.lock")?)
+    for file in sdk {
+        hash.update(std.bytes.of_str(file.path))
+        hash.update([0])
+        hash.update(std.crypto.sha256(file.data))
+    }
+    for file in files {
+        hash.update(std.bytes.of_str(file.path))
+        hash.update([0])
+        hash.update(std.crypto.sha256(file.data))
+    }
+    std.enc.hex_32(hash.finish())
+}
+
+fn cached(dir: str, key: str, name: str) -> Option<Module> needs { std.sys.Fs } {
+    if (std.sys.Fs.read_text("$dir/key") ?? "") != key { return .None }
+    let binary = std.sys.Fs.read("$dir/deck.wasm") ?? return .None
+    let header = std.sys.Fs.read_text("$dir/deck.h") ?? return .None
+    if binary.len() < 8 || modelpack.word(binary,0) != 0x6d736100 || !header.contains(" deck_frame(") { return .None }
+    .Some(Module { name: name.clone(), binary, header })
+}
+
+fn Job.compile(j: Job, dir: str, files: Vec<Source>, sdk: Vec<Source>, name: str, key: str) -> Module needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let root = j.root.clone()
+    for file in files { save("$dir/deck",file)? }
+    for file in sdk { save("$dir/sdk",file)? }
+    let _ = std.sys.Fs.copy_file("$root/package.lock","$dir/package.lock")?
+    std.sys.Fs.make_dir_all("$dir/objs")?
+    let target = "deck.wasm"
+    let cmd = std.sys.command("blood")
+    cmd.args = ["--no-color","build",name.clone()]
+    if !j.external {
+        let _ = std.sys.Fs.copy_file("$root/workspace.blood","$dir/workspace.blood")?
+        let helpers = "$root/../Helpers"
+        let home = "${j.shared()}/compiler"
+        std.sys.Fs.make_dir_all(home)?
+        cmd.program = "$helpers/blood"
+        // A fresh environment also prevents inherited Blood or developer
+        // tool settings from bypassing the bundled compiler and offline store.
+        cmd.env = .Some(["HOME=$home","PATH=/nonexistent","TMPDIR=$dir","SDKROOT=/",
+            "BLOOD_OFFLINE=1","BLOOD_TOOLCHAIN=local","BLOOD_STD_STORE=$root/std-store",
+            "BLOOD_PKG_CACHE=$root/packages","BLOOD_CC=$helpers/clang",
+            "BLOOD_WASM_LD=$helpers/wasm-ld","BLOOD_OBJ_CACHE=$dir/objs"])
+    } else {
+        std.sys.Fs.write("$dir/workspace.blood",std.bytes.of_str("Workspace { members: [\"sdk\", \"deck\"], toolchain: \"0.0.22\" }\n"))?
+        if !(std.os.target() is .Windows) {
+            cmd.program = "/usr/bin/env"
+            cmd.args = ["BLOOD_OBJ_CACHE=$dir/objs","blood","--no-color","build",name.clone()]
+        }
+    }
+    for arg in ["--target","wasm32-unknown-unknown","--emit","cdylib","--emit-header","deck.h","-o",target.clone()] { cmd.args.push(arg.clone()) }
+    cmd.cwd = dir.clone()
+    let result = std.sys.Process.run_status(cmd)?
+    if !result.stdout.is_empty() { std.sys.Stdio.eprintln(result.stdout.trim()) }
+    if !result.stderr.is_empty() { std.sys.Stdio.eprintln(result.stderr.trim()) }
+    if !(result.status is .Code(0)) { fail problem("Could not compile the deck. See the compiler output on stderr.") }
+    let header = std.sys.Fs.read_text("$dir/deck.h") ?? fail problem("Missing generated deck header.")
+    for symbol in [" deck_size("," deck_init("," deck_frame("] {
+        if !header.contains(symbol) { fail problem("Expected a Stage deck exporting deck_size, deck_init and deck_frame.") }
+    }
+    let binary = std.sys.Fs.read("$dir/$target")?
+    if j.proposal.is_empty() {
+        // Publish the key last. A failure leaves no way to pair a new
+        // module with the layout of a previous build.
+        let cache = j.cache()
+        std.sys.Fs.write("$dir/key",std.bytes.of_str(key))?
+        if std.sys.Fs.exists("$cache/key")? { std.sys.Fs.remove("$cache/key")? }
+        for part in ["deck.wasm","deck.h","key"] { std.sys.Fs.rename("$dir/$part","$cache/$part")? }
+    }
+    Module { name: name.clone(), binary, header }
+}
+
+fn Job.module(j: Job) -> Module needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let files: Vec<Source> = []
+    sources(j.deck,"",false,mut files)?
+    if !j.proposal.is_empty() { j.merge(mut files)? }
+    files.sort_by_key { file => file.path.clone() }
+    let .Some(i) = find_file(files,"package.blood") else { fail problem("Choose a deck folder containing package.blood.") }
+    let name = package_name(std.text.from_utf8_lossy(files[i].data))?
+    supply_entry(mut files,name)?
+    let sdk: Vec<Source> = []
+    sources("${j.root}/sdk","",false,mut sdk)?
+    sdk.sort_by_key { file => file.path.clone() }
+    let key = module_key(j.root,files,sdk)?
+    let cache = j.cache()
+    if !j.proposal.is_empty() {
+        for file in files { if file.proposed { save("${j.work}/deck",file)? } }
+    }
+    if j.proposal.is_empty() {
+        let candidates: Vec<str> = [cache.clone()]
+        if !j.external {
+            candidates.push("${j.root}/starter-build")
+            candidates.push("${j.root}/example-build")
+        }
+        for dir in candidates {
+            if cached(dir,key,name) is .Some(found) {
+                std.sys.Stdio.eprintln("stage: using cached WebAssembly deck")
+                return found
+            }
+        }
+    }
+    let temp = std.test.TempDir.new_in(cache,"compile-")?
+    let dir = temp.path()
+    defer { temp.close_quiet() }
+    j.compile(dir,files,sdk,name,key)?
+}
+
+fn Job.compiled(j: Job) -> Module needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if is_presentation(j.deck)? {
+        if !j.proposal.is_empty() { fail problem("Presentations are read-only. Open the source deck for live edits.") }
+        return read_presentation(j.deck)?
+    }
+    let cache = j.cache()
+    std.sys.Fs.make_dir_all(cache)?
+    std.sys.Fs.with_lock("$cache/.lock",.Exclusive) { j.module()? }?
+}
+
+fn Job.build(j: Job) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {
+    let m = j.compiled()?
+    let model = if m.packaged {
+        if m.models.is_empty() { "" } else { "${j.deck}/models.sgm" }
+    } else { modelpack.bake(j.deck,"${j.shared()}/models")? }
+    std.sys.Fs.write("${j.out}.models",std.bytes.of_str(model))?
+    let layout = layout_of(m.header)?
+    std.sys.Fs.write("${j.out}.layout",std.bytes.of_str(layout.state_fields(layout.state).encode()))?
+    std.sys.Fs.write(j.out,m.binary)?
+    m.header
+}

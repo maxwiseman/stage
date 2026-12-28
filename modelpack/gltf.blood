@@ -1,0 +1,149 @@
+/// Read the embedded GLB 2.0 subset understood by Stage. Validate every
+/// offset before indexing. Accessors point into the original binary chunk.
+namespace modelpack
+
+pub struct Invalid { pub message: str }
+
+pub fn word(data: [u8], i: u64) -> u32 {
+    data[i].to_u32() | (data[i+1].to_u32() << 8) |
+        (data[i+2].to_u32() << 16) | (data[i+3].to_u32() << 24)
+}
+
+fn number(v: std.json.Value, fallback: f64) -> f64 {
+    if v.as_f64() is .Some(n) { n } else { fallback }
+}
+
+fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+fn text(v: std.json.Value, key: str) -> str {
+    if field(v,key).as_str() is .Some(s) { s } else { "" }
+}
+
+fn prop(v: std.json.Value, key: str, fallback: f64) -> f64 {
+    number(field(v,key), fallback)
+}
+
+fn index(v: std.json.Value, key: str) -> u64 fails { Invalid } {
+    if field(v,key).as_u64() is .Some(i) { return i }
+    fail Invalid { message: "Missing or invalid $key" }
+}
+
+fn option(v: std.json.Value, key: str, fallback: u64) -> u64 fails { Invalid } {
+    if v.get_view(key) is .None { return fallback }
+    index(v,key)?
+}
+
+fn item(v: std.json.Value, key: str, i: u64) -> std.json.Value fails { Invalid } {
+    if v.get_view(key) is .Some(items) {
+        if i < items.len() { return items.at(i) ?? .Null }
+    }
+    fail Invalid { message: "Missing $key entry $i" }
+}
+
+@derive(Copy)
+struct Region { start: u64, size: u64, stride: u64 }
+
+fn buffer_region(doc: std.json.Value, bytes: u64, id: u64) -> Region fails { Invalid } {
+    let v = item(doc,"bufferViews",id)?
+    let start = option(v,"byteOffset",0)?
+    let size = index(v,"byteLength")?
+    if index(v,"buffer")? != 0 || start > bytes || size > bytes-start {
+        fail Invalid { message: "Missing buffer" }
+    }
+    Region { start, size, stride: option(v,"byteStride",0)? }
+}
+
+@derive(Copy)
+struct Accessor {
+    start: u64 = 0, stride: u64 = 0, count: u64 = 0, width: u64 = 0
+    kind: u64 = 0, size: u64 = 0, scale: f64 = 1.0
+}
+
+fn accessor(doc: std.json.Value, bytes: u64, i: u64, width: u64) -> Accessor fails { Invalid } {
+    let a = item(doc,"accessors",i)?
+    let size: u64 = match text(a,"type") {
+        "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, _ => 0
+    }
+    if (size != width && !(width == 4 && size == 3)) || a.get_view("sparse") is .Some(_) {
+        fail Invalid { message: "Invalid accessor" }
+    }
+    let kind = index(a,"componentType")?
+    let unit: u64 = match kind {
+        5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4
+        _ => fail Invalid { message: "Unknown vertex format" }
+    }
+    let src = buffer_region(doc,bytes,index(a,"bufferView")?)?
+    let row = unit*size
+    let start = option(a,"byteOffset",0)?
+    let count = index(a,"count")?
+    let stride = if src.stride == 0 { row } else { src.stride }
+    if count == 0 || count > 16777216 || stride < row || start > src.size ||
+        row > src.size-start || count-1 > (src.size-start-row)/stride {
+        fail Invalid { message: "Invalid vertex range" }
+    }
+    let scale: f64 = 1.0
+    if field(a,"normalized").as_bool() is .Some(true) && kind != 5126 {
+        scale = 1.0 / (match kind {
+            5120 => 127.0, 5121 => 255.0, 5122 => 32767.0, 5123 => 65535.0, _ => 4294967295.0
+        })
+    }
+    if width == 1 && (scale != 1.0 || (kind != 5121 && kind != 5123 && kind != 5125)) {
+        fail Invalid { message: "Invalid triangle index type" }
+    }
+    Accessor { start: src.start+start, stride, count, width: unit, kind, size, scale }
+}
+
+fn Accessor.read(a: Accessor, data: [u8], i: u64, k: u64) -> f64 {
+    let at = a.start + i*a.stride + k*a.width
+    if a.kind == 5126 { return std.f32.from_bits(word(data,at)).to_f64() }
+    if a.kind == 5125 { return word(data,at).to_f64()*a.scale }
+    let n = data[at].to_f64()
+    if a.width == 2 { n += data[at+1].to_f64()*256.0 }
+    if a.kind == 5120 && n >= 128.0 { n -= 256.0 }
+    if a.kind == 5122 && n >= 32768.0 { n -= 65536.0 }
+    n*a.scale
+}
+
+fn attribute(doc: std.json.Value, data: [u8], attrs: std.json.Value, name: str, width: u64, count: u64) -> Accessor fails { Invalid } {
+    let a = accessor(doc,data.len(),index(attrs,name)?,width)?
+    if a.count != count { fail Invalid { message: "Incomplete vertex attributes" } }
+    a
+}
+
+fn component(v: std.json.Value, i: u64, fallback: f64) -> f64 {
+    number(v.at(i) ?? .Null, fallback)
+}
+
+fn transform(node: std.json.Value) -> [f64;12] {
+    let m = field(node,"matrix")
+    if m.len() == 16 {
+        let a: [f64;12] = [0.0;12]
+        for i in 0..12 { a[i] = component(m,i+i/3,0.0) }
+        return a
+    }
+    let r = field(node,"rotation")
+    let x = component(r,0,0.0)
+    let y = component(r,1,0.0)
+    let z = component(r,2,0.0)
+    let w = component(r,3,1.0)
+    let s = field(node,"scale")
+    let a = component(s,0,1.0)
+    let b = component(s,1,1.0)
+    let c = component(s,2,1.0)
+    let t = field(node,"translation")
+    [a*(1.0-2.0*y*y-2.0*z*z), a*2.0*(x*y+z*w), a*2.0*(x*z-y*w),
+     b*2.0*(x*y-z*w), b*(1.0-2.0*x*x-2.0*z*z), b*2.0*(y*z+x*w),
+     c*2.0*(x*z+y*w), c*2.0*(y*z-x*w), c*(1.0-2.0*x*x-2.0*y*y),
+     component(t,0,0.0), component(t,1,0.0), component(t,2,0.0)]
+}
+
+pub fn compose(a: [f64;12], b: [f64;12]) -> [f64;12] {
+    let out: [f64;12] = [0.0;12]
+    for j in 0..4 {
+        for i in 0..3 {
+            for k in 0..3 { out[j*3+i] += a[k*3+i]*b[j*3+k] }
+            if j == 3 { out[j*3+i] += a[9+i] }
+        }
+    }
+    out
+}

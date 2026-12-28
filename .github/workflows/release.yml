@@ -2,14 +2,59 @@ name: Release Stage
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag for the selected commit (e.g. v1.2.3)
+        type: string
+        required: true
+      publish:
+        description: Publish after all platforms pass (otherwise keep the draft)
+        type: boolean
+        default: false
   push:
     tags: ['v[0-9]*']
+
+concurrency:
+  group: stage-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
 
 jobs:
+  draft:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.release.outputs.id }}
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Test release safeguards
+        run: python3 -m unittest discover -s .github
+      - name: Create or resume a draft for this commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/release.py prepare
+
   package:
+    needs: draft
+    outputs:
+      app: ${{ steps.upload.outputs.app }}
+      macos: ${{ steps.upload.outputs.macos }}
+      linux: ${{ steps.upload.outputs.linux }}
+      windows: ${{ steps.upload.outputs.windows }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +76,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.draft.outputs.commit }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -57,26 +103,46 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y lld clang rsync pkg-config libgtk-3-dev libepoxy-dev zlib1g-dev \
+          sudo apt-get install -y lld clang rsync pkg-config libgtk-3-dev libepoxy-dev libjavascriptcoregtk-4.1-dev zlib1g-dev \
             libvulkan1 mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri libgles2 \
             fonts-dejavu-core fonts-liberation imagemagick xvfb xauth xdotool
       - name: Install WebAssembly linker
         if: runner.os == 'macOS'
         run: command -v wasm-ld || brew install lld
-      - name: Install browser CLI packager
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         if: runner.os == 'Windows'
-        run: python -m pip install pyinstaller==6.22.3
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare the native Windows renderer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          vcpkg install zlib:x64-windows-static-md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "STAGE_ZLIB=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
+      - name: Check the SDK, generated bindings and native/WebAssembly parity
+        if: runner.os == 'macOS'
+        run: |
+          blood --no-color pkg fetch
+          blood check
+          blood test
+          ./tools/portability/check.sh
       - name: Build release
         run: |
           blood --version
           wasm-ld --version
           bash tools/package.sh "${{ matrix.platform }}"
+      - name: Build the standalone Mac app
+        if: runner.os == 'macOS'
+        run: python tools/macos/package.py --blood "$RUNNER_TEMP/blood"
       - name: Test the extracted archive
         run: |
           mkdir smoke
           case "$RUNNER_OS" in
             Windows)
               python -m zipfile -e .stage/dist/*.zip smoke
+              python tools/windows/check.py smoke
               cli=./stage.exe ;;
             Linux)
               tar -xzf .stage/dist/*.tar.gz -C smoke
@@ -85,38 +151,40 @@ jobs:
               python3 tools/check-linux.py --stage smoke/stage-linux-x86_64/stage ;;
             macOS)
               tar -xzf .stage/dist/*.tar.gz -C smoke
+              ditto -x -k .stage/dist/stage-macos-arm64.zip "smoke/Applications Test"
+              python tools/macos/check_app.py "smoke/Applications Test/Stage.app"
               cli=./stage-macos-arm64/stage
               smoke/stage-macos-arm64/stage check decks/inertia
-              python -c 'import ctypes; ctypes.CDLL("smoke/stage-macos-arm64/libexec/engine.dylib").stage_simulate; ctypes.CDLL("smoke/stage-macos-arm64/libexec/renderer.dylib").stage_scene_draw' ;;
+              python -c 'import ctypes; engine = ctypes.CDLL("smoke/stage-macos-arm64/libexec/engine.dylib"); engine.stage_canvas; engine.stage_simulate; ctypes.CDLL("smoke/stage-macos-arm64/libexec/renderer.dylib").stage_scene_draw' ;;
           esac
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            python tools/check-presentations.py --stage "smoke/$cli"
+          fi
           cd smoke
           "$cli" export ../decks/inertia --web --out export
           node ../tools/check-web.mjs export
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: stage-${{ matrix.platform }}
-          path: .stage/dist/stage-${{ matrix.platform }}.*
-          if-no-files-found: error
-          compression-level: 0
+      - name: Upload verified archives directly to the draft
+        id: upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+        run: python .github/release.py upload "${{ matrix.platform }}"
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: package
+    needs: [draft, package]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          pattern: stage-*
-          merge-multiple: true
-          path: dist
-      - name: Publish verified archives
+          ref: ${{ needs.draft.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Verify all uploads, attach SHA256SUMS and finalize the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          files=(stage-macos-arm64.tar.gz stage-linux-x86_64.tar.gz stage-windows-x86_64.zip)
-          sha256sum "${files[@]}" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes "${files[@]}" SHA256SUMS
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+          BUILD_HASHES: ${{ toJSON(needs.package.outputs) }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+        run: python3 .github/release.py finish

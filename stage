@@ -3,39 +3,60 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export STAGE_ROOT="$here"
+shell_only=true
 case "${1:-}" in
-    run|start|inspect|replay|validate)
-        mkdir -p "$here/.stage"
-        if [ -x "$here/libexec/stage" ]; then (cd "$here" && blood --no-color pkg fetch >&2); fi
-        exec python3 "$here/tools/rehearsal" "$@" ;;
-    web|export) exec python3 "$here/tools/web.py" "$@" ;;
-    present|shot)
-        export STAGE_DECK_GPU="${2:-}/gpu"
-        if [ -x "$here/libexec/stage" ]; then
-            export STAGE_GPU_DIR="$here/libexec"
-        else
-            export STAGE_GPU_DIR="$here/.stage/gpu"
-            python3 "$here/tools/gpu/build.py" native
-        fi ;;
+    new|build) worker=true; shell_only=false ;;
+    web|export) browser=true; shell_only=false ;;
+    run|start|inspect|replay|validate) rehearsal=true; shell_only=false ;;
+    present|shot) export STAGE_DECK_GPU="${2:-}/gpu"; shell_only=false ;;
+    check) shell_only=false ;;
 esac
+compiled=false
+if [ -f "${2:-}/manifest.json" ] && [ ! -f "${2:-}/package.blood" ]; then compiled=true; fi
+
 if [ -x "$here/libexec/stage" ]; then
+    bin="$here/libexec"
+    export STAGE_GPU_DIR="$bin"
+    if [ "$shell_only" = false ] && [ "$1" != new ] && [ "$compiled" = false ]; then (cd "$here" && blood --no-color pkg fetch >&2); fi
+elif [ "$compiled" = true ] && ! command -v blood >/dev/null && [ -x "$here/.stage/stage-build" ]; then
+    # A built checkout can also play a saved presentation offline.
+    bin="$here/.stage"
+    export STAGE_GPU_DIR="$bin/gpu"
+else
+    # Isolate the player and worker from unfinished decks in the main workspace.
+    bin="$here/.stage"
+    export STAGE_GPU_DIR="$bin/gpu"
+    work="$bin/.host"
+    mkdir -p "$work"
+    rsync -ac --delete --exclude .blood --exclude /host/windows "$here/host" "$here/sdk" "$here/author" "$here/modelpack" "$here/package.lock" "$work/"
+    printf 'Workspace { members: ["sdk", "host", "author", "modelpack"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
+    (
+        cd "$work"
+        if ! cmp -s package.lock fetched.lock; then
+            blood --no-color pkg fetch >&2
+            cp package.lock fetched.lock
+        fi
+        build_stage_tool() {
+            blood --no-color build "$1" -o "$bin/$2" >"$bin/$2.log" 2>&1 || { cat "$bin/$2.log" >&2; exit 1; }
+            # JavaScriptCore needs JIT to run large 3D decks at presentation speed.
+            if [ "$(uname)" = Darwin ] && ! codesign -d --entitlements - "$bin/$2" 2>/dev/null | grep -q 'allow-jit'; then
+                codesign --force --sign - --timestamp=none --entitlements "$here/tools/macos/Stage.entitlements" "$bin/$2" 2>>"$bin/$2.log" || { cat "$bin/$2.log" >&2; exit 1; }
+            fi
+        }
+        if [ "$shell_only" = false ]; then build_stage_tool author.main stage-build; fi
+        if [ "${browser:-false}" = true ]; then
+            mkdir -p "$bin/gpu" "$bin/.web-engine"
+            rsync -ac --delete --exclude .blood --include '*.blood' --exclude '*' "$here/engine/" "$bin/.web-engine/"
+            cd "$bin/.web-engine"
+            blood --no-color build stage_engine --emit cdylib --target wasm32-unknown-unknown -o "$bin/gpu/engine.wasm" >&2
+        elif [ "${rehearsal:-false}" = false ] && [ "${worker:-false}" = false ]; then build_stage_tool host.main stage
+        fi
+    )
     case "${1:-}" in
-        check|present|shot) (cd "$here" && blood --no-color pkg fetch >&2) ;;
+        present|shot) python3 "$here/tools/gpu/build.py" native ;;
+        run|start|inspect|replay|validate) python3 "$here/tools/gpu/build.py" engine >&2 ;;
     esac
-    exec "$here/libexec/stage" "$@"
 fi
-# Blood loads every workspace member before building host.main. Keep unfinished
-# decks out of the player build. The player builds the selected deck separately.
-work="$here/.stage/.host"
-mkdir -p "$work"
-rsync -ac --delete --exclude .blood "$here/host" "$here/sdk" "$here/package.lock" "$work/"
-printf 'Workspace { members: ["sdk", "host"], toolchain: "0.0.22" }\n' > "$work/workspace.blood"
-(
-    cd "$work"
-    if ! cmp -s package.lock fetched.lock; then
-        blood --no-color pkg fetch >&2
-        cp package.lock fetched.lock
-    fi
-    blood --no-color build host.main -o "$here/.stage/stage" >"$here/.stage/app.log" 2>&1 || { cat "$here/.stage/app.log" >&2; exit 1; }
-)
-exec "$here/.stage/stage" "$@"
+if [ "${browser:-false}" = true ] || [ "${worker:-false}" = true ]; then exec "$bin/stage-build" "$@"; fi
+if [ "${rehearsal:-false}" = true ]; then exec "$bin/stage-build" --rehearse "$@"; fi
+exec "$bin/stage" "$@"

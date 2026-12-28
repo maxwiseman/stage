@@ -1,8 +1,9 @@
-// Shared ABI with sdk/input.blood and host/native/stage.h. Addresses are
-// stable but every call into Blood can grow memory and invalidate JS views.
-export const INPUT = 5392,
-  WORDS = 6 << 20,
-  TEXT = 1 << 20;
+import {
+  ABI, INPUT, OUTPUT, MAX_WORDS, MAX_TEXT, MAX_STATE, LAYOUT_PASSES,
+  MAX_BODIES, MOTION_WORDS, MAX_CTL, CTL_WORDS, MAX_MEASURE, MEASURE_WORDS,
+  MAX_MESH, OP, Input, Out, Ctl, Measure, MIN_WORDS,
+} from "./wire.js";
+
 const decoder = new TextDecoder();
 export function accepts(before, after) {
   return (
@@ -10,11 +11,10 @@ export function accepts(before, after) {
     JSON.stringify(before) === JSON.stringify(after.slice(0, before.length))
   );
 }
+
 export class Deck {
-  // Physics commands (60 body, 61 simulation, 62 rail) pass through to
-  // engine.simulate unchanged. BODY has a variable-length payload for
-  // tethers and rail contacts. Each returned motion is still 11 floats.
   constructor(instance, manifest) {
+    if (manifest.abi !== ABI) throw Error("Incompatible Stage deck. Re-export with this player.");
     this.manifest = manifest;
     const e = (this.e = instance.exports);
     e.__wasm_call_ctors?.();
@@ -24,22 +24,29 @@ export class Deck {
       return p;
     }
     this.size = Number(e.deck_size());
+    if (!Number.isSafeInteger(this.size) || this.size <= 0 || this.size > MAX_STATE)
+      throw Error("Invalid deck state size");
     this.state = alloc(this.size);
-    // Outside Wasm so a memory growth during layout can't detach the backup.
-    this.saved = new Uint8Array(this.size);
+    // Only a committed frame replaces the view's state. Each measurement
+    // trial starts with the same bytes, even across a Wasm memory growth.
+    this.committed = new Uint8Array(this.size);
     this.input = alloc(INPUT);
-    this.w = alloc(WORDS * 4);
-    this.b = alloc(TEXT);
-    this.out = alloc(8);
+    this.w = alloc(MAX_WORDS * 4);
+    this.b = alloc(MAX_TEXT);
+    this.out = alloc(OUTPUT);
     this.time = 0;
     this.measures = new Map();
     this.meshes = new Set();
-    this.bodies = new Float32Array(32 * 11);
+    this.bodies = new Float32Array(MAX_BODIES * MOTION_WORDS);
     this.count = 0;
     e.deck_init(this.state);
+    this.committed.set(this.memory());
+  }
+  memory() {
+    return new Uint8Array(this.e.memory.buffer, this.state, this.size);
   }
   bytes() {
-    return new Uint8Array(this.e.memory.buffer, this.state, this.size);
+    return this.committed;
   }
   adopt(old) {
     if (!accepts(old.manifest.layout, this.manifest.layout)) return false;
@@ -50,118 +57,103 @@ export class Deck {
     this.count = old.count;
     return true;
   }
-  frame(dt, input, measure, canvasOnly = false) {
+  writeInput(dt, input, attempt) {
     const { e, input: i } = this;
-    const saved = this.saved;
-    saved.set(this.bytes());
-    try {
-      let result;
-      for (let pass = 0; pass < 4; pass++) {
-        if (pass) this.bytes().set(saved);
-        const u = new Uint32Array(e.memory.buffer, i, INPUT / 4),
-          f = new Float32Array(e.memory.buffer, i, INPUT / 4);
-        u.fill(0);
-        f.set([
-          this.time + dt,
-          dt,
-          1920,
-          1080,
-          input.ptr[0],
-          input.ptr[1],
-          input.wheel,
-          1,
-        ]);
-        u[8] = input.ptr[2];
-        u[9] = input.ptr[3];
-        u[10] = input.ptr[4];
-        u.set(
-          [input.keys, input.hits, input.held, input.letters, input.go || 0],
-          11,
-        );
-        u[16] = input.preview ? 1 : 0;
-        for (const [id, val] of input.events) {
-          if (u[17] >= 24) break;
-          const j = 20 + u[17]++ * 3;
-          u[j] = id;
-          f[j + 1] = val;
-          u[j + 2] = 1;
+    const u = new Uint32Array(e.memory.buffer, i, INPUT / 4),
+      f = new Float32Array(e.memory.buffer, i, INPUT / 4);
+    u.fill(0);
+    f[Input.t] = this.time + dt;
+    f[Input.dt] = dt;
+    f[Input.w] = 1920;
+    f[Input.h] = 1080;
+    f[Input.scale] = 1;
+    f[Input.px] = input.ptr[0];
+    f[Input.py] = input.ptr[1];
+    f[Input.wheel] = input.wheel ?? 0;
+    u[Input.down] = input.ptr[2];
+    u[Input.pressed] = input.ptr[3];
+    u[Input.released] = input.ptr[4];
+    u[Input.keys] = input.keys;
+    u[Input.hits] = input.hits;
+    u[Input.letters] = input.held;
+    u[Input.letter_hits] = input.letters;
+    u[Input.go] = input.go;
+    u[Input.mode] = input.preview ? 1 : 0;
+    u[Input.attempt] = attempt;
+    for (const [id, val] of input.events) {
+      if (u[Input.n_ctl] >= MAX_CTL) break;
+      const j = Input.ctl + u[Input.n_ctl]++ * CTL_WORDS;
+      u[j + Ctl.id] = id;
+      f[j + Ctl.value] = val;
+      u[j + Ctl.event] = 1;
+    }
+    for (const id of this.meshes) {
+      if (u[Input.n_mesh] === MAX_MESH) break;
+      u[Input.mesh + u[Input.n_mesh]++] = id;
+    }
+    for (const [id, [w, h]] of this.measures) {
+      const j = Input.measure + u[Input.n_measure]++ * MEASURE_WORDS;
+      u[j + Measure.id] = id;
+      f[j + Measure.w] = w;
+      f[j + Measure.h] = h;
+    }
+    if (!input.preview) {
+      u[Input.physics] = 1;
+      u[Input.n_body] = this.count;
+      f.set(this.bodies.subarray(0, this.count * MOTION_WORDS), Input.bodies);
+    }
+  }
+  frame(dt, input, measure, canvasOnly = false) {
+    const { e } = this;
+    for (let pass = 0; pass < LAYOUT_PASSES; pass++) {
+      this.memory().set(this.committed);
+      this.writeInput(dt, input, pass);
+      new Uint8Array(e.memory.buffer, this.out, OUTPUT).fill(0);
+      e.deck_frame(this.state, this.input, this.w, MAX_WORDS, this.b, MAX_TEXT, this.out);
+      const out = new Uint32Array(e.memory.buffer, this.out, OUTPUT / 4);
+      const nw = out[Out.words], nb = out[Out.text];
+      if (!nw || nw > MAX_WORDS || nb > MAX_TEXT ||
+          out[Out.physics_start] > out[Out.physics_end] || out[Out.physics_end] > nw)
+        throw Error("Invalid Stage frame");
+      const words = new Float32Array(e.memory.buffer, this.w, nw),
+        text = new Uint8Array(e.memory.buffer, this.b, nb);
+      const str = (a, j) => decoder.decode(text.subarray(a[j], a[j] + a[j + 1]));
+      const physics = words.subarray(out[Out.physics_start], out[Out.physics_end]);
+      const ops = [];
+      const result = {
+        words, text, str, ops, physics, index: 0, total: 1,
+        simulate: !!out[Out.simulate],
+        hasScene: !!out[Out.scene],
+      };
+      for (let j = 0; j < nw;) {
+        const op = words[j], n = words[j + 1];
+        if (!(MIN_WORDS[op] >= 0) || !Number.isInteger(n) || n < MIN_WORDS[op] || j + 2 + n > nw)
+          throw Error("Malformed drawing command");
+        const start = j;
+        j += 2 + n;
+        // The scene planner and solver read these directly from the stream.
+        if (canvasOnly && (op === OP.MESH || op === OP.LIGHT ||
+            (op >= OP.SCENE_END && op <= OP.PROCEDURAL) ||
+            (op >= OP.BODY && op <= OP.RAIL))) continue;
+        const a = words.subarray(start + 2, j);
+        if (op === OP.META) {
+          result.index = a[0];
+          result.total = a[1];
+          result.key = str(a, 9);
+          result.id = a[2];
+          result.title = str(a, 3);
         }
-        for (const id of this.meshes) {
-          if (u[18] === 256) break;
-          u[92 + u[18]++] = id;
+        if (op === OP.MEASURE && !this.measures.has(a[0])) {
+          if (this.measures.size === MAX_MEASURE) this.measures.clear();
+          this.measures.set(a[0], measure(a, str));
         }
-        for (const [id, wh] of this.measures) {
-          const j = 348 + u[19]++ * 3;
-          u[j] = id;
-          f.set(wh, j + 1);
-        }
-        u[994] = input.preview ? 0 : 1;
-        u[995] = this.count;
-        if (this.count) f.set(this.bodies.subarray(0, this.count * 11), 996);
-        new Uint32Array(e.memory.buffer, this.out, 2).fill(0);
-        e.deck_frame(this.state, i, this.w, WORDS, this.b, TEXT, this.out);
-        const [nw, nb] = new Uint32Array(e.memory.buffer, this.out, 2);
-        if (!nw || nw > WORDS || nb > TEXT)
-          throw Error("Empty or oversized frame");
-        const words = new Float32Array(e.memory.buffer, this.w, nw),
-          text = new Uint8Array(e.memory.buffer, this.b, nb);
-        const str = (a, j) =>
-          decoder.decode(text.subarray(a[j], a[j] + a[j + 1]));
-        const ops = [];
-        let retry = false,
-          firstPhysics = nw,
-          endPhysics = nw;
-        result = {
-          words, text, str, ops,
-          index: 0, total: 1,
-          hasScene: false, needsEngine: false,
-        };
-        for (let j = 0; j < nw;) {
-          const op = words[j],
-            n = words[j + 1];
-          if (!Number.isInteger(n) || n < 0 || j + 2 + n > nw)
-            throw Error("Malformed drawing command");
-          const start = j;
-          j += 2 + n;
-          if (op === 30) result.hasScene = true;
-          if (op === 60 || (op >= 30 && op < 39)) result.needsEngine = true;
-          const physics = op >= 60 && op <= 62;
-          if (physics) {
-            firstPhysics = Math.min(start, firstPhysics);
-            endPhysics = j;
-          }
-          // Stage reads the raw stream. During playback avoid creating a
-          // typed array and tuple for every model, mesh instance and light.
-          // Validation and inspection still receive every command.
-          if (
-            canvasOnly &&
-            (op === 31 || op === 32 || (op >= 36 && op <= 39) || physics)
-          ) continue;
-          const a = words.subarray(start + 2, j);
-          if (op === 1) {
-            result.index = a[0];
-            result.total = a[1];
-            result.key = str(a, 9);
-            result.id = a[2];
-            result.title = str(a, 3);
-          }
-          if (op === 2 && !this.measures.has(a[0])) {
-            if (this.measures.size === 128) this.measures.clear();
-            this.measures.set(a[0], measure(a, str));
-            retry = true;
-          }
-          ops.push([op, a]);
-        }
-        // Bound the second Wasm transfer to the simulation commands, even
-        // when graphics are interleaved between independent worlds.
-        result.physics = words.subarray(firstPhysics, endPhysics);
-        if (!retry) break;
+        ops.push([op, a]);
       }
+      if (out[Out.retry]) continue;
+      this.committed.set(this.memory());
       this.time += dt;
       return result;
-    } catch (error) {
-      this.bytes().set(saved);
-      throw error;
     }
+    throw Error("Stage layout did not settle");
   }
 }

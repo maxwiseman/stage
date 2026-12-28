@@ -113,8 +113,7 @@ pub fn Gfx.finish(g: Gfx, mut words: [f32], mut text: [u8], mut out: Out) {
     for i in 0..n { words[i] = g.words[i] }
     let b = g.bytes.view_of()
     for i in 0..m { text[i] = b[i] }
-    out.words = n.to_u32()
-    out.text = m.to_u32()
+    out = frame_plan(g.in, g.words, m)
 }
 pub fn Gfx.words_view(g: Gfx) -> [f32] { g.words.view_of() }
 pub fn Gfx.text_view(g: Gfx) -> [u8] { g.bytes.view_of() }

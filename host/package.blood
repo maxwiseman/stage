@@ -6,15 +6,15 @@ Package {
     ffi: Ffi {
         symbols: ["sg_*"]
         linux: Link {
-            c_sources: ["linux/host.c", "linux/process.c", "linux/agent.c"]
+            c_sources: ["runtime/view.c", "linux/host.c", "linux/process.c", "linux/agent.c"]
             c_flags: ["-std=gnu11", "-O2"]
             libs: ["dl"]
         }
         macos: Link {
-            c_sources: ["native/host.m", "native/render.m", "native/glyphs.m", "native/agent.m"]
+            c_sources: ["native/host.m", "native/render.m", "native/glyphs.m", "native/agent.m", "runtime/view.c", "native/desktop.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc", "-std=gnu23", "-O2"]
-            frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "Foundation", "CoreGraphics"]
+            frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "Foundation", "CoreGraphics", "UniformTypeIdentifiers"]
         }
     }
 }

@@ -33,12 +33,13 @@ export async function player(folder) {
   const input = { ptr: [0, 0, 0, 0, 0], events: new Map() };
   function advance(deck, hits, dt) {
     const result = deck.frame(dt, { ...input, hits }, (a) => [100, a[1]]);
+    engine.canvasPlan(result.words);
     input.events.clear();
     for (const [op, a] of result.ops)
       if (op === 33) {
         deck.meshes.add(a[0]);
       }
-    deck.count = engine.simulate(dt, result.physics, deck.bodies);
+    if (result.simulate) deck.count = engine.simulate(dt, result.physics, deck.bodies);
     return result;
   }
   return { manifest, accepts, make, input, advance, base, bytes };

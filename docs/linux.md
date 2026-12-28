@@ -4,19 +4,19 @@
 
 ## Set up
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) on your PATH. These package names are for Ubuntu 24.04.
+To play compiled `.stage` folders with the extracted archive, install the runtime libraries. These names are for Ubuntu 24.04. JavaScriptCore runs the deck’s WebAssembly in process.
 
 ```sh
-sudo apt install clang rsync git python3 libgtk-3-0t64 libepoxy0 fonts-dejavu-core fonts-liberation \
+sudo apt install libjavascriptcoregtk-4.1-0 libgtk-3-0t64 libepoxy0 fonts-dejavu-core fonts-liberation \
   libvulkan1 mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
 ```
 
 Keep the extracted `stage-linux-x86_64` folder together. Run `./stage-linux-x86_64/stage` in place of `./stage` in the examples. Downloaded releases include the engine, host, SDK, shaders and wgpu-native. Stage needs write access to its folder for deck builds.
 
-For a **source checkout**, also install the build dependencies. The first `shot` or `present` fetches and verifies a pinned wgpu-native archive, then builds the engine and GTK adapter. `check` can compile decks without the renderer. Browser builds need `wasm-ld` from the `lld` package.
+For editable decks install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), `git`, `clang` and `lld` for `wasm-ld`. For a **source checkout**, also install the build dependencies. The first `shot` or `present` fetches and verifies a pinned wgpu-native archive, then builds the engine and GTK adapter. `check` can compile decks without the renderer.
 
 ```sh
-sudo apt install curl pkg-config libgtk-3-dev libepoxy-dev zlib1g-dev lld
+sudo apt install clang rsync git python3 curl pkg-config libgtk-3-dev libepoxy-dev libjavascriptcoregtk-4.1-dev zlib1g-dev lld
 ./stage check decks/inertia
 ```
 
@@ -51,6 +51,7 @@ The Linux tests need ImageMagick for pixel checks. The window test also uses Xvf
 ```sh
 sudo apt install imagemagick xvfb xauth xdotool
 python3 tools/check-linux.py
+python3 tools/check-presentations.py
 ./tools/check-renderer.sh
 ```
 

@@ -8,6 +8,7 @@
 #include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #else
 #include <time.h>
@@ -56,6 +57,7 @@ struct StageGPU {
     WGPUQueue queue;
     WGPUShaderModule shader;
     WGPUBuffer uniform;
+    WGPUBuffer readback;
     WGPUSampler sampler, repeat, ground, comparison;
     WGPUSampler filters[9];
     WGPUBuffer storage[SLOTS];
@@ -130,6 +132,7 @@ void stage_gpu_free(StageGPU *g) {
     }
     for (int i = 0; i < 2; i++) if (g->shrink[i]) wgpuRenderPipelineRelease(g->shrink[i]);
     if (g->uniform) wgpuBufferRelease(g->uniform);
+    if (g->readback) wgpuBufferRelease(g->readback);
     if (g->sampler) wgpuSamplerRelease(g->sampler);
     if (g->repeat) wgpuSamplerRelease(g->repeat);
     for (unsigned i=2; i<=8; i*=2)
@@ -682,4 +685,58 @@ bool stage_gpu_load(StageGPU *g, const void *data, size_t size) {
 
 WGPUTexture stage_gpu_probe(StageGPU *g, unsigned w, unsigned h, float value) {
     return render(g,0,w,h,1,1,&value,1);
+}
+
+static void readback_ready(WGPUMapAsyncStatus status, WGPUStringView message, void *result, void *unused) {
+    *(bool *)result = status == WGPUMapAsyncStatus_Success;
+}
+
+// Win2D and Cairo both accept tightly packed BGRA8. The GPU copy needs
+// 256-byte rows even when the destination is an odd-sized thumbnail.
+bool stage_gpu_readback(StageGPU *gpu, WGPUTexture texture, unsigned w, unsigned h, uint8_t *out, size_t length) {
+    if (!gpu || !texture || !out || !w || !h || w > 8192 || h > 8192 || length < (size_t)w * h * 4 ||
+        wgpuTextureGetWidth(texture) != w || wgpuTextureGetHeight(texture) != h) return false;
+    WGPUDevice device = stage_gpu_device(gpu);
+    unsigned stride = (w * 4 + 255) & ~255u;
+    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    desc.size = (uint64_t)stride * h;
+    // These compositors draw one view at a time. Keep the largest staging
+    // allocation for the next frame, even when a thumbnail draws between them.
+    if (!gpu->readback || wgpuBufferGetSize(gpu->readback) < desc.size) {
+        if (gpu->readback) wgpuBufferRelease(gpu->readback);
+        gpu->readback = wgpuDeviceCreateBuffer(device, &desc);
+    }
+    WGPUBuffer buf = gpu->readback;
+    if (!buf) return false;
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(device, NULL);
+    if (!enc) return false;
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = texture;
+    WGPUTexelCopyBufferInfo dest = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dest.buffer = buf;
+    dest.layout.bytesPerRow = stride;
+    wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dest, &(WGPUExtent3D){w,h,1});
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+    wgpuCommandEncoderRelease(enc);
+    if (!cmd) return false;
+    wgpuQueueSubmit(stage_gpu_queue(gpu), 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    bool ok = false;
+    wgpuBufferMapAsync(buf, WGPUMapMode_Read, 0, desc.size, (WGPUBufferMapCallbackInfo){
+        .mode = WGPUCallbackMode_AllowSpontaneous, .callback = readback_ready, .userdata1 = &ok});
+    wgpuDevicePoll(device, true, NULL);
+    if (ok) {
+        const uint8_t *data = wgpuBufferGetConstMappedRange(buf, 0, desc.size);
+        if (data) {
+            if (stride == w * 4) memcpy(out, data, (size_t)stride * h);
+            else for (unsigned y = 0; y < h; y++) memcpy(out + y * w * 4, data + y * stride, w * 4);
+        } else ok = false;
+        wgpuBufferUnmap(buf);
+    }
+    if (!ok) {
+        wgpuBufferRelease(buf);
+        gpu->readback = NULL;
+    }
+    return ok;
 }
