@@ -359,7 +359,10 @@ internal sealed partial class Presenter : Window
         if (smoke != null)
         {
             File.WriteAllText(smoke + ".error", error.ToString());
-            DispatcherQueue.TryEnqueue(Close);
+            // A window that failed during construction may still own a
+            // dispatcher reference, even after the presenter closes.
+            Environment.ExitCode = 1;
+            DispatcherQueue.TryEnqueue(() => Application.Current.Exit());
         }
     }
 

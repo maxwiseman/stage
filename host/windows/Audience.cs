@@ -35,9 +35,16 @@ internal sealed partial class Audience : Window
         Content = root;
         AppWindow.Resize(new SizeInt32(1280, 760));
         var current = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Primary);
-        var other = DisplayArea.FindAll().FirstOrDefault(area => area.DisplayId.Value != current.DisplayId.Value);
-        if (other != null)
-            AppWindow.MoveAndResize(other.WorkArea);
+        // FindAll returns a WinRT vector view. Some displays expose indexed
+        // access but not the separate IIterable interface requested by LINQ.
+        var displays = DisplayArea.FindAll();
+        for (int i = 0; i < displays.Count; i++)
+        {
+            var display = displays[i];
+            if (display.DisplayId.Value == current.DisplayId.Value) continue;
+            AppWindow.MoveAndResize(display.WorkArea);
+            break;
+        }
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) => Keyboard(e, true)), true);
         root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, e) => Keyboard(e, false)), true);
         surface.Loaded += (_, _) => surface.Focus(FocusState.Programmatic);
