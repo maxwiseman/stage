@@ -62,7 +62,11 @@ def test(bundle, temp, gpu):
     starter = temp / "Starter.stage"
     inertia = temp / "Moving deck.stage"
     controls = temp / "Controls.stage"
-    for deck, output in [(source, starter), (ROOT / "decks/inertia", inertia), (ROOT / "tools/controls", controls)]:
+    # Exercise both a procedural shader and one sampling a rendered layer.
+    forge = temp / "Calculus Forge.stage"
+    moths = temp / "Moths.stage"
+    for deck, output in [(source, starter), (ROOT / "decks/inertia", inertia), (ROOT / "tools/controls", controls),
+                         (ROOT / "decks/calculus_forge", forge), (ROOT / "decks/moths", moths)]:
         run(cli, "build", deck, "--out", output)
         assert (output / "deck.wasm").read_bytes()[:4] == b"\0asm"
         assert not list(output.rglob("*.blood"))
@@ -78,7 +82,11 @@ def test(bundle, temp, gpu):
     for saved in (gallery, example):
         run(cli, "check", saved, env=env)
         assert not list(saved.rglob("*.blood"))
-    for deck, key, count in [(starter, "title", 0), (gallery, "controls", 24)] + ([(example, "hook", None)] if gpu else []):
+    launches = [(starter, "title", 0), (gallery, "controls", 24), (forge, "opening", None), (moths, "start", None)]
+    if gpu:
+        launches.append((example, "hook", None))
+    for deck, key, count in launches:
+        print(f"Launching {deck.name} in WinUI", flush=True)
         report = temp / f"{key}.json"
         err = Path(str(report) + ".error")
         # A startup exception can terminate WinUI before a window exists to
@@ -102,7 +110,7 @@ def test(bundle, temp, gpu):
         assert data["frames"] >= 4 and data["key"] == key, data
         if count is not None:
             assert data["controls"] == count, data
-    print("WinUI audience playback, native controls, compilation, Wasm and physics passed.")
+    print("WinUI audience playback, 2D shaders, native controls, compilation, Wasm and physics passed.")
 
 
 if __name__ == "__main__":

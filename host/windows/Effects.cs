@@ -67,7 +67,8 @@ internal sealed class Effects : IDisposable
             }
             """;
         byte[] bytes = Encoding.UTF8.GetBytes(shader);
-        int result = D3DCompile(bytes, (nuint)bytes.Length, 0, 0, 0, "main", "ps_5_0", 0, 0, out var code, out var errors);
+        // Win2D's PixelShaderEffect requires shader model 4 even on newer GPUs.
+        int result = D3DCompile(bytes, (nuint)bytes.Length, 0, 0, 0, "main", "ps_4_0", 0, 0, out var code, out var errors);
         try
         {
             if (result < 0) throw new InvalidDataException(Encoding.UTF8.GetString(Blob(errors)).TrimEnd('\0'));

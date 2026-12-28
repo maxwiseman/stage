@@ -54,4 +54,6 @@ python tools/windows/check.py .stage\windows-test --gpu
 
 The [release test](../tools/windows/check.py) creates a new project and compiles it alongside Inertia and the control gallery. It checks Wasmtime navigation, preview isolation, physics timing and state transfer. With compiler tools removed from PATH, it verifies a saved talk and starts WinUI. It changes a slider and switch and checks that another row reflects the changes. The optional GPU pass adds native 3D readback and opens Inertia in WinUI.
 
+The standard check also opens Calculus Forge and Moths to exercise custom 2D shaders with and without a source layer. If the player asks for a shader model 4 pixel shader, update the Windows player. It compiles these effects at playback time, so existing `.stage` packages can be reused.
+
 For an interactive check, drag a slider in `tools/controls`, test both panel colors, change the background with **1**, **2** and **3**, and press **H** to hide the panels. Check the preview, screen placement, full screen, focus, scaling and recovery from an invalid source edit. Test Inertia’s braking experiment and two-camera replay on a Windows GPU before distributing a build.
