@@ -129,14 +129,27 @@ def linux():
                     "-o", target], check=True)
 
 
+def windows_zlib(prefix):
+    # vcpkg's MSVC static build uses libzs.lib with zlib 1.4.
+    # Older releases named the same archive zlib.lib or zlibstatic.lib.
+    lib = prefix / "lib"
+    if (prefix / "include/zlib.h").is_file():
+        for name in ("libzs.lib", "zlib.lib", "zlibstatic.lib"):
+            if (lib / name).is_file():
+                return lib / name
+    found = sorted(p.name for p in lib.glob("*.lib"))
+    raise SystemExit(f"Cannot find static zlib in {prefix} (libraries: {found}). "
+                     "Set STAGE_ZLIB to the x64-windows-static-md prefix. See docs/windows.md.")
+
+
 def windows():
     """Link the same C renderer and Blood engine used on the other desktops."""
     import re
     wgpu()
     compile_blood(False)
     zlib = Path(os.environ.get("STAGE_ZLIB", OUT / "zlib"))
-    if not (zlib / "include/zlib.h").is_file() or not (zlib / "lib/zlib.lib").is_file():
-        raise SystemExit("Set STAGE_ZLIB to the x64-windows-static-md zlib prefix. See docs/windows.md.")
+    archive = windows_zlib(zlib)
+    print(f"Linking {archive}", flush=True)
     # The compiler writes a DLL, but the linker's temporary import library
     # isn't a public output. Derive its exports from the emitted header.
     names = re.findall(r"^extern \w+ (stage_\w+)\(", (OUT/"engine.h").read_text(), re.M)
@@ -149,7 +162,7 @@ def windows():
     dll = OUT / "renderer.dll"
     subprocess.run(["clang", "-O3", "-std=gnu11", "-fuse-ld=lld", "-fms-runtime-lib=dll", "-shared",
                     "-I", OUT, "-I", NATIVE/"include", "-I", zlib/"include", ENGINE/"native/gpu.c",
-                    OUT/"engine.lib", NATIVE/"lib/wgpu_native.dll.lib", zlib/"lib/zlib.lib",
+                    OUT/"engine.lib", NATIVE/"lib/wgpu_native.dll.lib", archive,
                     *[f"-Wl,/export:{name}" for name in functions], "-o", dll], check=True)
 
 
