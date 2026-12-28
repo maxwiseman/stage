@@ -63,7 +63,7 @@ fn Presentation.add(mut p: Presentation, dir: str, path: str, bytes: Vec<u8>) ne
     if !portable_path(path) { fail problem("Invalid presentation asset path: $path") }
     let target = "$dir/$path"
     if std.sys.Fs.exists(target)? { fail problem("Two presentation files use $path") }
-    std.sys.Fs.make_dir_all(std.path.parent(target) ?? dir)?
+    std.sys.Fs.make_dir_all(parent_dir(target))?
     std.sys.Fs.write(target,bytes)?
     p.files.push(Asset { path: path.clone(), sha256: std.enc.hex_32(std.crypto.sha256(bytes)) })
 }
@@ -166,7 +166,7 @@ fn create(args: Vec<str>, root: str, parent: str, external: bool) needs { std.sy
         fail problem("Save the presentation outside the source deck with a .stage extension.")
     }
     if std.sys.Fs.exists(target)? { fail problem("Destination already exists: $target") }
-    let folder = std.path.parent(target) ?? "."
+    let folder = parent_dir(target)
     std.sys.Fs.make_dir_all(folder)?
     let temp = std.test.TempDir.new_in(folder,".stage-save-")?
     let dir = "${temp.path()}/ready"

@@ -20,14 +20,13 @@ fn recording(o: Options, deck: str) -> Trace needs { std.sys.Fs } fails { std.sy
         return t
     }
     if !o.record.is_empty() && std.sys.Fs.exists(o.record)? { fail problem("Recording already exists: ${o.record}") }
-    Trace { deck: std.path.file_name(deck) ?? deck, hz: o.hz, width: o.width }
+    Trace { deck: std.path.file_name_in(std.path.host_flavor(),deck) ?? deck, hz: o.hz, width: o.width }
 }
 
 /// Link only a complete file into place. Two simultaneous recorders cannot
 /// silently overwrite one another even if the name was free at startup.
 fn Trace.save(t: Trace, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let parent = std.path.parent(path) ?? ""
-    let temp = std.test.TempDir.new_in(std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent })?,"record-")?
+    let temp = std.test.TempDir.new_in(std.sys.Fs.resolve(parent_dir(path))?,"record-")?
     let file = "${temp.path()}/trace.json"
     defer { temp.close_quiet() }
     std.sys.Fs.write(file,std.bytes.of_str(std.json.encode(t)))?

@@ -7,13 +7,21 @@ struct Job {
     // The standalone app uses its private, offline compiler for every Wasm build.
     external: bool = false
 }
-fn Job.parent(j: Job) -> str { std.path.parent(j.work) ?? "." }
+
+/// Fs.resolve returns backslashes on Windows. The short std.path.parent
+/// form only handles POSIX separators and yields "" for a Windows path.
+fn parent_dir(path: str) -> str {
+    let dir = std.path.parent_in(std.path.host_flavor(),path) ?? "."
+    if dir.is_empty() { "." } else { dir }
+}
+
+fn Job.parent(j: Job) -> str { parent_dir(j.work) }
 fn Job.cache(j: Job) -> str {
     if !j.proposal.is_empty() { return j.work.clone() }
     if !j.external { return "${j.parent()}/build" }
     "${j.shared()}/compiled/${fingerprint(std.bytes.of_str(j.deck))}"
 }
-fn Job.shared(j: Job) -> str { std.path.parent(j.parent()) ?? "." }
+fn Job.shared(j: Job) -> str { parent_dir(j.parent()) }
 
 struct Source { path: str, data: Vec<u8>, proposed: bool = false }
 struct Module { name: str, binary: Vec<u8>, header: str, packaged: bool = false, models: Vec<str> = [] }
@@ -40,7 +48,7 @@ fn find_file(files: Vec<Source>, path: str) -> Option<u64> {
 
 fn save(dir: str, src: Source) needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$dir/${src.path}"
-    std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+    std.sys.Fs.make_dir_all(parent_dir(path))?
     std.sys.Fs.write(path,src.data)?
 }
 
