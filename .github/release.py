@@ -11,6 +11,15 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
+BUILDS = [
+    {"os": "macos-26", "platform": "macos-arm64",
+     "blood_sha": "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4"},
+    {"os": "ubuntu-24.04", "platform": "linux-x86_64",
+     "blood_sha": "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b"},
+    {"os": "windows-2025", "platform": "windows-x86_64",
+     "blood_sha": "52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff"},
+]
+
 # Matrix rows set disjoint output names. Only the digests cross jobs.
 ARCHIVES = {
     "macos-arm64": {"app": "stage-macos-arm64.zip", "macos": "stage-macos-arm64.tar.gz"},
@@ -149,16 +158,29 @@ def finish(release, tag, commit, publish, folder, hashes):
 def main():
     action = sys.argv[1]
     tag = os.environ["RELEASE_TAG"]
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if action == "prepare":
+        target = os.environ.get("TARGET", "release")
+        checking = target != "release"
+        if checking and (os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or tag or os.environ.get("PUBLISH") == "true"):
+            raise ValueError("For platform checks leave the tag empty and Publish unchecked")
+        rows = [row for row in BUILDS if not checking or row["platform"] == target]
+        if not rows:
+            raise ValueError(f"Unknown platform {target}")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+            print(f"commit={commit}", file=outputs)
+            print("matrix=" + json.dumps({"include": rows}), file=outputs)
+        if checking:
+            print(f"Checking {target} without a release")
+            return
     if not re.fullmatch(r"v[0-9][0-9A-Za-z.+_-]*", tag):
         raise ValueError("Supply a version tag such as v1.2.3")
     subprocess.run(["git", "check-ref-format", f"refs/tags/{tag}"], check=True)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if action == "prepare":
         check_tag(tag, commit, os.environ["GITHUB_EVENT_NAME"] == "push")
         release = prepare(tag, commit)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
             print(f"id={release['id']}", file=outputs)
-            print(f"commit={commit}", file=outputs)
     else:
         release_id = int(os.environ["RELEASE_ID"])
         release = check_draft(request(f"releases/{release_id}"), tag, commit)

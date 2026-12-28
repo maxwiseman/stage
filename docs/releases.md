@@ -4,6 +4,7 @@
 
 ## Start a build
 
+- **Check one platform.** In [Release Stage](https://github.com/maxwiseman/stage/actions/workflows/release.yml), select a platform under **Target**, leave **Tag** empty and **Publish** unchecked. The runner builds and tests the extracted archive without creating a tag, a draft or any uploads.
 - **Review a draft.** Open [Actions → Release Stage](https://github.com/maxwiseman/stage/actions/workflows/release.yml), choose **Run workflow**, select the branch or tag, and enter a version such as `v1.2.3`. Leave **Publish** unchecked. The summary links to the draft. A new version tag can be created when the release is published.
 - **Publish automatically.** Push a version tag beginning with `v` and a digit. A manual run with **Publish** checked also publishes after verification. An existing tag must point to the selected commit.
 - **Publish a reviewed build.** Open the completed draft, verify the intended commit and five files, then publish it in GitHub Releases. This preserves the exact files you tested. Anyone with release write access can publish a draft manually, so wait for the final job to succeed.

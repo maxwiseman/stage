@@ -114,7 +114,9 @@ fn Job.compile(j: Job, dir: str, files: Vec<Source>, sdk: Vec<Source>, name: str
     let root = j.root.clone()
     for file in files { save("$dir/deck",file)? }
     for file in sdk { save("$dir/sdk",file)? }
-    let _ = std.sys.Fs.copy_file("$root/package.lock","$dir/package.lock")?
+    // Only copy the lockfile contents into the private workspace. The
+    // compiler does not need the source file's permissions or attributes.
+    std.sys.Fs.write("$dir/package.lock",std.sys.Fs.read("$root/package.lock")?)?
     std.sys.Fs.make_dir_all("$dir/objs")?
     let target = "deck.wasm"
     let cmd = std.sys.command("blood")
@@ -140,7 +142,9 @@ fn Job.compile(j: Job, dir: str, files: Vec<Source>, sdk: Vec<Source>, name: str
     }
     for arg in ["--target","wasm32-unknown-unknown","--emit","cdylib","--emit-header","deck.h","-o",target.clone()] { cmd.args.push(arg.clone()) }
     cmd.cwd = dir.clone()
-    let result = std.sys.Process.run_status(cmd)?
+    let result = std.sys.Process.run_status(cmd) catch {
+        e => fail e.with_path(cmd.program)
+    }
     if !result.stdout.is_empty() { std.sys.Stdio.eprintln(result.stdout.trim()) }
     if !result.stderr.is_empty() { std.sys.Stdio.eprintln(result.stderr.trim()) }
     if !(result.status is .Code(0)) { fail problem("Could not compile the deck. See the compiler output on stderr.") }
@@ -202,7 +206,16 @@ fn Job.compiled(j: Job) -> Module needs { std.sys.Fs, std.sys.Process, std.sys.S
     }
     let cache = j.cache()
     std.sys.Fs.make_dir_all(cache)?
-    std.sys.Fs.with_lock("$cache/.lock",.Exclusive) { j.module()? }?
+    let lock = "$cache/.lock"
+    std.sys.Fs.with_lock(lock,.Exclusive) {
+        j.module() catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }.with_path(j.deck)
+            e => fail e
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }.with_path(lock)
+        e => fail e
+    }
 }
 
 fn Job.build(j: Job) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, modelpack.Invalid } {

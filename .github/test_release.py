@@ -181,7 +181,23 @@ class ReleaseTest(unittest.TestCase):
                     release.upload(self.draft, path)
         self.assertEqual(self.events, [])
 
-    def test_jobs_exchange_only_id_commit_and_hashes(self):
+    def test_single_platform_check_never_contacts_releases(self):
+        output = self.folder / "outputs"
+        self.enterContext(patch.object(release.sys, "argv", ["release.py", "prepare"]))
+        self.enterContext(patch.object(release.subprocess, "check_output", return_value=COMMIT))
+        self.enterContext(patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", RELEASE_TAG="",
+                                     TARGET="windows-x86_64", PUBLISH="false", GITHUB_OUTPUT=str(output)))
+        release.main()
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertNotIn("id", values)
+        self.assertEqual(values["commit"], COMMIT)
+        self.assertEqual([b["platform"] for b in json.loads(values["matrix"])["include"]], ["windows-x86_64"])
+        for invalid in (dict(RELEASE_TAG=TAG), dict(PUBLISH="true"), dict(TARGET="invalid"), dict(GITHUB_EVENT_NAME="push")):
+            with patch.dict(os.environ, **invalid), self.assertRaises(ValueError):
+                release.main()
+        self.assertEqual(self.events, [])
+
+    def test_release_job_outputs(self):
         # Exercise the same entry points, files and environment as the workflow.
         self.enterContext(chdir(self.folder))
         self.enterContext(patch.object(release.subprocess, "check_output", return_value=COMMIT))
@@ -195,6 +211,8 @@ class ReleaseTest(unittest.TestCase):
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
         prepared = job("prepare")
+        builds = json.loads(prepared.pop("matrix"))["include"]
+        self.assertCountEqual([row["platform"] for row in builds], release.ARCHIVES)
         self.assertEqual(prepared, {"id": "21", "commit": COMMIT})
         os.environ["RELEASE_ID"] = prepared["id"]
         dist = Path(".stage/dist")

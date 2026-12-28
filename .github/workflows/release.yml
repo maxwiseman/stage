@@ -3,10 +3,14 @@ name: Release Stage
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Make a release or test one platform without uploads
+        type: choice
+        options: [release, macos-arm64, linux-x86_64, windows-x86_64]
+        default: release
       tag:
-        description: Version tag for the selected commit (e.g. v1.2.3)
+        description: Version tag for a release (leave blank for a platform check)
         type: string
-        required: true
       publish:
         description: Publish after all platforms pass (otherwise keep the draft)
         type: boolean
@@ -15,11 +19,11 @@ on:
     tags: ['v[0-9]*']
 
 concurrency:
-  group: stage-release-${{ inputs.tag || github.ref_name }}
+  group: stage-release-${{ inputs.tag || github.ref_name }}-${{ inputs.target || 'release' }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
     outputs:
       id: ${{ steps.release.outputs.id }}
       commit: ${{ steps.release.outputs.commit }}
+      matrix: ${{ steps.release.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,13 +45,16 @@ jobs:
           sparse-checkout: .github
       - name: Test release safeguards
         run: python3 -m unittest discover -s .github
-      - name: Create or resume a draft for this commit
+      - name: Select builds and prepare the draft for releases
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target || 'release' }}
+          PUBLISH: ${{ inputs.publish }}
         run: python3 .github/release.py prepare
 
   package:
+    name: Package ${{ matrix.platform }}
     needs: draft
     outputs:
       app: ${{ steps.upload.outputs.app }}
@@ -57,17 +65,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-26
-            platform: macos-arm64
-            blood_sha: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-            blood_sha: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
-          - os: windows-2025
-            platform: windows-x86_64
-            blood_sha: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
+      matrix: ${{ fromJSON(needs.draft.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -165,6 +163,7 @@ jobs:
           node ../tools/check-web.mjs export
       - name: Upload verified archives directly to the draft
         id: upload
+        if: needs.draft.outputs.id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft.outputs.id }}
@@ -172,6 +171,7 @@ jobs:
 
   release:
     needs: [draft, package]
+    if: needs.draft.outputs.id != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write

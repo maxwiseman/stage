@@ -110,7 +110,7 @@ pub fn bake_files(deck: str, cache: str, paths: Vec<str>) -> str needs { std.sys
     digest.update(std.bytes.of_str("SGM2-blood-1"))
     let checksums: Vec<[u8;32]> = []
     for name in paths {
-        let checksum = file_digest("$deck/$name")?
+        let checksum = file_digest("$deck/$name") catch { e => fail e.with_path("$deck/$name") }
         digest.update(std.bytes.of_str(name))
         digest.update([0])
         digest.update(checksum)

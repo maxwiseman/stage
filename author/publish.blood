@@ -113,7 +113,9 @@ fn web_main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
     }
     let message = try { publish(args)?; return 0 } catch {
         Problem { message, .. } => message
-        std.sys.IoError { kind, path } => "Could not use $path (${kind.message()})"
+        std.sys.IoError { kind, path } => if path.is_empty() {
+            "Could not complete ${args[0]} (${kind.message()})"
+        } else { "Could not use $path (${kind.message()})" }
         modelpack.Invalid { message } => message
     }
     std.sys.Stdio.eprintln("stage: $message")

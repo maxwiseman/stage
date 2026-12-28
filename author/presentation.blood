@@ -150,7 +150,7 @@ fn create_starter(root: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoEr
     let files: Vec<Source> = []
     sources(src,"",false,mut files)?
     for file in files { save(dir,file)? }
-    let _ = std.sys.Fs.copy_file("$src/AGENTS.md","$dir/AGENTS.md")?
+    std.sys.Fs.write("$dir/AGENTS.md",std.sys.Fs.read("$src/AGENTS.md")?)?
 }
 
 const BUILD_USAGE: str = "Usage: Stage build DECK [--out NAME.stage]\n       Stage new FOLDER"
