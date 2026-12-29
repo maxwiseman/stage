@@ -70,6 +70,12 @@ static NSString *workerPath(void) {
     return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Helpers/stage-build"];
 }
 
+// The default filename extension lookup only matches flat files. A saved
+// talk is a package, so both document panels must request the package type.
+static UTType *presentationType(void) {
+    return [UTType typeWithFilenameExtension:@"stage" conformingToType:UTTypePackage];
+}
+
 static int launchWorker(NSArray<NSString *> *args, BOOL rehearsal) {
     // Keep stdin and stdout connected to the agent, including interactive sessions.
     NSString *helper = workerPath();
@@ -187,7 +193,7 @@ static int launchWorker(NSArray<NSString *> *args, BOOL rehearsal) {
     _panel.title = web ? @"Export for Web" : @"Save Presentation";
     _panel.message = web ? @"Save a website folder for this presentation. It includes presenter notes, images and models."
                          : @"Save a playable copy with notes, images and models. Keep the original deck for editing.";
-    if (!web) _panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"stage"]];
+    if (!web) _panel.allowedContentTypes = @[presentationType()];
     _panel.nameFieldStringValue = [deck.lastPathComponent stringByAppendingString:(web ? @" Web" : @".stage")];
     _panel.directoryURL = deck.URLByDeletingLastPathComponent;
     _panel.prompt = web ? @"Export" : @"Save";
@@ -252,24 +258,35 @@ static int launchWorker(NSArray<NSString *> *args, BOOL rehearsal) {
     NSOpenPanel *panel = NSOpenPanel.openPanel;
     _panel = panel;
     _panel.title = @"Open Presentation";
-    _panel.message = @"Choose an editable deck folder or a .stage presentation from a source you trust.";
+    _panel.message = @"Choose a deck folder or .stage presentation from a trusted source.";
     panel.canChooseFiles = YES;
-    panel.allowedContentTypes = @[UTTypeFolder, [UTType typeWithFilenameExtension:@"stage"]];
+    panel.allowedContentTypes = @[UTTypeFolder, presentationType()];
     panel.canChooseDirectories = YES;
     _panel.canCreateDirectories = NO;
     _panel.prompt = @"Open";
-    NSButton *create = [NSButton buttonWithTitle:@"New Presentation…" target:self action:@selector(create:)];
+    NSButton *create = [NSButton buttonWithTitle:@"New Presentation…"
+        image:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:nil]
+        target:self action:@selector(create:)];
     [create sizeToFit];
-    NSButton *sample = [NSButton buttonWithTitle:@"Open Inertia Example" target:self action:@selector(example:)];
-    [sample sizeToFit];
-    NSStackView *actions = [NSStackView stackViewWithViews:@[create, sample]];
+    NSStackView *actions = [NSStackView stackViewWithViews:@[create]];
+    actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    actions.alignment = NSLayoutAttributeCenterY;
+    actions.spacing = 10;
+    actions.edgeInsets = NSEdgeInsetsMake(14, 20, 14, 20);
     if (NSDocumentController.sharedDocumentController.recentDocumentURLs.count) {
         NSPopUpButton *recent = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
         [recent addItemWithTitle:@"Open Recent"];
+        recent.lastItem.image = [NSImage imageWithSystemSymbolName:@"clock.arrow.circlepath" accessibilityDescription:nil];
         [self addRecentItems:recent.menu];
         [recent sizeToFit];
         [actions addArrangedSubview:recent];
     }
+    NSButton *sample = [NSButton buttonWithTitle:@"Inertia Example"
+        image:[NSImage imageWithSystemSymbolName:@"play.rectangle" accessibilityDescription:nil]
+        target:self action:@selector(example:)];
+    sample.toolTip = @"Open the editable Inertia example";
+    [sample sizeToFit];
+    [actions addArrangedSubview:sample];
     [actions setFrameSize:actions.fittingSize];
     _panel.accessoryView = actions;
     panel.accessoryViewDisclosed = YES;

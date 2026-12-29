@@ -20,7 +20,12 @@ def files(folder):
 def check_dependencies(contents):
     # A Mac with Homebrew and Xcode can mask accidental external links or
     # binaries built for a newer OS than the app advertises.
-    minimum = plistlib.loads((contents / "Info.plist").read_bytes())["LSMinimumSystemVersion"]
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    minimum = info["LSMinimumSystemVersion"]
+    assert info["CFBundleIconName"] == "Stage"
+    assert (contents / "Resources/Assets.car").stat().st_size > 0
+    fallback = Path(info["CFBundleIconFile"]).with_suffix(".icns")
+    assert (contents / "Resources" / fallback).read_bytes()[:4] == b"icns"
 
     def version(text):
         return tuple(int(part) for part in (text + ".0.0").split(".")[:3])

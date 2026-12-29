@@ -44,7 +44,7 @@ Desktop players run the same WebAssembly deck locally with native windows, contr
 
 ## Run it on macOS
 
-1. Open **Stage.app**. Choose **New Presentation…** to create an editable deck folder, try **Open Inertia Example**, open a trusted folder containing `package.blood`, or open a `.stage` presentation. Stage compiles editable decks locally. **Open Recent** brings you back to it.
+1. Open **Stage.app**. Choose **New Presentation…** to create an editable deck folder, try **Inertia Example**, open a trusted folder containing `package.blood`, or open a `.stage` presentation. Stage compiles editable decks locally. **Open Recent** brings you back to it.
 2. Use **Space** or the arrow keys to move through the talk. Try **Brake** on Inertia’s second slide.
 3. Choose **Present** (⌘Return) for full screen. With another display attached, Stage moves the audience view there and keeps presenter notes on the original screen. Press **Esc** to return to the window. **⌘P** opens presenter view at any time.
 

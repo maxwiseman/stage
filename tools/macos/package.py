@@ -143,10 +143,14 @@ def viewer(contents, blood):
 
 
 def icon(contents, work):
-    images = work / "Stage.iconset"
-    images.mkdir()
-    run("swift", "-module-cache-path", CACHE / "swift-cache", HERE / "icon.swift", images)
-    run("iconutil", "-c", "icns", images, "-o", contents / "Resources/Stage.icns")
+    # Compile the Icon Composer layers and let actool name both the adaptive
+    # icon in Assets.car and the fallback used by older icon readers.
+    info = work / "icon.plist"
+    run("xcrun", "actool", HERE / "Stage.icon", "--platform", "macosx", "--target-device", "mac",
+        "--minimum-deployment-target", "26.0", "--app-icon", "Stage", "--standalone-icon-behavior", "all",
+        "--compile", contents / "Resources", "--output-partial-info-plist", info,
+        "--output-format", "human-readable-text", "--warnings", "--notices")
+    return plistlib.loads(info.read_bytes())
 
 
 def examples(contents, work):
@@ -180,9 +184,10 @@ def package(blood, version, archive):
         contents = app / "Contents"
         for name in ("MacOS", "Helpers", "Frameworks", "Resources"):
             (contents / name).mkdir(parents=True)
+        app_icon = icon(contents, work)
         (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier=ID, CFBundleExecutable="Stage", CFBundleName="Stage", CFBundlePackageType="APPL",
-            CFBundleShortVersionString=version, CFBundleVersion=version, CFBundleIconFile="Stage.icns",
+            CFBundleShortVersionString=version, CFBundleVersion=version, **app_icon,
             NSPrincipalClass="NSApplication",
             NSHighResolutionCapable=True, LSMinimumSystemVersion="26.0",
             UTExportedTypeDeclarations=[dict(UTTypeIdentifier=ID + ".presentation",
@@ -196,7 +201,6 @@ def package(blood, version, archive):
         )))
         viewer(contents, blood)
         compiler(contents / "Resources", blood)
-        icon(contents, work)
         worker(contents, blood)
         check_dependencies(contents)
         examples(contents, work)

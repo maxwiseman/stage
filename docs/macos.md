@@ -4,7 +4,9 @@ To [create or present a deck](../README.md#run-it-on-macos), install Stage.app. 
 
 ## Build and check
 
-Install Xcode Command Line Tools, Python 3.12 or newer for the packaging script, and the complete Blood 0.0.22 macOS arm64 distribution. Install LLVM’s `wasm-ld` for the browser engine build. Use its directory containing `blood`, `std-store` and the license files. The packager defaults to `~/.blood/toolchains/v0.0.22`. Pass `--blood /path/to/distribution` for a different location. The first packaging run needs network access to fetch the pinned dependencies.
+Install Xcode 26 or newer with the macOS 26 SDK or later, Python 3.12 or newer for the packaging script, and the complete Blood 0.0.22 macOS arm64 distribution. Install LLVM’s `wasm-ld` for the browser engine build. Use the Blood directory containing `blood`, `std-store` and the license files. The packager defaults to `~/.blood/toolchains/v0.0.22`. Pass `--blood /path/to/distribution` for a different location. The first packaging run needs network access to fetch the pinned dependencies.
+
+Edit [Stage.icon](../tools/macos/Stage.icon) in Icon Composer. It contains separate SVG layers for the stage, spotlight, curtains and play symbol. Check the default, dark and monochrome previews at small sizes. Packaging uses Xcode’s `actool` to compile the layered asset catalog and the `.icns` fallback, then merges the generated icon keys into `Info.plist`.
 
 ```sh
 python3 tools/macos/package.py
